@@ -1,0 +1,1914 @@
+import { TILE_SIZE } from '../assets/PixelSprites';
+import { SoundManager } from '../audio/SoundManager';
+import { RaidInput } from '../core/RaidInput';
+import {
+  addPlayerXp,
+  createItemStack,
+  getBackpackSlotCapacity,
+  getCombinedArtifactBonuses,
+  getCurrentCarryWeightKg,
+  getMaxCarryWeightKg,
+  getMaxPlayerHp,
+  getSafeBoxCapacity,
+  getStackValueRubles,
+  getStashCapacity,
+  getXpForNextLevel,
+  persistSave,
+  resetPlayerSave,
+  tryStoreInList
+} from '../core/SaveManager';
+import { ITEMS, QUESTS, RAID_ZONES, RARITY_META } from '../data/items';
+import { RaidEngine, RaidHudState } from '../game/RaidEngine';
+import { ItemStack, PlayerSave, RaidSummary, RaidZoneConfig } from '../types/game';
+
+type BunkerTab = 'deploy' | 'stash' | 'trader' | 'hideout';
+type ShopFilter = 'all' | 'weapon' | 'gear' | 'ammo' | 'med';
+
+export class GameUI {
+  private root: HTMLElement;
+  private canvas: HTMLCanvasElement;
+  private save: PlayerSave;
+  private engine: RaidEngine;
+  private input: RaidInput;
+  private sound: SoundManager;
+
+  private mode: 'bunker' | 'raid' | 'summary' = 'bunker';
+  private bunkerTab: BunkerTab = 'deploy';
+  private shopFilter: ShopFilter = 'all';
+  private bunkerNotice = 'Добро пожаловать, Сталкер! 整备好枪械与安全箱，随时进入禁区搜刮大红！';
+  private lastSummary: RaidSummary | null = null;
+
+  // Raid DOM cache so 60fps HUD updates never rebuild buttons or break touch joysticks!
+  private raidDom: {
+    hpFill?: HTMLElement;
+    hpText?: HTMLElement;
+    armorFill?: HTMLElement;
+    armorText?: HTMLElement;
+    stamFill?: HTMLElement;
+    radText?: HTMLElement;
+    bleedTag?: HTMLElement;
+    timeText?: HTMLElement;
+    weightText?: HTMLElement;
+    extractCompass?: HTMLElement;
+    extractBanner?: HTMLElement;
+    extractBannerTitle?: HTMLElement;
+    extractBannerFill?: HTMLElement;
+    channelBar?: HTMLElement;
+    channelLabel?: HTMLElement;
+    channelFill?: HTMLElement;
+    promptBtn?: HTMLElement;
+    toastsBox?: HTMLElement;
+    weaponBtn?: HTMLElement;
+    ammoText?: HTMLElement;
+    medBtn?: HTMLElement;
+    radBtn?: HTMLElement;
+    grenBtn?: HTMLElement;
+    touchLootBtn?: HTMLElement;
+    modalHost?: HTMLElement;
+  } = {};
+
+  private lastModalKey = '';
+
+  constructor(
+    root: HTMLElement,
+    canvas: HTMLCanvasElement,
+    save: PlayerSave,
+    engine: RaidEngine,
+    input: RaidInput,
+    sound: SoundManager
+  ) {
+    this.root = root;
+    this.canvas = canvas;
+    this.save = save;
+    this.engine = engine;
+    this.input = input;
+    this.sound = sound;
+    this.showBunker();
+  }
+
+  private isTouchControlsEnabled(): boolean {
+    if (this.save.touchMode === 'on') return true;
+    if (this.save.touchMode === 'off') return false;
+    return this.input.isLikelyMobile();
+  }
+
+  public showBunker(notice?: string): void {
+    this.mode = 'bunker';
+    this.canvas.classList.add('cursor-normal');
+    if (notice) this.bunkerNotice = notice;
+    this.renderBunker();
+  }
+
+  public showSummary(summary: RaidSummary): void {
+    this.mode = 'summary';
+    this.lastSummary = summary;
+    this.canvas.classList.add('cursor-normal');
+    this.renderSummary();
+  }
+
+  private launchRaid(zone: RaidZoneConfig): void {
+    if (this.save.level < zone.unlockLevel) {
+      this.sound.playError();
+      this.showBunker(`⚠️ 需要潜行者等级 Lv.${zone.unlockLevel} 才能解锁【${zone.cnName}】！`);
+      return;
+    }
+    if (!this.save.loadout.primary && !this.save.loadout.secondary) {
+      this.sound.playError();
+      this.showBunker('⚠️ 你还没有装备任何武器！请先在【仓库】装备枪械或使用一键补给。');
+      return;
+    }
+    if (this.save.rubles < zone.entryFee) {
+      this.sound.playError();
+      this.showBunker(`⚠️ 潜入通行费不足（需要 ₽${zone.entryFee.toLocaleString()}）！`);
+      return;
+    }
+    if (zone.entryFee > 0) {
+      this.save.rubles -= zone.entryFee;
+      persistSave(this.save);
+    }
+
+    this.mode = 'raid';
+    this.lastModalKey = '';
+    this.canvas.classList.toggle('cursor-normal', this.isTouchControlsEnabled());
+    this.renderRaidHudShell();
+    this.engine.startRaid(zone);
+  }
+
+  // ===================== BUNKER HUB RENDERING =====================
+  private renderBunker(): void {
+    const nextXp = getXpForNextLevel(this.save.level);
+    const weight = getCurrentCarryWeightKg(this.save);
+    const maxWeight = getMaxCarryWeightKg(this.save);
+    const touchLabel =
+      this.save.touchMode === 'auto'
+        ? `📱 触控: 自动(${this.isTouchControlsEnabled() ? '开' : '关'})`
+        : this.save.touchMode === 'on'
+          ? '📱 触控: 常开'
+          : '🖥️ 触控: 关闭';
+
+    const readyQuests = QUESTS.filter((q) => {
+      if (this.save.completedQuests.includes(q.id)) return false;
+      if (q.kind === 'hand_in_item' && q.targetId) {
+        return this.countOwnedItemEverywhere(q.targetId) >= q.targetCount;
+      }
+      return (this.save.questProgress[q.id] ?? 0) >= q.targetCount;
+    }).length;
+
+    this.root.innerHTML = `
+      <div class="bunker-screen">
+        <div class="bunker-topbar">
+          <div class="brand-box">
+            <div class="brand-badge">☢️ POCKET ZONE</div>
+            <div>
+              <div class="brand-title">口袋禁区：搜打撤 · БУНКЕР СТАЛКЕРА</div>
+              <div class="brand-sub">${this.bunkerNotice}</div>
+            </div>
+          </div>
+
+          <div class="stats-strip">
+            <div class="stat-chip" style="color:var(--pz-amber);">₽ ${this.save.rubles.toLocaleString()} 卢布</div>
+            <div class="stat-chip" style="color:var(--pz-green);">🎖️ Lv.${this.save.level} (${this.save.xp}/${nextXp} XP)</div>
+            <div class="stat-chip">⚖️ 负重 ${weight}/${maxWeight} kg</div>
+            <button class="pz-btn" id="btn-touch-mode">${touchLabel}</button>
+            <button class="pz-btn" id="btn-mute">${this.sound.isMuted() ? '🔇 静音' : '🔊 音效'}</button>
+          </div>
+        </div>
+
+        <div class="bunker-nav">
+          <button class="nav-tab ${this.bunkerTab === 'deploy' ? 'active' : ''}" data-tab="deploy">🗺️ 禁区出击 (РЕЙД)</button>
+          <button class="nav-tab ${this.bunkerTab === 'stash' ? 'active' : ''}" data-tab="stash">🎒 战备与大仓库 (${this.save.stashItems.length}/${getStashCapacity(this.save)})</button>
+          <button class="nav-tab ${this.bunkerTab === 'trader' ? 'active' : ''}" data-tab="trader">🛒 黑市酒保 (ТОРГОВЕЦ)</button>
+          <button class="nav-tab ${this.bunkerTab === 'hideout' ? 'active' : ''}" data-tab="hideout">
+            🛠️ 藏身处与悬赏 ${readyQuests > 0 ? `<span style="color:var(--pz-amber);">(${readyQuests}可领!)</span>` : ''}
+          </button>
+        </div>
+
+        <div class="bunker-body">
+          ${
+            this.bunkerTab === 'deploy'
+              ? this.buildDeployTabHtml()
+              : this.bunkerTab === 'stash'
+                ? this.buildStashTabHtml()
+                : this.bunkerTab === 'trader'
+                  ? this.buildTraderTabHtml()
+                  : this.buildHideoutTabHtml()
+          }
+        </div>
+      </div>
+    `;
+
+    this.bindBunkerEvents();
+  }
+
+  private buildDeployTabHtml(): string {
+    const pGun = this.save.loadout.primary ? ITEMS[this.save.loadout.primary.itemId] : null;
+    const sGun = this.save.loadout.secondary ? ITEMS[this.save.loadout.secondary.itemId] : null;
+    const armor = this.save.loadout.armor ? ITEMS[this.save.loadout.armor.itemId] : null;
+    const pack = this.save.loadout.backpack ? ITEMS[this.save.loadout.backpack.itemId] : null;
+    const safeCap = getSafeBoxCapacity(this.save);
+    const art = getCombinedArtifactBonuses(this.save);
+
+    return `
+      <div class="raid-layout">
+        <div class="zone-cards">
+          ${RAID_ZONES.map((z) => {
+            const locked = this.save.level < z.unlockLevel;
+            return `
+              <div class="zone-card ${locked ? 'locked' : ''}" style="border-left-color:${z.dangerColor};">
+                <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px; flex-wrap:wrap;">
+                  <div>
+                    <div style="font-size:11px; color:var(--pz-muted); font-weight:700;">${z.ruName}</div>
+                    <div style="font-size:18px; font-weight:900; margin-top:2px;">${z.cnName}</div>
+                  </div>
+                  <span class="stat-chip" style="color:${z.dangerColor}; border-color:${z.dangerColor}; font-size:12px;">
+                    ${z.dangerLabel}
+                  </span>
+                </div>
+                <div style="font-size:13px; color:#c8d4cb; line-height:1.5;">${z.description}</div>
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-top:4px; padding-top:8px; border-top:1px solid rgba(255,255,255,0.08);">
+                  <div style="font-size:12px; color:var(--pz-muted);">
+                    推荐战备：<strong style="color:#e6efe8;">${z.recommendedGear}</strong> ｜ 大红爆率：<strong style="color:var(--pz-amber);">×${z.lootMultiplier.toFixed(1)}</strong>
+                    ${z.bossType !== 'none' ? ` ｜ 首领：<strong style="color:var(--pz-red);">${z.bossNameCn}</strong>` : ''}
+                  </div>
+                  <button class="pz-btn ${locked ? '' : 'pz-btn-green'}" data-deploy="${z.id}" ${locked ? 'disabled' : ''} style="padding:9px 18px; font-size:13px;">
+                    ${locked ? `🔒 需 Lv.${z.unlockLevel} 解锁` : z.entryFee > 0 ? `▶ 潜入禁区 (₽${z.entryFee})` : '▶ 免费潜入搜刮'}
+                  </button>
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+
+        <div style="display:flex; flex-direction:column; gap:12px;">
+          <div class="panel-card">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+              <strong style="font-size:15px; color:var(--pz-amber);">🔫 当前出击战备概览</strong>
+              <button class="pz-btn pz-btn-amber" id="btn-quick-restock">⚡ 一键补满弹药急救</button>
+            </div>
+            <div style="display:flex; flex-direction:column; gap:7px; font-size:13px;">
+              <div>主武器：<strong>${pGun ? `${pGun.icon} ${pGun.cnName}` : '<span style="color:#888;">未装备</span>'}</strong></div>
+              <div>副武器：<strong>${sGun ? `${sGun.icon} ${sGun.cnName}` : '<span style="color:#888;">未装备</span>'}</strong></div>
+              <div>护甲防护：<strong>${armor ? `${armor.icon} ${armor.cnName}` : '<span style="color:#ff7b82;">无护甲 (易受伤!)</span>'}</strong></div>
+              <div>战术背包：<strong>${pack ? `${pack.icon} ${pack.cnName}` : '基础口袋 (8格)'}</strong>（当前带入 ${this.save.backpackItems.length} 组物资）</div>
+              <div>🔒 保险安全箱：<strong style="color:var(--pz-cyan);">${this.save.safeBoxItems.length} / ${safeCap} 格</strong>（阵亡 100% 保留！）</div>
+              ${
+                art.hpRegenPerSec > 0 || art.speedBonus > 0 || art.damageReductionBonus > 0
+                  ? `<div style="color:var(--pz-green); font-size:12px;">✨ 神器加成：回血 +${art.hpRegenPerSec.toFixed(1)}/s ｜ 移速 +${Math.round(art.speedBonus * 100)}% ｜ 减伤 +${Math.round(art.damageReductionBonus * 100)}%</div>`
+                  : ''
+              }
+            </div>
+            <div style="display:flex; gap:8px; margin-top:12px; flex-wrap:wrap;">
+              <button class="pz-btn" id="btn-unload-loot">📥 一键卸货存入大仓库</button>
+              <button class="pz-btn pz-btn-amber" id="btn-sell-valuables">💰 一键变卖搜刮杂物</button>
+            </div>
+          </div>
+
+          <div class="panel-card" style="font-size:12px; color:#b8c7bc; line-height:1.65;">
+            <strong style="color:#fff; font-size:13px;">📖 禁区「搜·打·撤」生存法则：</strong><br>
+            • <strong>🔍 读条搜刮大红</strong>：推门进入建筑搜刮<strong>铁皮保险箱、军火箱与强盗背包</strong>，放大镜鉴定出<span style="color:#ff5c66; font-weight:700;">【绝密大红 / 神器】</span>立刻塞入 <strong>🔒安全箱</strong>，就算撤离失败也稳赚不赔！<br>
+            • <strong>🔩 螺母排雷摸神器</strong>：遇到闪烁蓝电或绿酸的<strong>禁区异象</strong>，按 <strong>B 键（或螺母按钮）</strong>扔出螺母引爆异象，即可趁 6.5 秒安全窗口冲进去摸走高价<strong>异象神器</strong>！<br>
+            • <strong>🟢 装甲车撤离</strong>：右上角雷达与左上角罗盘实时指引<strong>绿色撤离点</strong>，踏入绿圈坚守 5.5 秒即可携带满包战利品撤回地堡！<br>
+            • <strong>💻 电脑键鼠</strong>：WASD 移动 / Shift 冲刺 / 鼠标瞄准射击 / <strong>F 或 E</strong> 开门搜刮 / R 换弹 / 3 打药止血 / 4 抗辐 / G 手雷 / B 扔螺母 / M 战术大地图。<br>
+            • <strong>📱 手机触控</strong>：左摇杆走位（撞门自动推开），<strong>右摇杆拖动 360° 瞄准连射（轻点自动锁敌点射！）</strong>，右侧大按钮一键开箱舔包。
+          </div>
+
+          <div style="text-align:right;">
+            <button class="pz-btn pz-btn-red" id="btn-reset-save" style="font-size:11px; opacity:0.75;">🗑️ 重置存档重新开荒</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  private renderItemCardHtml(st: ItemStack, actionAttr: string, actionHint: string, extraBtnHtml = ''): string {
+    const def = ITEMS[st.itemId];
+    if (!def) return '';
+    const rm = RARITY_META[def.rarity];
+    const val = getStackValueRubles(st);
+    const pulseClass = def.rarity === 'mythic' ? 'mythic-pulse' : '';
+    const subTag =
+      def.weapon && st.mag !== undefined
+        ? `弹匣 ${st.mag}/${def.weapon.magSize}`
+        : def.armor && st.durability !== undefined
+          ? `耐久 ${st.durability}/${def.armor.maxDurability}`
+          : st.count > 1
+            ? `数量 ×${st.count}`
+            : def.shortTag;
+
+    return `
+      <div class="item-card ${pulseClass}" ${actionAttr}="${st.uid}"
+        style="background:${rm.bg}; border-color:${rm.border};">
+        <div>
+          <div class="item-head">
+            <span style="color:${rm.color};">${def.icon} ${def.cnName}</span>
+          </div>
+          <div style="font-size:10px; color:#b6c2b9; margin-top:2px;">${subTag} · ${(def.weightKg * st.count).toFixed(1)}kg</div>
+        </div>
+        <div>
+          <div class="item-sub">
+            <span style="color:var(--pz-amber); font-weight:700;">₽${val.toLocaleString()}</span>
+            <span style="font-size:10px; color:#fff; background:rgba(0,0,0,0.38); padding:1px 5px; border-radius:3px;">${actionHint}</span>
+          </div>
+          ${extraBtnHtml}
+        </div>
+      </div>
+    `;
+  }
+
+  private buildStashTabHtml(): string {
+    const bpCap = getBackpackSlotCapacity(this.save);
+    const safeCap = getSafeBoxCapacity(this.save);
+    const stashCap = getStashCapacity(this.save);
+
+    const renderEquipSlot = (
+      slotKey: keyof PlayerSave['loadout'],
+      title: string,
+      st: ItemStack | null
+    ) => {
+      const def = st ? ITEMS[st.itemId] : null;
+      const rm = def ? RARITY_META[def.rarity] : null;
+      return `
+        <div class="slot-box" style="${rm ? `border-color:${rm.border}; background:${rm.bg};` : ''}">
+          <div class="slot-label">${title}</div>
+          ${
+            def && st
+              ? `
+              <div style="font-size:13px; font-weight:800; color:${rm!.color}; margin:4px 0;">${def.icon} ${def.cnName}</div>
+              <div style="display:flex; justify-content:space-between; align-items:center; font-size:11px;">
+                <span>${def.armor && st.durability !== undefined ? `耐久 ${st.durability}/${def.armor.maxDurability}` : def.shortTag}</span>
+                <button class="pz-btn" data-unequip="${slotKey}" style="padding:2px 7px; font-size:10px;">卸下</button>
+              </div>
+            `
+              : `<div style="font-size:12px; color:#6d7a70; margin-top:6px;">空槽位（点击右侧装备穿戴）</div>`
+          }
+        </div>
+      `;
+    };
+
+    return `
+      <div class="inv-two-col">
+        <div class="panel-card">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; flex-wrap:wrap; gap:6px;">
+            <strong style="font-size:15px; color:var(--pz-green);">🧍 潜行者随身出击装备</strong>
+            <button class="pz-btn" id="btn-stash-unload-all">📥 背包战利品一键入库</button>
+          </div>
+
+          <div class="equip-grid">
+            ${renderEquipSlot('primary', '主武器槽 (PRIMARY)', this.save.loadout.primary)}
+            ${renderEquipSlot('secondary', '副武器槽 (SECONDARY)', this.save.loadout.secondary)}
+            ${renderEquipSlot('armor', '防弹衣 / 防护服', this.save.loadout.armor)}
+            ${renderEquipSlot('backpack', '战术背囊', this.save.loadout.backpack)}
+            ${renderEquipSlot('artifact1', '腰带神器槽 #1', this.save.loadout.artifact1)}
+            ${renderEquipSlot('artifact2', '腰带神器槽 #2', this.save.loadout.artifact2)}
+          </div>
+
+          <div style="margin-top:10px;">
+            <div style="font-size:12px; font-weight:800; color:var(--pz-cyan); margin-bottom:6px;">
+              🔒 钛合金安全箱 (${this.save.safeBoxItems.length} / ${safeCap} 格 · 阵亡不掉落！点击移回仓库)
+            </div>
+            <div class="item-grid">
+              ${
+                this.save.safeBoxItems.length > 0
+                  ? this.save.safeBoxItems.map((s) => this.renderItemCardHtml(s, 'data-from-safe', '存入仓库')).join('')
+                  : `<div style="font-size:12px; color:#748578; padding:8px;">可将贵重药品、钥匙数据或局内摸到的大红锁入此处</div>`
+              }
+            </div>
+          </div>
+
+          <div style="margin-top:12px;">
+            <div style="font-size:12px; font-weight:800; color:var(--pz-amber); margin-bottom:6px;">
+              🦺 战术口袋 (${this.save.pocketSlots.length} / 4 格 · 点击存入仓库)
+            </div>
+            <div class="item-grid">
+              ${this.save.pocketSlots.map((s) => this.renderItemCardHtml(s, 'data-from-pocket', '存入仓库')).join('')}
+            </div>
+          </div>
+
+          <div style="margin-top:12px;">
+            <div style="font-size:12px; font-weight:800; color:#dce6de; margin-bottom:6px;">
+              🎒 随身背包 (${this.save.backpackItems.length} / ${bpCap} 格 · 点击存入仓库)
+            </div>
+            <div class="item-grid">
+              ${
+                this.save.backpackItems.length > 0
+                  ? this.save.backpackItems.map((s) => this.renderItemCardHtml(s, 'data-from-bag', '存入仓库')).join('')
+                  : `<div style="font-size:12px; color:#748578; padding:8px;">背包为空（从右侧大仓库点击弹药/药品带入禁区）</div>`
+              }
+            </div>
+          </div>
+        </div>
+
+        <div class="panel-card">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; flex-wrap:wrap; gap:8px;">
+            <strong style="font-size:15px; color:var(--pz-amber);">📦 地堡安全大仓库 (${this.save.stashItems.length} / ${stashCap} 格)</strong>
+            <button class="pz-btn pz-btn-amber" id="btn-stash-sell-junk">💰 一键变卖仓库杂物</button>
+          </div>
+          <div style="font-size:11px; color:var(--pz-muted); margin-bottom:10px;">
+            提示：点击仓库中的【武器/护甲/背包/神器】自动穿戴；点击【弹药/急救包/手雷】自动带入随身背包！
+          </div>
+          <div class="item-grid">
+            ${
+              this.save.stashItems.length > 0
+                ? this.save.stashItems
+                    .map((s) => {
+                      const cat = ITEMS[s.itemId]?.category;
+                      const hint =
+                        cat === 'weapon' || cat === 'armor' || cat === 'backpack' || cat === 'artifact'
+                          ? '穿戴装备'
+                          : '带入背包';
+                      return this.renderItemCardHtml(s, 'data-from-stash', hint);
+                    })
+                    .join('')
+                : `<div style="font-size:13px; color:#748578; padding:14px;">仓库暂无存货，前往禁区搜刮或找黑市酒保采购吧！</div>`
+            }
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  private buildTraderTabHtml(): string {
+    const shopItems = Object.values(ITEMS).filter((it) => {
+      if (it.shopUnlockedLevel === undefined) return false;
+      if (this.shopFilter === 'weapon') return it.category === 'weapon';
+      if (this.shopFilter === 'gear') return it.category === 'armor' || it.category === 'backpack';
+      if (this.shopFilter === 'ammo') return it.category === 'ammo';
+      if (this.shopFilter === 'med') return it.category === 'med' || it.category === 'throwable';
+      return true;
+    });
+
+    const sellableList: Array<{ st: ItemStack; src: 'stash' | 'bag' | 'safe' }> = [
+      ...this.save.stashItems.map((st) => ({ st, src: 'stash' as const })),
+      ...this.save.backpackItems.map((st) => ({ st, src: 'bag' as const })),
+      ...this.save.safeBoxItems.map((st) => ({ st, src: 'safe' as const }))
+    ];
+
+    return `
+      <div class="inv-two-col">
+        <div class="panel-card">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+            <div>
+              <strong style="font-size:16px; color:var(--pz-amber);">🧔 黑市酒保 · 西多罗维奇 (Сидорович)</strong>
+              <div style="font-size:12px; color:var(--pz-muted); margin-top:2px;">“只要你有卢布，苏军制式武器、防化服和穿甲弹管够！”</div>
+            </div>
+          </div>
+
+          <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:12px;">
+            ${(
+              [
+                ['all', '全部商品'],
+                ['weapon', '🔫 枪械'],
+                ['gear', '🦺 护甲/背囊'],
+                ['ammo', '🟧 弹药箱'],
+                ['med', '💊 医疗/手雷']
+              ] as Array<[ShopFilter, string]>
+            )
+              .map(
+                ([k, label]) =>
+                  `<button class="pz-btn ${this.shopFilter === k ? 'pz-btn-amber' : ''}" data-shop-filter="${k}">${label}</button>`
+              )
+              .join('')}
+          </div>
+
+          <div class="item-grid" style="grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));">
+            ${shopItems
+              .map((it) => {
+                const rm = RARITY_META[it.rarity];
+                const buyQty =
+                  it.category === 'ammo'
+                    ? it.caliber === '12g' || it.caliber === '762x54'
+                      ? 20
+                      : 30
+                    : 1;
+                const totalCost = it.price * buyQty;
+                const locked = (it.shopUnlockedLevel ?? 1) > this.save.level;
+                const canAfford = this.save.rubles >= totalCost && !locked;
+                return `
+                  <div class="slot-box" style="background:${rm.bg}; border-color:${rm.border}; min-height:112px;">
+                    <div>
+                      <div style="font-size:13px; font-weight:800; color:${rm.color};">
+                        ${it.icon} ${it.cnName} ${buyQty > 1 ? `×${buyQty}` : ''}
+                      </div>
+                      <div style="font-size:11px; color:#c8d1ca; margin-top:4px; line-height:1.35;">${it.description}</div>
+                    </div>
+                    <div style="display:flex; justify-content:space-between; align-items:center; margin-top:8px;">
+                      <strong style="color:var(--pz-amber); font-size:13px;">₽${totalCost.toLocaleString()}</strong>
+                      <button class="pz-btn ${canAfford ? 'pz-btn-green' : ''}" data-buy-item="${it.id}:${buyQty}" ${!canAfford ? 'disabled' : ''}>
+                        ${locked ? `需 Lv.${it.shopUnlockedLevel}` : '购买'}
+                      </button>
+                    </div>
+                  </div>
+                `;
+              })
+              .join('')}
+          </div>
+        </div>
+
+        <div class="panel-card">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; flex-wrap:wrap; gap:8px;">
+            <strong style="font-size:15px; color:var(--pz-green);">💰 出售战利品换取卢布（点击立刻变现）</strong>
+            <button class="pz-btn pz-btn-amber" id="btn-trader-sell-valuables">⚡ 一键出售所有变卖物</button>
+          </div>
+          <div style="font-size:11px; color:var(--pz-muted); margin-bottom:10px;">
+            包括仓库、随身背包与安全箱内的物资。大红与高价电台可在此高价变现！
+          </div>
+          <div class="item-grid">
+            ${
+              sellableList.length > 0
+                ? sellableList
+                    .map(({ st, src }) =>
+                      this.renderItemCardHtml(
+                        st,
+                        `data-sell-${src}`,
+                        `出售 (${src === 'safe' ? '安全箱' : src === 'bag' ? '背包' : '仓库'})`
+                      )
+                    )
+                    .join('')
+                : `<div style="font-size:13px; color:#748578; padding:14px;">暂无可出售物品，去禁区摸几件大红回来吧！</div>`
+            }
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  private buildHideoutTabHtml(): string {
+    const h = this.save.hideout;
+    const upgrades: Array<{
+      key: keyof PlayerSave['hideout'];
+      icon: string;
+      name: string;
+      lv: number;
+      cost: number;
+      benefit: string;
+    }> = [
+      {
+        key: 'safeBoxLv',
+        icon: '🔒',
+        name: '钛合金保险安全箱扩容',
+        lv: h.safeBoxLv,
+        cost: h.safeBoxLv === 1 ? 18000 : 42000,
+        benefit: '容量 2格 → 4格 → 6格（局内摸到大红锁进安全箱，即使撤离失败也 100% 带回！）'
+      },
+      {
+        key: 'scannerLv',
+        icon: '📡',
+        name: '盖革神器与大红保险箱探测器',
+        lv: h.scannerLv,
+        cost: h.scannerLv === 1 ? 14000 : 32000,
+        benefit: 'Lv.2 脚下光点指引附近保险箱与神器方向；Lv.3 在右上角 PDA 雷达直接标出全图保险箱！'
+      },
+      {
+        key: 'medbayLv',
+        icon: '🏥',
+        name: '地堡战地医疗床',
+        lv: h.medbayLv,
+        cost: h.medbayLv === 1 ? 12000 : 28000,
+        benefit: '永久提升潜行者最大生命上限：100 HP → 120 HP → 140 HP'
+      },
+      {
+        key: 'stashLv',
+        icon: '📦',
+        name: '防爆军火仓库扩建',
+        lv: h.stashLv,
+        cost: h.stashLv === 1 ? 10000 : 25000,
+        benefit: '大仓库容量扩建：42格 → 66格 → 96格'
+      }
+    ];
+
+    return `
+      <div class="inv-two-col">
+        <div class="panel-card">
+          <strong style="font-size:15px; color:var(--pz-amber); display:block; margin-bottom:10px;">🛠️ 地堡藏身处设施升级 (УБЕЖИЩЕ)</strong>
+          <div style="display:flex; flex-direction:column; gap:10px;">
+            ${upgrades
+              .map((u) => {
+                const maxed = u.lv >= 3;
+                const canBuy = !maxed && this.save.rubles >= u.cost;
+                return `
+                  <div class="slot-box" style="padding:12px;">
+                    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                      <strong style="font-size:14px;">${u.icon} ${u.name} <span style="color:var(--pz-green);">Lv.${u.lv}/3</span></strong>
+                      <button class="pz-btn ${canBuy ? 'pz-btn-amber' : ''}" data-up-hideout="${u.key}:${u.cost}" ${!canBuy ? 'disabled' : ''}>
+                        ${maxed ? '✓ 已满级' : `升级 (₽${u.cost.toLocaleString()})`}
+                      </button>
+                    </div>
+                    <div style="font-size:12px; color:#b8c7bc; margin-top:6px;">${u.benefit}</div>
+                  </div>
+                `;
+              })
+              .join('')}
+          </div>
+        </div>
+
+        <div class="panel-card">
+          <strong style="font-size:15px; color:var(--pz-green); display:block; margin-bottom:10px;">📜 禁区联络人悬赏合同 (ЗАДАНИЯ)</strong>
+          <div style="display:flex; flex-direction:column; gap:10px;">
+            ${QUESTS.map((q) => {
+              const done = this.save.completedQuests.includes(q.id);
+              const cur =
+                q.kind === 'hand_in_item' && q.targetId
+                  ? Math.min(q.targetCount, this.countOwnedItemEverywhere(q.targetId))
+                  : Math.min(q.targetCount, this.save.questProgress[q.id] ?? 0);
+              const ready = !done && cur >= q.targetCount;
+              const rewardGun = q.rewardItemId ? ITEMS[q.rewardItemId]?.cnName : null;
+
+              return `
+                <div class="slot-box" style="padding:12px; border-color:${done ? '#35523c' : ready ? 'var(--pz-amber)' : 'var(--pz-border)'};">
+                  <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
+                    <div>
+                      <div style="font-size:11px; color:var(--pz-muted);">${q.giverCn} (${q.giverRu})</div>
+                      <strong style="font-size:14px; color:${done ? '#7ea387' : '#fff'};">${done ? '✓ ' : ''}${q.title}</strong>
+                    </div>
+                    ${
+                      done
+                        ? `<span style="font-size:11px; color:var(--pz-green);">已完成</span>`
+                        : `<button class="pz-btn ${ready ? 'pz-btn-green' : ''}" data-claim-quest="${q.id}" ${!ready ? 'disabled' : ''}>
+                            ${ready ? '🎁 交付领奖' : `进度 ${cur}/${q.targetCount}`}
+                          </button>`
+                    }
+                  </div>
+                  <div style="font-size:12px; color:#c2cfc5; margin-top:5px;">${q.description}</div>
+                  <div style="font-size:11px; color:var(--pz-amber); margin-top:6px;">
+                    奖励：₽${q.rewardRubles.toLocaleString()} + ${q.rewardXp} XP ${rewardGun ? `+ 【${rewardGun}】` : ''}
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  private countOwnedItemEverywhere(itemId: string): number {
+    let n = 0;
+    for (const list of [this.save.stashItems, this.save.backpackItems, this.save.safeBoxItems, this.save.pocketSlots]) {
+      for (const s of list) {
+        if (s.itemId === itemId) n += s.count;
+      }
+    }
+    return n;
+  }
+
+  private consumeOwnedItemEverywhere(itemId: string, needed: number): boolean {
+    if (this.countOwnedItemEverywhere(itemId) < needed) return false;
+    let rem = needed;
+    for (const list of [this.save.stashItems, this.save.backpackItems, this.save.safeBoxItems, this.save.pocketSlots]) {
+      for (let i = list.length - 1; i >= 0; i--) {
+        if (rem <= 0) break;
+        if (list[i].itemId === itemId) {
+          const take = Math.min(rem, list[i].count);
+          list[i].count -= take;
+          rem -= take;
+          if (list[i].count <= 0) list.splice(i, 1);
+        }
+      }
+    }
+    return true;
+  }
+
+  private sellAllValuables(): void {
+    // Protect items currently required by an uncompleted hand_in_item quest!
+    const protectedIds = new Set<string>();
+    for (const q of QUESTS) {
+      if (!this.save.completedQuests.includes(q.id) && q.kind === 'hand_in_item' && q.targetId) {
+        protectedIds.add(q.targetId);
+      }
+    }
+
+    let earned = 0;
+    let soldStacks = 0;
+    for (const list of [this.save.backpackItems, this.save.stashItems, this.save.safeBoxItems]) {
+      for (let i = list.length - 1; i >= 0; i--) {
+        const st = list[i];
+        const def = ITEMS[st.itemId];
+        if (def?.category === 'valuable' && !protectedIds.has(st.itemId)) {
+          earned += getStackValueRubles(st);
+          soldStacks += 1;
+          list.splice(i, 1);
+        }
+      }
+    }
+
+    if (soldStacks > 0) {
+      this.save.rubles += earned;
+      persistSave(this.save);
+      this.sound.playPickup(false);
+      this.showBunker(`💰 已一键出售 ${soldStacks} 组搜刮变卖物，入账 +₽${earned.toLocaleString()}！（任务所需物品已自动保留）`);
+    } else {
+      this.sound.playError();
+      this.showBunker('当前没有可一键出售的杂物（任务物品已自动为你保留）。');
+    }
+  }
+
+  private unloadBackpackToStash(): void {
+    const stashCap = getStashCapacity(this.save);
+    let moved = 0;
+    for (let i = this.save.backpackItems.length - 1; i >= 0; i--) {
+      const it = this.save.backpackItems[i];
+      const def = ITEMS[it.itemId];
+      // Keep 1 stack of active weapon's ammo in backpack for convenience, move all loot & excess!
+      const activeCal1 = this.save.loadout.primary ? ITEMS[this.save.loadout.primary.itemId]?.weapon?.caliber : null;
+      const activeCal2 = this.save.loadout.secondary ? ITEMS[this.save.loadout.secondary.itemId]?.weapon?.caliber : null;
+      if (def?.category === 'ammo' && (def.caliber === activeCal1 || def.caliber === activeCal2)) {
+        continue;
+      }
+      if (tryStoreInList(this.save.stashItems, stashCap, it)) {
+        this.save.backpackItems.splice(i, 1);
+        moved += 1;
+      }
+    }
+    for (let i = this.save.safeBoxItems.length - 1; i >= 0; i--) {
+      const it = this.save.safeBoxItems[i];
+      if (ITEMS[it.itemId]?.category === 'valuable') {
+        if (tryStoreInList(this.save.stashItems, stashCap, it)) {
+          this.save.safeBoxItems.splice(i, 1);
+          moved += 1;
+        }
+      }
+    }
+    persistSave(this.save);
+    this.sound.playUiClick();
+    this.showBunker(moved > 0 ? `📥 已将 ${moved} 组战利品安全卸入地堡大仓库！` : '背包内除当前枪械备弹外已无多余战利品。');
+  }
+
+  private quickRestockForRaid(): void {
+    let spent = 0;
+    const bpCap = getBackpackSlotCapacity(this.save);
+
+    // Ensure weapon mags are topped up & at least 60 rounds of primary/secondary ammo in backpack!
+    for (const wSlot of [this.save.loadout.primary, this.save.loadout.secondary]) {
+      if (!wSlot) continue;
+      const w = ITEMS[wSlot.itemId]?.weapon;
+      if (!w) continue;
+      wSlot.mag = w.magSize;
+
+      const ammoDef = Object.values(ITEMS).find((i) => i.category === 'ammo' && i.caliber === w.caliber);
+      if (!ammoDef) continue;
+      const targetReserve = w.caliber === '12g' || w.caliber === '762x54' ? 28 : 75;
+      const currentRes = this.save.backpackItems
+        .filter((i) => i.itemId === ammoDef.id)
+        .reduce((s, i) => s + i.count, 0);
+
+      let need = Math.max(0, targetReserve - currentRes);
+      if (need > 0) {
+        // Pull from Stash first!
+        for (let i = this.save.stashItems.length - 1; i >= 0 && need > 0; i--) {
+          if (this.save.stashItems[i].itemId === ammoDef.id) {
+            const take = Math.min(need, this.save.stashItems[i].count);
+            if (tryStoreInList(this.save.backpackItems, bpCap, createItemStack(ammoDef.id, take))) {
+              this.save.stashItems[i].count -= take;
+              if (this.save.stashItems[i].count <= 0) this.save.stashItems.splice(i, 1);
+              need -= take;
+            }
+          }
+        }
+        // Buy remaining from Sidorovich automatically if affordable
+        if (need > 0 && this.save.rubles >= need * ammoDef.price) {
+          const buyStack = createItemStack(ammoDef.id, need);
+          if (tryStoreInList(this.save.backpackItems, bpCap, buyStack)) {
+            this.save.rubles -= need * ammoDef.price;
+            spent += need * ammoDef.price;
+          }
+        }
+      }
+    }
+
+    // Ensure at least 2 AI-2 Medkits & 2 Bandages in Tactical Pockets!
+    for (const [medId, minCnt] of [
+      ['ai2_medkit', 2],
+      ['bandage', 2],
+      ['antirad_vodka', 1]
+    ] as Array<[string, number]>) {
+      const cur = this.save.pocketSlots.filter((i) => i.itemId === medId).reduce((s, i) => s + i.count, 0);
+      let need = Math.max(0, minCnt - cur);
+      const def = ITEMS[medId];
+      for (let i = this.save.stashItems.length - 1; i >= 0 && need > 0; i--) {
+        if (this.save.stashItems[i].itemId === medId) {
+          const take = Math.min(need, this.save.stashItems[i].count);
+          if (tryStoreInList(this.save.pocketSlots, 4, createItemStack(medId, take))) {
+            this.save.stashItems[i].count -= take;
+            if (this.save.stashItems[i].count <= 0) this.save.stashItems.splice(i, 1);
+            need -= take;
+          }
+        }
+      }
+      if (need > 0 && def && this.save.rubles >= need * def.price) {
+        if (tryStoreInList(this.save.pocketSlots, 4, createItemStack(medId, need))) {
+          this.save.rubles -= need * def.price;
+          spent += need * def.price;
+        }
+      }
+    }
+
+    // Also repair equipped armor to full durability for free/small fee!
+    if (this.save.loadout.armor) {
+      const aDef = ITEMS[this.save.loadout.armor.itemId]?.armor;
+      if (aDef) this.save.loadout.armor.durability = aDef.maxDurability;
+    }
+
+    persistSave(this.save);
+    this.sound.playPickup(true);
+    this.showBunker(
+      spent > 0
+        ? `⚡ 战备补给完毕！已装满弹匣、护甲维修完毕并补齐备弹与急救包（采购花费 ₽${spent.toLocaleString()}）`
+        : '⚡ 已从大仓库自动补齐弹药、急救包并修复护甲耐久！'
+    );
+  }
+
+  private bindBunkerEvents(): void {
+    this.root.querySelector('#btn-touch-mode')?.addEventListener('click', () => {
+      this.save.touchMode =
+        this.save.touchMode === 'auto' ? 'on' : this.save.touchMode === 'on' ? 'off' : 'auto';
+      persistSave(this.save);
+      this.sound.playUiClick();
+      this.renderBunker();
+    });
+
+    this.root.querySelector('#btn-mute')?.addEventListener('click', () => {
+      this.sound.setMuted(!this.sound.isMuted());
+      this.renderBunker();
+    });
+
+    this.root.querySelectorAll('[data-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.bunkerTab = (btn as HTMLElement).dataset.tab as BunkerTab;
+        this.sound.playUiClick();
+        this.renderBunker();
+      });
+    });
+
+    this.root.querySelectorAll('[data-deploy]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const zId = (btn as HTMLElement).dataset.deploy;
+        const zone = RAID_ZONES.find((z) => z.id === zId);
+        if (zone) this.launchRaid(zone);
+      });
+    });
+
+    this.root.querySelector('#btn-quick-restock')?.addEventListener('click', () => this.quickRestockForRaid());
+    this.root.querySelector('#btn-unload-loot')?.addEventListener('click', () => this.unloadBackpackToStash());
+    this.root.querySelector('#btn-stash-unload-all')?.addEventListener('click', () => this.unloadBackpackToStash());
+    this.root.querySelector('#btn-sell-valuables')?.addEventListener('click', () => this.sellAllValuables());
+    this.root.querySelector('#btn-stash-sell-junk')?.addEventListener('click', () => this.sellAllValuables());
+    this.root.querySelector('#btn-trader-sell-valuables')?.addEventListener('click', () => this.sellAllValuables());
+
+    this.root.querySelector('#btn-reset-save')?.addEventListener('click', () => {
+      if (window.confirm('确定重置所有仓库物资与等级，重新开始禁区开荒吗？')) {
+        const fresh = resetPlayerSave();
+        Object.assign(this.save, fresh);
+        this.showBunker('已重置潜行者档案，祝你在禁区好运！');
+      }
+    });
+
+    // Unequip loadout slot -> Stash
+    this.root.querySelectorAll('[data-unequip]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const slot = (btn as HTMLElement).dataset.unequip as keyof PlayerSave['loadout'];
+        const item = this.save.loadout[slot];
+        if (!item) return;
+        if (tryStoreInList(this.save.stashItems, getStashCapacity(this.save), item)) {
+          this.save.loadout[slot] = null;
+          persistSave(this.save);
+          this.sound.playUiClick();
+          this.renderBunker();
+        } else {
+          this.sound.playError();
+          this.showBunker('⚠️ 大仓库已满！请先出售杂物或升级仓库。');
+        }
+      });
+    });
+
+    // Move from SafeBox / Pockets / Backpack -> Stash
+    const bindMoveToStash = (attr: string, list: ItemStack[]) => {
+      this.root.querySelectorAll(`[${attr}]`).forEach((card) => {
+        card.addEventListener('click', () => {
+          const uid = (card as HTMLElement).getAttribute(attr);
+          const idx = list.findIndex((i) => i.uid === uid);
+          if (idx === -1) return;
+          if (tryStoreInList(this.save.stashItems, getStashCapacity(this.save), list[idx])) {
+            list.splice(idx, 1);
+            persistSave(this.save);
+            this.sound.playUiClick();
+            this.renderBunker();
+          } else {
+            this.sound.playError();
+            this.showBunker('⚠️ 大仓库格子已满！');
+          }
+        });
+      });
+    };
+    bindMoveToStash('data-from-safe', this.save.safeBoxItems);
+    bindMoveToStash('data-from-pocket', this.save.pocketSlots);
+    bindMoveToStash('data-from-bag', this.save.backpackItems);
+
+    // Click item in Stash -> Equip (if weapon/armor/backpack/artifact) OR Move to Pockets/Backpack!
+    this.root.querySelectorAll('[data-from-stash]').forEach((card) => {
+      card.addEventListener('click', () => {
+        const uid = (card as HTMLElement).getAttribute('data-from-stash');
+        const idx = this.save.stashItems.findIndex((i) => i.uid === uid);
+        if (idx === -1) return;
+        const st = this.save.stashItems[idx];
+        const def = ITEMS[st.itemId];
+        if (!def) return;
+
+        const swapSlot = (slotKey: keyof PlayerSave['loadout']) => {
+          const old = this.save.loadout[slotKey];
+          this.save.stashItems.splice(idx, 1);
+          this.save.loadout[slotKey] = st;
+          if (old) this.save.stashItems.push(old);
+        };
+
+        if (def.category === 'weapon') {
+          if (def.weapon?.spriteStyle === 'pistol' && (!this.save.loadout.secondary || this.save.loadout.primary)) {
+            swapSlot('secondary');
+          } else if (!this.save.loadout.primary) {
+            swapSlot('primary');
+          } else if (!this.save.loadout.secondary) {
+            swapSlot('secondary');
+          } else {
+            swapSlot('primary');
+          }
+        } else if (def.category === 'armor') {
+          swapSlot('armor');
+        } else if (def.category === 'backpack') {
+          swapSlot('backpack');
+        } else if (def.category === 'artifact') {
+          if (!this.save.loadout.artifact1) swapSlot('artifact1');
+          else swapSlot('artifact2');
+        } else if (def.category === 'med' || def.category === 'throwable') {
+          if (
+            tryStoreInList(this.save.pocketSlots, 4, st) ||
+            tryStoreInList(this.save.backpackItems, getBackpackSlotCapacity(this.save), st)
+          ) {
+            this.save.stashItems.splice(idx, 1);
+          } else {
+            this.sound.playError();
+            this.showBunker('⚠️ 随身口袋与背包已满！');
+            return;
+          }
+        } else {
+          if (tryStoreInList(this.save.backpackItems, getBackpackSlotCapacity(this.save), st)) {
+            this.save.stashItems.splice(idx, 1);
+          } else {
+            this.sound.playError();
+            this.showBunker('⚠️ 随身背包已满！');
+            return;
+          }
+        }
+
+        persistSave(this.save);
+        this.sound.playPickup(def.category === 'ammo');
+        this.renderBunker();
+      });
+    });
+
+    // Trader shop filter & purchase
+    this.root.querySelectorAll('[data-shop-filter]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.shopFilter = (btn as HTMLElement).dataset.shopFilter as ShopFilter;
+        this.sound.playUiClick();
+        this.renderBunker();
+      });
+    });
+
+    this.root.querySelectorAll('[data-buy-item]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const [itemId, qtyStr] = ((btn as HTMLElement).dataset.buyItem ?? '').split(':');
+        const qty = Number(qtyStr) || 1;
+        const def = ITEMS[itemId];
+        if (!def) return;
+        const cost = def.price * qty;
+        if (this.save.rubles < cost) return;
+
+        const stack = createItemStack(itemId, qty);
+        // Auto-equip or place into Backpack/Stash
+        let placed = false;
+        if (def.category === 'weapon' && !this.save.loadout.primary) {
+          this.save.loadout.primary = stack;
+          placed = true;
+        } else if (def.category === 'armor' && !this.save.loadout.armor) {
+          this.save.loadout.armor = stack;
+          placed = true;
+        } else if (def.category === 'backpack' && !this.save.loadout.backpack) {
+          this.save.loadout.backpack = stack;
+          placed = true;
+        } else if (def.category === 'med' && tryStoreInList(this.save.pocketSlots, 4, stack)) {
+          placed = true;
+        } else if (
+          def.category === 'ammo' &&
+          tryStoreInList(this.save.backpackItems, getBackpackSlotCapacity(this.save), stack)
+        ) {
+          placed = true;
+        } else if (tryStoreInList(this.save.stashItems, getStashCapacity(this.save), stack)) {
+          placed = true;
+        }
+
+        if (!placed) {
+          this.sound.playError();
+          this.showBunker('⚠️ 大仓库与随身背包均已满，无法购买！');
+          return;
+        }
+        this.save.rubles -= cost;
+        persistSave(this.save);
+        this.sound.playPickup(def.category === 'ammo');
+        this.showBunker(`✓ 已购买【${def.cnName}${qty > 1 ? ` ×${qty}` : ''}】(-₽${cost.toLocaleString()})`);
+      });
+    });
+
+    // Trader direct item selling
+    const bindSellFrom = (attr: string, list: ItemStack[]) => {
+      this.root.querySelectorAll(`[${attr}]`).forEach((card) => {
+        card.addEventListener('click', () => {
+          const uid = (card as HTMLElement).getAttribute(attr);
+          const idx = list.findIndex((i) => i.uid === uid);
+          if (idx === -1) return;
+          const st = list[idx];
+          const val = getStackValueRubles(st);
+          const name = ITEMS[st.itemId]?.cnName ?? st.itemId;
+          list.splice(idx, 1);
+          this.save.rubles += val;
+          persistSave(this.save);
+          this.sound.playPickup(false);
+          this.showBunker(`💰 出售【${name}】获得 +₽${val.toLocaleString()}！`);
+        });
+      });
+    };
+    bindSellFrom('data-sell-stash', this.save.stashItems);
+    bindSellFrom('data-sell-bag', this.save.backpackItems);
+    bindSellFrom('data-sell-safe', this.save.safeBoxItems);
+
+    // Hideout Upgrades
+    this.root.querySelectorAll('[data-up-hideout]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const [key, costStr] = ((btn as HTMLElement).dataset.upHideout ?? '').split(':') as [
+          keyof PlayerSave['hideout'],
+          string
+        ];
+        const cost = Number(costStr);
+        if (this.save.hideout[key] < 3 && this.save.rubles >= cost) {
+          this.save.rubles -= cost;
+          this.save.hideout[key] += 1;
+          persistSave(this.save);
+          this.sound.playQuestComplete();
+          this.showBunker(`🛠️ 藏身处设施升级成功（当前 Lv.${this.save.hideout[key]}）！`);
+        }
+      });
+    });
+
+    // Claim Quests
+    this.root.querySelectorAll('[data-claim-quest]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const qId = (btn as HTMLElement).dataset.claimQuest;
+        const q = QUESTS.find((x) => x.id === qId);
+        if (!q || this.save.completedQuests.includes(q.id)) return;
+
+        if (q.kind === 'hand_in_item' && q.targetId) {
+          if (!this.consumeOwnedItemEverywhere(q.targetId, q.targetCount)) {
+            this.sound.playError();
+            return;
+          }
+        }
+
+        this.save.completedQuests.push(q.id);
+        this.save.rubles += q.rewardRubles;
+        addPlayerXp(this.save, q.rewardXp);
+        if (q.rewardItemId) {
+          tryStoreInList(
+            this.save.stashItems,
+            getStashCapacity(this.save) + 5,
+            createItemStack(q.rewardItemId, q.rewardItemCount ?? 1)
+          );
+        }
+        persistSave(this.save);
+        this.sound.playQuestComplete();
+        this.showBunker(
+          `🎁 完成悬赏【${q.title}】！获得 ₽${q.rewardRubles.toLocaleString()} + ${q.rewardXp} XP${q.rewardItemId ? ` + ${ITEMS[q.rewardItemId]?.cnName}（已放入仓库）` : ''}！`
+        );
+      });
+    });
+  }
+
+  // ===================== IN-RAID HUD & TOUCH TWIN-STICK =====================
+  private renderRaidHudShell(): void {
+    const showTouch = this.isTouchControlsEnabled();
+
+    this.root.innerHTML = `
+      <div class="raid-hud">
+        <div class="hud-top-left">
+          <div class="hud-box">
+            <div class="bar-row">
+              <span style="width:42px; color:#63e688;">❤️ 生命</span>
+              <div class="bar-track"><div class="bar-fill" id="r-hp-fill" style="width:100%; background:#48dc6c;"></div></div>
+              <span id="r-hp-txt" style="width:54px; text-align:right;">100/100</span>
+            </div>
+            <div class="bar-row">
+              <span style="width:42px; color:#63b8ff;">🛡️ 护甲</span>
+              <div class="bar-track"><div class="bar-fill" id="r-arm-fill" style="width:100%; background:#4ca3eb;"></div></div>
+              <span id="r-arm-txt" style="width:54px; text-align:right;">65/65</span>
+            </div>
+            <div class="bar-row">
+              <span style="width:42px; color:#ffd24c;">⚡ 体力</span>
+              <div class="bar-track"><div class="bar-fill" id="r-stm-fill" style="width:100%; background:#e6b83c;"></div></div>
+              <span id="r-rad-txt" style="width:54px; text-align:right; color:#a4b8a8;">☢️ 0</span>
+            </div>
+          </div>
+
+          <div class="hud-box" style="display:flex; justify-content:space-between; align-items:center; gap:8px; font-size:12px; font-weight:700;">
+            <span id="r-time-txt" style="color:var(--pz-amber);">⏱ 06:00</span>
+            <span id="r-weight-txt">⚖️ 8.0/22kg</span>
+            <span id="r-bleed-tag" style="display:none; color:#ff4d57; font-weight:900;">🩸 流血中!</span>
+          </div>
+
+          <div class="hud-box" id="r-ext-compass" style="font-size:12px; font-weight:800; color:#4dff88; border-color:#3a7a4e;">
+            🟢 撤离点指引计算中...
+          </div>
+        </div>
+
+        <div class="hud-top-right pointer-auto">
+          <button class="pz-btn" id="r-btn-map">🗺️ 地图 (M)</button>
+          <button class="pz-btn pz-btn-amber" id="r-btn-bag">🎒 背包/安全箱 (Tab)</button>
+          <button class="pz-btn pz-btn-red" id="r-btn-abort">🏳️ 撤退</button>
+        </div>
+        <div id="r-minimap-hotspot" class="pointer-auto" title="点击展开战术大地图 [M]"
+          style="position:fixed; right:12px; top:54px; width:136px; height:148px; cursor:pointer;"></div>
+
+        <div class="toast-stack" id="r-toasts"></div>
+
+        <div class="extract-banner" id="r-ext-banner" style="display:none;">
+          <div id="r-ext-title" style="font-size:14px; font-weight:900; color:#4dff88; margin-bottom:6px;">🚁 正在撤离...</div>
+          <div class="bar-track" style="height:10px;"><div class="bar-fill" id="r-ext-fill" style="width:0%; background:#4dff88;"></div></div>
+        </div>
+
+        <div class="hud-center-prompts pointer-auto">
+          <div class="hud-box" id="r-channel-box" style="display:none; min-width:200px; text-align:center;">
+            <div id="r-channel-lbl" style="font-size:12px; font-weight:800; color:var(--pz-amber); margin-bottom:4px;">换弹中...</div>
+            <div class="bar-track"><div class="bar-fill" id="r-channel-fill" style="width:0%; background:var(--pz-amber);"></div></div>
+          </div>
+          <div class="interact-pill" id="r-prompt-btn" style="display:none;">[F] 搜刮容器</div>
+        </div>
+
+        ${
+          !showTouch
+            ? `
+          <div class="hud-hotbar pointer-auto">
+            <button class="hot-slot active" id="r-hot-gun">🔫 武器 [1/2]</button>
+            <div class="hot-slot" id="r-hot-ammo" style="min-width:82px; cursor:pointer;" title="点击换弹 [R]">8 / 48 [R]</div>
+            <button class="hot-slot" id="r-hot-med">🩹 急救 [3]</button>
+            <button class="hot-slot" id="r-hot-rad">🍾 抗辐 [4]</button>
+            <button class="hot-slot" id="r-hot-gren">💣 手雷 [G]</button>
+            <button class="hot-slot" id="r-hot-bolt" style="color:var(--pz-cyan);">🔩 螺母 [B]</button>
+          </div>
+        `
+            : `
+          <div class="touch-layer">
+            <div class="joy-zone joy-left" id="t-joy-move">
+              <div class="joy-knob" id="t-knob-move"></div>
+            </div>
+            <div class="joy-zone joy-right" id="t-joy-aim">
+              <div class="joy-knob" id="t-knob-aim">🎯</div>
+            </div>
+            <div class="touch-action-cluster">
+              <button class="t-btn" id="t-btn-loot">🔍<span>搜刮</span></button>
+              <button class="t-btn" id="t-btn-reload">🔄<span id="r-hot-ammo">换弹</span></button>
+              <button class="t-btn" id="t-btn-swap">🔀<span id="r-hot-gun">切枪</span></button>
+              <button class="t-btn" id="t-btn-med">🩹<span id="r-hot-med">打药</span></button>
+              <button class="t-btn" id="t-btn-bolt" style="color:var(--pz-cyan);">🔩<span>排雷</span></button>
+              <button class="t-btn" id="t-btn-gren">💣<span id="r-hot-gren">手雷</span></button>
+            </div>
+          </div>
+        `
+        }
+
+        <div id="r-modal-host"></div>
+      </div>
+    `;
+
+    this.raidDom = {
+      hpFill: this.root.querySelector('#r-hp-fill') as HTMLElement,
+      hpText: this.root.querySelector('#r-hp-txt') as HTMLElement,
+      armorFill: this.root.querySelector('#r-arm-fill') as HTMLElement,
+      armorText: this.root.querySelector('#r-arm-txt') as HTMLElement,
+      stamFill: this.root.querySelector('#r-stm-fill') as HTMLElement,
+      radText: this.root.querySelector('#r-rad-txt') as HTMLElement,
+      bleedTag: this.root.querySelector('#r-bleed-tag') as HTMLElement,
+      timeText: this.root.querySelector('#r-time-txt') as HTMLElement,
+      weightText: this.root.querySelector('#r-weight-txt') as HTMLElement,
+      extractCompass: this.root.querySelector('#r-ext-compass') as HTMLElement,
+      extractBanner: this.root.querySelector('#r-ext-banner') as HTMLElement,
+      extractBannerTitle: this.root.querySelector('#r-ext-title') as HTMLElement,
+      extractBannerFill: this.root.querySelector('#r-ext-fill') as HTMLElement,
+      channelBar: this.root.querySelector('#r-channel-box') as HTMLElement,
+      channelLabel: this.root.querySelector('#r-channel-lbl') as HTMLElement,
+      channelFill: this.root.querySelector('#r-channel-fill') as HTMLElement,
+      promptBtn: this.root.querySelector('#r-prompt-btn') as HTMLElement,
+      toastsBox: this.root.querySelector('#r-toasts') as HTMLElement,
+      weaponBtn: this.root.querySelector('#r-hot-gun') as HTMLElement,
+      ammoText: this.root.querySelector('#r-hot-ammo') as HTMLElement,
+      medBtn: this.root.querySelector('#r-hot-med') as HTMLElement,
+      radBtn: this.root.querySelector('#r-hot-rad') as HTMLElement | undefined,
+      grenBtn: this.root.querySelector('#r-hot-gren') as HTMLElement,
+      touchLootBtn: this.root.querySelector('#t-btn-loot') as HTMLElement | undefined,
+      modalHost: this.root.querySelector('#r-modal-host') as HTMLElement
+    };
+
+    this.root.querySelector('#r-btn-map')?.addEventListener('click', () => this.engine.toggleBigMap());
+    this.root.querySelector('#r-minimap-hotspot')?.addEventListener('click', () => this.engine.toggleBigMap());
+    this.root.querySelector('#r-btn-bag')?.addEventListener('click', () => this.engine.toggleBag());
+    this.root.querySelector('#r-btn-abort')?.addEventListener('click', () => {
+      if (window.confirm('确定放弃本次搜刮提前撤退吗？（仅🔒安全箱内的物资可带回地堡）')) {
+        this.engine.abortRaidToBunker();
+      }
+    });
+
+    this.raidDom.promptBtn?.addEventListener('click', () => this.input.triggerAction('interact'));
+    this.root.querySelector('#r-hot-gun')?.addEventListener('click', () => this.input.triggerAction('swap'));
+    this.root.querySelector('#r-hot-ammo')?.addEventListener('click', () => this.input.triggerAction('reload'));
+    this.root.querySelector('#r-hot-med')?.addEventListener('click', () => this.input.triggerAction('heal'));
+    this.root.querySelector('#r-hot-rad')?.addEventListener('click', () => this.input.triggerAction('antirad'));
+    this.root.querySelector('#r-hot-gren')?.addEventListener('click', () => this.input.triggerAction('grenade'));
+    this.root.querySelector('#r-hot-bolt')?.addEventListener('click', () => this.input.triggerAction('bolt'));
+
+    if (showTouch) {
+      this.bindMobileTwinSticks();
+    }
+  }
+
+  private bindMobileTwinSticks(): void {
+    // Left Move Joystick
+    const moveZone = this.root.querySelector('#t-joy-move') as HTMLElement | null;
+    const moveKnob = this.root.querySelector('#t-knob-move') as HTMLElement | null;
+    if (moveZone && moveKnob) {
+      let tid: number | null = null;
+      const updateMove = (cx: number, cy: number) => {
+        const rect = moveZone.getBoundingClientRect();
+        const ox = rect.left + rect.width * 0.5;
+        const oy = rect.top + rect.height * 0.5;
+        const maxR = rect.width * 0.36;
+        let dx = cx - ox;
+        let dy = cy - oy;
+        const d = Math.hypot(dx, dy);
+        if (d > maxR) {
+          dx = (dx / d) * maxR;
+          dy = (dy / d) * maxR;
+        }
+        moveKnob.style.transform = `translate(${dx}px, ${dy}px)`;
+        this.input.touchMoveX = dx / maxR;
+        this.input.touchMoveY = dy / maxR;
+      };
+      moveZone.addEventListener(
+        'touchstart',
+        (e) => {
+          const t = e.changedTouches[0];
+          tid = t.identifier;
+          updateMove(t.clientX, t.clientY);
+        },
+        { passive: true }
+      );
+      moveZone.addEventListener(
+        'touchmove',
+        (e) => {
+          for (const t of Array.from(e.changedTouches)) {
+            if (t.identifier === tid) updateMove(t.clientX, t.clientY);
+          }
+        },
+        { passive: true }
+      );
+      const resetMove = (e: TouchEvent) => {
+        for (const t of Array.from(e.changedTouches)) {
+          if (t.identifier === tid) {
+            tid = null;
+            moveKnob.style.transform = 'translate(0, 0)';
+            this.input.touchMoveX = 0;
+            this.input.touchMoveY = 0;
+          }
+        }
+      };
+      moveZone.addEventListener('touchend', resetMove);
+      moveZone.addEventListener('touchcancel', resetMove);
+    }
+
+    // Right Aim & Auto-Fire Twin-Stick (Drag >35% to aim & auto-fire; Quick Tap to auto-lock nearest enemy & shoot!)
+    const aimZone = this.root.querySelector('#t-joy-aim') as HTMLElement | null;
+    const aimKnob = this.root.querySelector('#t-knob-aim') as HTMLElement | null;
+    if (aimZone && aimKnob) {
+      let aid: number | null = null;
+      let draggedFar = false;
+      const updateAim = (cx: number, cy: number) => {
+        const rect = aimZone.getBoundingClientRect();
+        const ox = rect.left + rect.width * 0.5;
+        const oy = rect.top + rect.height * 0.5;
+        const maxR = rect.width * 0.36;
+        let dx = cx - ox;
+        let dy = cy - oy;
+        const d = Math.hypot(dx, dy);
+        if (d > maxR * 0.26) {
+          draggedFar = true;
+          this.input.touchAimActive = true;
+          this.input.touchAimAngle = Math.atan2(dy, dx);
+          this.input.touchAutoFiring = d > maxR * 0.38;
+        }
+        if (d > maxR) {
+          dx = (dx / d) * maxR;
+          dy = (dy / d) * maxR;
+        }
+        aimKnob.style.transform = `translate(${dx}px, ${dy}px)`;
+      };
+      aimZone.addEventListener(
+        'touchstart',
+        (e) => {
+          e.preventDefault();
+          const t = e.changedTouches[0];
+          aid = t.identifier;
+          draggedFar = false;
+          updateAim(t.clientX, t.clientY);
+        },
+        { passive: false }
+      );
+      aimZone.addEventListener(
+        'touchmove',
+        (e) => {
+          e.preventDefault();
+          for (const t of Array.from(e.changedTouches)) {
+            if (t.identifier === aid) updateAim(t.clientX, t.clientY);
+          }
+        },
+        { passive: false }
+      );
+      const endAim = (e: TouchEvent) => {
+        for (const t of Array.from(e.changedTouches)) {
+          if (t.identifier === aid) {
+            if (!draggedFar) {
+              // Quick tap: smart snap-aim to closest visible zombie/bandit & fire!
+              this.engine.snapTouchAimToNearestEnemy();
+              this.input.triggerAction('fire');
+            }
+            aid = null;
+            aimKnob.style.transform = 'translate(0, 0)';
+            this.input.touchAutoFiring = false;
+          }
+        }
+      };
+      aimZone.addEventListener('touchend', endAim);
+      aimZone.addEventListener('touchcancel', endAim);
+    }
+
+    const bindTouchBtn = (sel: string, act: Parameters<RaidInput['triggerAction']>[0]) => {
+      this.root.querySelector(sel)?.addEventListener('touchstart', (e) => {
+        e.preventDefault();
+        this.input.triggerAction(act);
+      });
+      this.root.querySelector(sel)?.addEventListener('click', () => this.input.triggerAction(act));
+    };
+    bindTouchBtn('#t-btn-loot', 'interact');
+    bindTouchBtn('#t-btn-reload', 'reload');
+    bindTouchBtn('#t-btn-swap', 'swap');
+    bindTouchBtn('#t-btn-med', 'heal');
+    bindTouchBtn('#t-btn-bolt', 'bolt');
+    bindTouchBtn('#t-btn-gren', 'grenade');
+  }
+
+  public syncRaidHud(h: RaidHudState): void {
+    if (this.mode !== 'raid') return;
+    const d = this.raidDom;
+
+    const modalOpen = Boolean(h.openContainer || h.bagOpen || h.bigMapOpen);
+    this.canvas.classList.toggle('cursor-normal', modalOpen || this.isTouchControlsEnabled());
+
+    if (d.hpFill && d.hpText) {
+      const r = Math.max(0, Math.min(1, h.hp / h.maxHp));
+      d.hpFill.style.width = `${r * 100}%`;
+      d.hpFill.style.background = r > 0.5 ? '#48dc6c' : r > 0.25 ? '#f0b840' : '#ff4252';
+      d.hpText.textContent = `${h.hp}/${h.maxHp}`;
+    }
+    if (d.armorFill && d.armorText) {
+      const ar = h.armorMax > 0 ? Math.max(0, Math.min(1, h.armorDurability / h.armorMax)) : 0;
+      d.armorFill.style.width = `${ar * 100}%`;
+      d.armorText.textContent = h.armorMax > 0 ? `${h.armorDurability}/${h.armorMax}` : '无护甲';
+    }
+    if (d.stamFill) d.stamFill.style.width = `${h.stamina}%`;
+    if (d.radText) {
+      d.radText.textContent = `☢️ ${h.radiation}`;
+      d.radText.style.color = h.radiation >= 50 ? '#ff525e' : h.radiation > 15 ? '#ffd24c' : '#a4b8a8';
+    }
+    if (d.bleedTag) d.bleedTag.style.display = h.bleeding ? 'inline' : 'none';
+
+    if (d.timeText) {
+      const mm = String(Math.floor(h.raidTimeLeft / 60)).padStart(2, '0');
+      const ss = String(h.raidTimeLeft % 60).padStart(2, '0');
+      d.timeText.textContent = `⏱ ${mm}:${ss}`;
+      d.timeText.style.color = h.raidTimeLeft < 60 ? '#ff525e' : 'var(--pz-amber)';
+    }
+    if (d.weightText) {
+      d.weightText.textContent = `⚖️ ${h.weightKg.toFixed(1)}/${h.maxWeightKg}kg`;
+      d.weightText.style.color = h.weightKg > h.maxWeightKg ? '#ff5c66' : '#dce6de';
+    }
+
+    if (d.extractCompass && h.nearestExtractInfo) {
+      const arrows = ['→', '↘', '↓', '↙', '←', '↖', '↑', '↗'];
+      const norm = ((h.nearestExtractInfo.angle + Math.PI * 2) % (Math.PI * 2));
+      const arrow = arrows[Math.round(norm / (Math.PI / 4)) % 8];
+      d.extractCompass.textContent = `🟢 ${arrow} ${h.nearestExtractInfo.name} (${h.nearestExtractInfo.distMeters}m)`;
+    }
+
+    if (d.extractBanner && d.extractBannerTitle && d.extractBannerFill) {
+      const showExt = Boolean(h.extractName && h.extractProgress > 0);
+      d.extractBanner.style.display = showExt ? 'block' : 'none';
+      if (showExt) {
+        const rem = ((1 - h.extractProgress) * 5.5).toFixed(1);
+        d.extractBannerTitle.textContent = `🚁 正在撤离：${h.extractName} (${rem}s)`;
+        d.extractBannerFill.style.width = `${h.extractProgress * 100}%`;
+      }
+    }
+
+    if (d.channelBar && d.channelLabel && d.channelFill) {
+      if (h.medUseProgress > 0) {
+        d.channelBar.style.display = 'block';
+        d.channelLabel.textContent = `💊 ${h.medUseLabel}`;
+        d.channelFill.style.width = `${h.medUseProgress * 100}%`;
+      } else if (h.reloadingProgress > 0) {
+        d.channelBar.style.display = 'block';
+        d.channelLabel.textContent = `🔄 正在装填弹匣...`;
+        d.channelFill.style.width = `${h.reloadingProgress * 100}%`;
+      } else {
+        d.channelBar.style.display = 'none';
+      }
+    }
+
+    if (d.promptBtn) {
+      const showP = Boolean(h.nearbyPrompt && !modalOpen);
+      d.promptBtn.style.display = showP ? 'block' : 'none';
+      if (showP) d.promptBtn.textContent = `[F] ${h.nearbyPrompt}`;
+    }
+    if (d.touchLootBtn) {
+      d.touchLootBtn.classList.toggle('highlight-loot', Boolean(h.nearbyPrompt));
+    }
+
+    if (d.weaponBtn) {
+      d.weaponBtn.textContent = this.isTouchControlsEnabled()
+        ? h.weaponName.slice(0, 4)
+        : `🔫 ${h.weaponName}`;
+    }
+    if (d.ammoText) {
+      d.ammoText.textContent = this.isTouchControlsEnabled()
+        ? `${h.mag}/${h.reserveAmmo}`
+        : `${h.mag} / ${h.reserveAmmo} [R]`;
+    }
+    if (d.medBtn) {
+      d.medBtn.textContent = this.isTouchControlsEnabled() ? `打药(${h.medCount})` : `🩹 急救 ×${h.medCount} [3]`;
+    }
+    if (d.radBtn) {
+      d.radBtn.textContent = `🍾 抗辐 ×${h.antiradCount} [4]`;
+    }
+    if (d.grenBtn) {
+      d.grenBtn.textContent = this.isTouchControlsEnabled() ? `雷(${h.grenadeCount})` : `💣 手雷 ×${h.grenadeCount} [G]`;
+    }
+
+    if (d.toastsBox) {
+      d.toastsBox.innerHTML = h.toasts.map((t) => `<div class="toast-msg">${t}</div>`).join('');
+    }
+
+    this.syncRaidOverlayModals(h);
+  }
+
+  private syncRaidOverlayModals(h: RaidHudState): void {
+    const host = this.raidDom.modalHost;
+    if (!host) return;
+
+    if (!h.openContainer && !h.bagOpen && !h.bigMapOpen) {
+      if (this.lastModalKey !== '') {
+        host.innerHTML = '';
+        this.lastModalKey = '';
+      }
+      return;
+    }
+
+    // Build deterministic signature so we only re-render DOM when items/inspection state changes,
+    // updating only the progress bar width during smooth 60fps search-wheel scanning!
+    if (h.openContainer) {
+      const sig = `loot:${h.openContainer.id}:${h.openContainer.items.map((i) => `${i.uid}_${i.count}_${i.inspected ? 1 : 0}`).join(',')}:bag:${this.save.backpackItems.length}:${this.save.safeBoxItems.length}:${this.save.pocketSlots.length}`;
+      if (sig !== this.lastModalKey) {
+        this.lastModalKey = sig;
+        this.renderRaidLootModal(host, h);
+      }
+      const progBar = host.querySelector('#active-search-bar') as HTMLElement | null;
+      if (progBar) {
+        progBar.style.width = `${Math.round(h.searchSlotProgress * 100)}%`;
+      }
+      return;
+    }
+
+    if (h.bagOpen) {
+      const sig = `bag:${this.save.backpackItems.map((i) => `${i.uid}_${i.count}`).join(',')}:${this.save.safeBoxItems.map((i) => `${i.uid}_${i.count}`).join(',')}:${this.save.pocketSlots.map((i) => `${i.uid}_${i.count}`).join(',')}`;
+      if (sig !== this.lastModalKey) {
+        this.lastModalKey = sig;
+        this.renderRaidBagModal(host);
+      }
+      return;
+    }
+
+    if (h.bigMapOpen) {
+      if (this.lastModalKey !== 'bigmap') {
+        this.lastModalKey = 'bigmap';
+        this.renderBigMapModal(host);
+      }
+    }
+  }
+
+  private renderRaidLootModal(host: HTMLElement, h: RaidHudState): void {
+    const cont = h.openContainer!;
+    const safeCap = getSafeBoxCapacity(this.save);
+    const bpCap = getBackpackSlotCapacity(this.save);
+    const allInspected = cont.items.length > 0 && cont.items.every((i) => i.inspected);
+
+    host.innerHTML = `
+      <div class="raid-overlay-modal">
+        <div class="loot-window">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; border-bottom:1px solid var(--pz-border); padding-bottom:8px;">
+            <div>
+              <strong style="font-size:16px; color:var(--pz-amber);">🔍 搜刮战利品：${cont.nameCn}</strong>
+              <span style="font-size:12px; color:var(--pz-muted); margin-left:8px;">（单击已鉴定物品立即收入囊中）</span>
+            </div>
+            <div style="display:flex; gap:8px;">
+              ${allInspected ? `<button class="pz-btn pz-btn-amber" id="btn-take-all">⚡ 一键全拿</button>` : ''}
+              <button class="pz-btn pz-btn-green" id="btn-close-loot">关闭 (F / Esc)</button>
+            </div>
+          </div>
+
+          <div class="loot-columns">
+            <div>
+              <div style="font-size:12px; font-weight:800; color:var(--pz-amber); margin-bottom:6px;">
+                📦 容器内部 (${cont.items.length} 件)
+              </div>
+              <div class="item-grid">
+                ${
+                  cont.items.length === 0
+                    ? `<div style="font-size:12px; color:#77887b; padding:12px;">此容器已被搜刮一空。</div>`
+                    : cont.items
+                        .map((st, idx) => {
+                          if (!st.inspected) {
+                            const isCurrent = idx === h.searchingSlotIndex;
+                            return `
+                              <div class="unsearched-card">
+                                <div>${isCurrent ? '🔍 正在鉴定...' : '❓ 未鉴定物资'}</div>
+                                ${
+                                  isCurrent
+                                    ? `<div class="bar-track" style="width:85%; height:6px;"><div class="bar-fill" id="active-search-bar" style="width:${Math.round(h.searchSlotProgress * 100)}%; background:var(--pz-amber);"></div></div>`
+                                    : `<div style="font-size:10px; color:#6d8272;">等待搜索队列</div>`
+                                }
+                              </div>
+                            `;
+                          }
+                          const def = ITEMS[st.itemId];
+                          const canSafe =
+                            def &&
+                            def.category !== 'weapon' &&
+                            def.category !== 'armor' &&
+                            def.category !== 'backpack' &&
+                            this.save.safeBoxItems.length < safeCap;
+                          const extraSafeBtn =
+                            canSafe && (def.rarity === 'mythic' || def.rarity === 'legendary' || def.rarity === 'epic')
+                              ? `<button class="pz-btn" data-loot-safe="${st.uid}" style="margin-top:4px; width:100%; padding:3px 4px; font-size:10px; border-color:var(--pz-cyan); color:var(--pz-cyan);">🔒 直接锁入安全箱</button>`
+                              : '';
+                          return this.renderItemCardHtml(st, 'data-loot-take', '点击拾取', extraSafeBtn);
+                        })
+                        .join('')
+                }
+              </div>
+            </div>
+
+            <div>
+              <div style="font-size:12px; font-weight:800; color:var(--pz-cyan); margin-bottom:6px;">
+                🔒 随身安全箱 (${this.save.safeBoxItems.length}/${safeCap} · 阵亡不掉！)
+              </div>
+              <div class="item-grid" style="margin-bottom:10px;">
+                ${
+                  this.save.safeBoxItems.length > 0
+                    ? this.save.safeBoxItems.map((s) => this.renderItemCardHtml(s, 'data-raid-safe-out', '移回背包')).join('')
+                    : `<div style="font-size:11px; color:#6e8073; padding:6px;">空（摸到大红点“锁入安全箱”稳赚不赔！）</div>`
+                }
+              </div>
+
+              <div style="font-size:12px; font-weight:800; color:#dce6de; margin-bottom:6px;">
+                🎒 随身背包 (${this.save.backpackItems.length}/${bpCap} · 点击锁入安全箱或丢弃腾位)
+              </div>
+              <div class="item-grid">
+                ${this.save.backpackItems
+                  .map((s) => {
+                    const dropBtn = `<button class="pz-btn pz-btn-red" data-raid-drop="${s.uid}" style="margin-top:4px; width:100%; padding:2px 4px; font-size:10px;">丢弃腾位</button>`;
+                    return this.renderItemCardHtml(s, 'data-raid-to-safe', '移入安全箱', dropBtn);
+                  })
+                  .join('')}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    host.querySelector('#btn-close-loot')?.addEventListener('click', () => this.engine.closeOverlays());
+    host.querySelector('#btn-take-all')?.addEventListener('click', () => {
+      const uids = cont.items.filter((i) => i.inspected).map((i) => i.uid);
+      for (const uid of uids) this.engine.lootContainerItem(uid, false);
+    });
+
+    host.querySelectorAll('[data-loot-safe]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const uid = (btn as HTMLElement).dataset.lootSafe!;
+        this.engine.lootContainerItem(uid, true);
+      });
+    });
+
+    host.querySelectorAll('[data-loot-take]').forEach((card) => {
+      card.addEventListener('click', () => {
+        const uid = (card as HTMLElement).dataset.lootTake!;
+        this.engine.lootContainerItem(uid, false);
+      });
+    });
+
+    host.querySelectorAll('[data-raid-safe-out]').forEach((card) => {
+      card.addEventListener('click', () => {
+        this.engine.moveCarryItemToSafeBox((card as HTMLElement).dataset.raidSafeOut!, 'safebox');
+      });
+    });
+
+    host.querySelectorAll('[data-raid-drop]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.engine.discardCarryItem((btn as HTMLElement).dataset.raidDrop!, 'backpack');
+      });
+    });
+
+    host.querySelectorAll('[data-raid-to-safe]').forEach((card) => {
+      card.addEventListener('click', () => {
+        this.engine.moveCarryItemToSafeBox((card as HTMLElement).dataset.raidToSafe!, 'backpack');
+      });
+    });
+  }
+
+  private renderRaidBagModal(host: HTMLElement): void {
+    const safeCap = getSafeBoxCapacity(this.save);
+    const bpCap = getBackpackSlotCapacity(this.save);
+    const carryVal = [...this.save.safeBoxItems, ...this.save.backpackItems, ...this.save.pocketSlots].reduce(
+      (s, i) => s + getStackValueRubles(i),
+      0
+    );
+
+    host.innerHTML = `
+      <div class="raid-overlay-modal">
+        <div class="loot-window">
+          <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid var(--pz-border); padding-bottom:8px;">
+            <div>
+              <strong style="font-size:16px; color:var(--pz-green);">🎒 战地行囊与安全箱</strong>
+              <span style="font-size:12px; color:var(--pz-amber); margin-left:10px;">当前携带物资估值：₽${carryVal.toLocaleString()}</span>
+            </div>
+            <button class="pz-btn pz-btn-green" id="btn-close-bag">返回战斗 (Tab)</button>
+          </div>
+
+          <div style="margin-top:10px;">
+            <div style="font-size:12px; font-weight:800; color:var(--pz-cyan); margin-bottom:6px;">
+              🔒 钛合金安全箱 (${this.save.safeBoxItems.length}/${safeCap} · 即使阵亡也 100% 带回地堡！)
+            </div>
+            <div class="item-grid">
+              ${
+                this.save.safeBoxItems.length > 0
+                  ? this.save.safeBoxItems.map((s) => this.renderItemCardHtml(s, 'data-bag-safe-out', '移回背包')).join('')
+                  : `<div style="font-size:12px; color:#748578; padding:8px;">安全箱为空（点击下方背包中的高价值战利品可锁入此处）</div>`
+              }
+            </div>
+          </div>
+
+          <div style="margin-top:12px;">
+            <div style="font-size:12px; font-weight:800; color:var(--pz-amber); margin-bottom:6px;">
+              🦺 战术口袋 (${this.save.pocketSlots.length}/4 · 点击医疗品可直接使用)
+            </div>
+            <div class="item-grid">
+              ${this.save.pocketSlots
+                .map((s) => {
+                  const isMed = Boolean(ITEMS[s.itemId]?.med);
+                  return this.renderItemCardHtml(s, isMed ? 'data-bag-use-med' : 'data-bag-pocket-safe', isMed ? '立即使用' : '锁入安全箱');
+                })
+                .join('')}
+            </div>
+          </div>
+
+          <div style="margin-top:12px;">
+            <div style="font-size:12px; font-weight:800; color:#dce6de; margin-bottom:6px;">
+              🎒 随身背包 (${this.save.backpackItems.length}/${bpCap} · 点击锁入安全箱 / 医疗品点击使用)
+            </div>
+            <div class="item-grid">
+              ${this.save.backpackItems
+                .map((s) => {
+                  const isMed = Boolean(ITEMS[s.itemId]?.med);
+                  const dropBtn = `<button class="pz-btn pz-btn-red" data-bag-drop="${s.uid}" style="margin-top:4px; width:100%; padding:2px 4px; font-size:10px;">丢弃</button>`;
+                  return this.renderItemCardHtml(
+                    s,
+                    isMed ? 'data-bag-use-med' : 'data-bag-to-safe',
+                    isMed ? '立即使用' : '锁入安全箱',
+                    dropBtn
+                  );
+                })
+                .join('')}
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    host.querySelector('#btn-close-bag')?.addEventListener('click', () => this.engine.closeOverlays());
+    host.querySelectorAll('[data-bag-use-med]').forEach((c) => {
+      c.addEventListener('click', () => this.engine.useSpecificMedItem((c as HTMLElement).dataset.bagUseMed!));
+    });
+    host.querySelectorAll('[data-bag-safe-out]').forEach((c) => {
+      c.addEventListener('click', () => this.engine.moveCarryItemToSafeBox((c as HTMLElement).dataset.bagSafeOut!, 'safebox'));
+    });
+    host.querySelectorAll('[data-bag-pocket-safe]').forEach((c) => {
+      c.addEventListener('click', () => this.engine.moveCarryItemToSafeBox((c as HTMLElement).dataset.bagPocketSafe!, 'pockets'));
+    });
+    host.querySelectorAll('[data-bag-to-safe]').forEach((c) => {
+      c.addEventListener('click', () => this.engine.moveCarryItemToSafeBox((c as HTMLElement).dataset.bagToSafe!, 'backpack'));
+    });
+    host.querySelectorAll('[data-bag-drop]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.engine.discardCarryItem((btn as HTMLElement).dataset.bagDrop!, 'backpack');
+      });
+    });
+  }
+
+  private renderBigMapModal(host: HTMLElement): void {
+    host.innerHTML = `
+      <div class="raid-overlay-modal">
+        <div class="loot-window" style="max-width:560px; text-align:center;">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+            <strong style="font-size:16px; color:var(--pz-green);">📟 КПК 潜行者战术全域地图</strong>
+            <button class="pz-btn pz-btn-green" id="btn-close-map">关闭地图 (M)</button>
+          </div>
+          <canvas id="big-map-canvas" width="420" height="420" style="width:min(420px, 84vw); height:min(420px, 84vw); border:2px solid var(--pz-border-bright); border-radius:4px; background:#0d1410;"></canvas>
+          <div style="display:flex; justify-content:center; gap:14px; flex-wrap:wrap; font-size:12px; margin-top:10px; color:#c8d4cb;">
+            <span>🔵 你的位置</span>
+            <span style="color:#4dff88;">🟢 免费装甲车/地堡撤离点</span>
+            <span style="color:#ffd24c;">🟡 付费快反撤离点(₽3000)</span>
+            <span style="color:#5cf2ff;">⚡ 异象区</span>
+          </div>
+        </div>
+      </div>
+    `;
+
+    host.querySelector('#btn-close-map')?.addEventListener('click', () => this.engine.closeOverlays());
+
+    const cvs = host.querySelector('#big-map-canvas') as HTMLCanvasElement | null;
+    const info = this.engine.getMapForBigOverlay();
+    if (cvs && info.map) {
+      const g = cvs.getContext('2d')!;
+      const m = info.map;
+      const sc = cvs.width / m.width;
+      g.fillStyle = '#121a15';
+      g.fillRect(0, 0, cvs.width, cvs.height);
+
+      for (let y = 0; y < m.height; y++) {
+        for (let x = 0; x < m.width; x++) {
+          const t = m.tiles[y][x];
+          if (t === 'road') g.fillStyle = '#43494d';
+          else if (t === 'dirt') g.fillStyle = '#473c2e';
+          else if (t === 'wall_brick' || t === 'wall_concrete') g.fillStyle = '#9aa89e';
+          else if (t === 'floor_wood' || t === 'floor_tile') g.fillStyle = '#2d3830';
+          else continue;
+          g.fillRect(x * sc, y * sc, Math.ceil(sc), Math.ceil(sc));
+        }
+      }
+
+      for (const r of m.rooms) {
+        g.fillStyle = r.highValue ? '#ffd24c' : '#cfe0d3';
+        g.font = 'bold 10px sans-serif';
+        g.textAlign = 'center';
+        g.fillText(r.nameCn, (r.x + r.w * 0.5) * sc, (r.y - 0.5) * sc);
+      }
+
+      for (const a of m.anomalies) {
+        g.strokeStyle = 'rgba(92, 242, 255, 0.55)';
+        g.beginPath();
+        g.arc((a.x / TILE_SIZE) * sc, (a.y / TILE_SIZE) * sc, 5, 0, Math.PI * 2);
+        g.stroke();
+      }
+
+      for (const ext of m.extractions) {
+        const ex = (ext.x / TILE_SIZE) * sc;
+        const ey = (ext.y / TILE_SIZE) * sc;
+        g.fillStyle = ext.costRubles > 0 ? '#ffd24c' : '#4dff88';
+        g.beginPath();
+        g.arc(ex, ey, 6, 0, Math.PI * 2);
+        g.fill();
+        g.font = 'bold 11px sans-serif';
+        g.textAlign = 'center';
+        g.fillText(ext.nameCn, ex, ey + 16);
+      }
+
+      const px = (info.px / TILE_SIZE) * sc;
+      const py = (info.py / TILE_SIZE) * sc;
+      g.fillStyle = '#3bf0ff';
+      g.beginPath();
+      g.arc(px, py, 5.5, 0, Math.PI * 2);
+      g.fill();
+      g.strokeStyle = '#fff';
+      g.stroke();
+    }
+  }
+
+  // ===================== RAID EXTRACTION / KIA SUMMARY SCREEN =====================
+  private renderSummary(): void {
+    const s = this.lastSummary;
+    if (!s) return;
+
+    const mins = Math.floor(s.durationSec / 60);
+    const secs = Math.floor(s.durationSec % 60);
+
+    this.root.innerHTML = `
+      <div class="bunker-screen" style="align-items:center; justify-content:center; padding:16px;">
+        <div class="panel-card" style="width:min(640px, 96vw); padding:20px; border-color:${s.extracted ? '#4dff88' : 'var(--pz-red)'};">
+          <div style="text-align:center;">
+            <div style="font-size:12px; font-weight:800; color:var(--pz-muted);">${s.zone.ruName} · ${s.zone.cnName}</div>
+            <h1 style="margin:6px 0; font-size:26px; color:${s.extracted ? '#4dff88' : '#ff525e'};">
+              ${s.extracted ? '🟢 成功撤离禁区 · EXTRACTION COMPLETE' : '🔴 行动阵亡 · KILLED IN ACTION'}
+            </h1>
+            <div style="font-size:13px; color:#c8d4cb;">
+              ${s.extracted ? `撤离通道：${s.extractName}` : s.deathReason ?? '倒在了禁区深处'}
+            </div>
+          </div>
+
+          <div style="display:grid; grid-template-columns:repeat(2, 1fr); gap:10px; margin:16px 0;">
+            <div class="slot-box" style="text-align:center;">
+              <div class="slot-label">本局净带出战利品估值</div>
+              <div style="font-size:22px; font-weight:900; color:var(--pz-amber); margin-top:4px;">+₽ ${s.lootedValue.toLocaleString()}</div>
+            </div>
+            <div class="slot-box" style="text-align:center;">
+              <div class="slot-label">🔒 安全箱保底带回估值</div>
+              <div style="font-size:22px; font-weight:900; color:var(--pz-cyan); margin-top:4px;">₽ ${s.safeBoxValue.toLocaleString()}</div>
+            </div>
+          </div>
+
+          <div style="background:rgba(0,0,0,0.35); border-radius:5px; padding:12px; display:flex; justify-content:space-around; flex-wrap:wrap; gap:10px; font-size:13px;">
+            <span>🧟 击杀丧尸/变异体：<strong>${s.killsZombies}</strong></span>
+            <span>🔫 击毙武装强盗：<strong>${s.killsBandits}</strong></span>
+            <span>⏱ 行动耗时：<strong>${mins}分${secs}秒</strong></span>
+            <span style="color:var(--pz-green);">🎖️ 经验：<strong>+${s.xpEarned} XP</strong></span>
+          </div>
+
+          ${
+            s.highlightItems.length > 0
+              ? `
+            <div style="margin-top:14px;">
+              <div style="font-size:12px; font-weight:800; color:var(--pz-amber); margin-bottom:8px;">
+                ${s.extracted ? '🏆 本局带回高价值战利品清单：' : '🔒 安全箱为你抢救回来的宝贝：'}
+              </div>
+              <div class="item-grid">
+                ${s.highlightItems
+                  .map((hi) => {
+                    const def = ITEMS[hi.itemId];
+                    if (!def) return '';
+                    const rm = RARITY_META[def.rarity];
+                    return `
+                      <div class="slot-box" style="background:${rm.bg}; border-color:${rm.border}; min-height:60px;">
+                        <div style="font-size:12px; font-weight:800; color:${rm.color};">${def.icon} ${def.cnName} ${hi.count > 1 ? `×${hi.count}` : ''}</div>
+                        <div style="display:flex; justify-content:space-between; font-size:11px; margin-top:4px;">
+                          <span style="color:var(--pz-amber);">₽${(def.price * hi.count).toLocaleString()}</span>
+                          ${hi.inSafeBox ? `<span style="color:var(--pz-cyan);">🔒安全箱</span>` : ''}
+                        </div>
+                      </div>
+                    `;
+                  })
+                  .join('')}
+              </div>
+            </div>
+          `
+              : ''
+          }
+
+          <div style="display:flex; justify-content:center; gap:10px; margin-top:18px; flex-wrap:wrap;">
+            <button class="pz-btn pz-btn-green" id="btn-sum-bunker" style="padding:10px 22px; font-size:14px;">🏠 返回地堡整备入库</button>
+            ${
+              s.extracted
+                ? `<button class="pz-btn pz-btn-amber" id="btn-sum-sell" style="padding:10px 18px; font-size:13px;">💰 一键变卖杂物并返回地堡</button>`
+                : ''
+            }
+          </div>
+        </div>
+      </div>
+    `;
+
+    this.root.querySelector('#btn-sum-bunker')?.addEventListener('click', () => {
+      this.sound.playUiClick();
+      this.showBunker(
+        s.extracted
+          ? `🎉 成功从【${s.zone.cnName}】撤离！可点击“一键卸货”或找酒保出售战利品！`
+          : '已返回安全地堡，整备装备后再次出发吧！'
+      );
+    });
+
+    this.root.querySelector('#btn-sum-sell')?.addEventListener('click', () => {
+      this.sellAllValuables();
+    });
+  }
+}

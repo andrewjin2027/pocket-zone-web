@@ -1,0 +1,2427 @@
+import {
+  TILE_SIZE,
+  drawPixelContainer,
+  drawPixelEnemy,
+  drawPixelExtractionZone,
+  drawPixelStalker,
+  getTileSprite
+} from '../assets/PixelSprites';
+import { SoundManager } from '../audio/SoundManager';
+import { RaidInput } from '../core/RaidInput';
+import {
+  addPlayerXp,
+  applyRaidDeathPenalty,
+  consumeReserveAmmo,
+  countReserveAmmo,
+  createItemStack,
+  getBackpackSlotCapacity,
+  getCombinedArtifactBonuses,
+  getCurrentCarryWeightKg,
+  getMaxCarryWeightKg,
+  getMaxPlayerHp,
+  getSafeBoxCapacity,
+  getStackValueRubles,
+  persistSave,
+  tryStoreInList
+} from '../core/SaveManager';
+import { ITEMS, QUESTS, RARITY_META } from '../data/items';
+import {
+  GeneratedRaidMap,
+  doesTileBlockBullets,
+  doesTileBlockVision,
+  generateRaidMap,
+  isTileWalkable,
+  rollContainerLoot
+} from './MapGenerator';
+import {
+  ContainerKind,
+  EnemyKind,
+  ExtractionPoint,
+  ItemStack,
+  LootContainer,
+  PlayerSave,
+  RaidSummary,
+  RaidZoneConfig
+} from '../types/game';
+
+interface ActiveEnemy {
+  id: number;
+  kind: EnemyKind;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  angle: number;
+  hp: number;
+  maxHp: number;
+  speed: number;
+  damage: number;
+  attackRange: number;
+  attackCooldown: number;
+  muzzleTimer: number;
+  hitFlash: number;
+  walkPhase: number;
+  alertTimer: number;
+  targetX: number;
+  targetY: number;
+  patrolX: number;
+  patrolY: number;
+  groanTimer: number;
+}
+
+interface Bullet {
+  fromPlayer: boolean;
+  fromBandit: boolean;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  damage: number;
+  life: number;
+  color: string;
+}
+
+interface ThrownObject {
+  kind: 'bolt' | 'grenade';
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  timer: number;
+  maxTime: number;
+}
+
+interface FxParticle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  size: number;
+  color: string;
+  life: number;
+  maxLife: number;
+}
+
+interface BloodDecal {
+  x: number;
+  y: number;
+  r: number;
+  color: string;
+}
+
+interface SoundBlip {
+  angle: number;
+  color: string;
+  life: number;
+}
+
+export interface RaidHudState {
+  hp: number;
+  maxHp: number;
+  stamina: number;
+  radiation: number;
+  bleeding: boolean;
+  armorDurability: number;
+  armorMax: number;
+  weightKg: number;
+  maxWeightKg: number;
+  raidTimeLeft: number;
+  rubles: number;
+  activeSlot: 'primary' | 'secondary';
+  weaponName: string;
+  mag: number;
+  magMax: number;
+  reserveAmmo: number;
+  reloadingProgress: number; // 0..1
+  medUseProgress: number; // 0..1
+  medUseLabel: string;
+  medCount: number;
+  antiradCount: number;
+  grenadeCount: number;
+  nearbyPrompt: string | null;
+  extractName: string | null;
+  extractProgress: number; // 0..1
+  openContainer: LootContainer | null;
+  searchingSlotIndex: number; // index of item currently being revealed, -1 if none
+  searchSlotProgress: number; // 0..1
+  bagOpen: boolean;
+  bigMapOpen: boolean;
+  toasts: string[];
+  nearestExtractInfo: { name: string; distMeters: number; angle: number } | null;
+}
+
+export class RaidEngine {
+  private canvas: HTMLCanvasElement;
+  private ctx: CanvasRenderingContext2D;
+  private input: RaidInput;
+  private sound: SoundManager;
+  private save: PlayerSave;
+
+  private zone: RaidZoneConfig | null = null;
+  private map: GeneratedRaidMap | null = null;
+  private exploredTiles: Uint8Array = new Uint8Array(0);
+  private roomRoofAlpha: number[] = [];
+
+  private running = false;
+  private rafId = 0;
+  private lastTime = 0;
+  private elapsed = 0;
+  private raidTimeLeft = 360;
+
+  // Player state
+  private px = 0;
+  private py = 0;
+  private aimAngle = 0;
+  private hp = 100;
+  private maxHp = 100;
+  private stamina = 100;
+  private radiation = 0;
+  private bleeding = false;
+  private bleedTickTimer = 0;
+  private geigerTimer = 0;
+  private activeWeaponSlot: 'primary' | 'secondary' = 'primary';
+  private fireCooldown = 0;
+  private reloadTimer = 0;
+  private reloadDuration = 1.5;
+  private medTimer = 0;
+  private medDuration = 1.2;
+  private medTargetUid: string | null = null;
+  private medLabel = '';
+  private muzzleFlashTimer = 0;
+  private hurtFlashTimer = 0;
+  private walkPhase = 0;
+  private stepTimer = 0;
+  private boltCooldown = 0;
+  private camX = 0;
+  private camY = 0;
+  private camShake = 0;
+  private cursorScreenX = 0;
+  private cursorScreenY = 0;
+
+  // Raid entities & UI modal state
+  private enemies: ActiveEnemy[] = [];
+  private bullets: Bullet[] = [];
+  private thrown: ThrownObject[] = [];
+  private particles: FxParticle[] = [];
+  private decals: BloodDecal[] = [];
+  private soundBlips: SoundBlip[] = [];
+  private nextEnemyId = 1;
+
+  private openContainer: LootContainer | null = null;
+  private searchProgressTimer = 0;
+  private bagOpen = false;
+  private bigMapOpen = false;
+
+  // Extraction state
+  private activeExtract: ExtractionPoint | null = null;
+  private extractTimer = 0;
+  private readonly EXTRACT_HOLD_SEC = 5.5;
+  private extractBeaconTick = 0;
+
+  // Raid telemetry
+  private startLootValue = 0;
+  private killsZombies = 0;
+  private killsBandits = 0;
+  private killsBoss = 0;
+  private toasts: Array<{ text: string; timer: number }> = [];
+
+  private onHudSync: (hud: RaidHudState) => void;
+  private onRaidFinish: (summary: RaidSummary) => void;
+
+  constructor(
+    canvas: HTMLCanvasElement,
+    input: RaidInput,
+    sound: SoundManager,
+    save: PlayerSave,
+    callbacks: {
+      onHudSync: (hud: RaidHudState) => void;
+      onRaidFinish: (summary: RaidSummary) => void;
+    }
+  ) {
+    this.canvas = canvas;
+    this.ctx = canvas.getContext('2d')!;
+    this.input = input;
+    this.sound = sound;
+    this.save = save;
+    this.onHudSync = callbacks.onHudSync;
+    this.onRaidFinish = callbacks.onRaidFinish;
+
+    this.resizeCanvas();
+    window.addEventListener('resize', this.resizeCanvas);
+  }
+
+  private resizeCanvas = (): void => {
+    this.canvas.width = window.innerWidth;
+    this.canvas.height = window.innerHeight;
+    this.ctx.imageSmoothingEnabled = false;
+  };
+
+  public isRunning(): boolean {
+    return this.running;
+  }
+
+  public startRaid(zone: RaidZoneConfig): void {
+    this.zone = zone;
+    this.map = generateRaidMap(zone);
+    this.exploredTiles = new Uint8Array(this.map.width * this.map.height);
+    this.roomRoofAlpha = this.map.rooms.map(() => 1.0);
+
+    this.px = this.map.playerStart.x;
+    this.py = this.map.playerStart.y;
+    this.camX = this.px;
+    this.camY = this.py;
+    this.aimAngle = -Math.PI * 0.25;
+
+    this.maxHp = getMaxPlayerHp(this.save);
+    this.hp = this.maxHp;
+    this.stamina = 100;
+    this.radiation = 0;
+    this.bleeding = false;
+    this.activeWeaponSlot = this.save.loadout.primary ? 'primary' : 'secondary';
+    this.fireCooldown = 0;
+    this.reloadTimer = 0;
+    this.medTimer = 0;
+    this.medTargetUid = null;
+    this.muzzleFlashTimer = 0;
+    this.hurtFlashTimer = 0;
+    this.camShake = 0;
+
+    this.elapsed = 0;
+    this.raidTimeLeft = zone.raidDurationSec;
+    this.openContainer = null;
+    this.searchProgressTimer = 0;
+    this.bagOpen = false;
+    this.bigMapOpen = false;
+    this.activeExtract = null;
+    this.extractTimer = 0;
+
+    this.killsZombies = 0;
+    this.killsBandits = 0;
+    this.killsBoss = 0;
+    this.startLootValue = this.computeCarriedLootValue();
+    this.toasts = [];
+
+    this.bullets = [];
+    this.thrown = [];
+    this.particles = [];
+    this.decals = [];
+    this.soundBlips = [];
+    this.enemies = [];
+    this.spawnInitialEnemies();
+
+    this.save.raidsPlayed += 1;
+    persistSave(this.save);
+
+    this.pushToast(`📡 进入禁区：${zone.cnName} — 搜刮高价值物资并前往撤离点！`);
+    this.sound.startAmbient();
+    this.running = true;
+    this.input.setActive(true);
+    this.lastTime = performance.now();
+    cancelAnimationFrame(this.rafId);
+    this.loop(this.lastTime);
+  }
+
+  public stop(): void {
+    this.running = false;
+    this.input.setActive(false);
+    this.sound.stopAmbient();
+    cancelAnimationFrame(this.rafId);
+  }
+
+  public closeOverlays(): void {
+    this.openContainer = null;
+    this.bagOpen = false;
+    this.bigMapOpen = false;
+  }
+
+  public toggleBag(): void {
+    this.openContainer = null;
+    this.bigMapOpen = false;
+    this.bagOpen = !this.bagOpen;
+    this.sound.playUiClick();
+  }
+
+  public toggleBigMap(): void {
+    this.openContainer = null;
+    this.bagOpen = false;
+    this.bigMapOpen = !this.bigMapOpen;
+    this.sound.playUiClick();
+  }
+
+  public swapWeaponSlot(target?: 'primary' | 'secondary'): void {
+    const next =
+      target ?? (this.activeWeaponSlot === 'primary' ? 'secondary' : 'primary');
+    if (next === 'primary' && !this.save.loadout.primary && this.save.loadout.secondary) return;
+    if (next === 'secondary' && !this.save.loadout.secondary && this.save.loadout.primary) return;
+    this.activeWeaponSlot = next;
+    this.reloadTimer = 0;
+    this.sound.playUiClick();
+  }
+
+  /**
+   * Looting UI callback: transfers an inspected item from the open container into SafeBox, Pockets, Equip Slot, or Backpack!
+   */
+  public lootContainerItem(itemUid: string, preferSafeBox = false): void {
+    if (!this.openContainer) return;
+    const idx = this.openContainer.items.findIndex((i) => i.uid === itemUid);
+    if (idx === -1) return;
+    const stack = this.openContainer.items[idx];
+    if (!stack.inspected) {
+      this.sound.playError();
+      this.pushToast('🔍 正在鉴定该物品，请稍候...');
+      return;
+    }
+
+    const def = ITEMS[stack.itemId];
+    if (!def) return;
+
+    // 1. Try Safe Box first if requested OR if it's a Mythic Red Item and Safe Box has room!
+    const safeCap = getSafeBoxCapacity(this.save);
+    if (
+      (preferSafeBox || def.rarity === 'mythic') &&
+      def.category !== 'weapon' &&
+      def.category !== 'armor' &&
+      def.category !== 'backpack'
+    ) {
+      if (tryStoreInList(this.save.safeBoxItems, safeCap, stack)) {
+        this.openContainer.items.splice(idx, 1);
+        this.sound.playPickup(false);
+        this.pushToast(`🔒 已锁入安全箱（阵亡不掉）：${def.cnName}`);
+        return;
+      } else if (preferSafeBox) {
+        this.sound.playError();
+        this.pushToast('⚠️ 安全箱已满！可在基地升级安全箱容量');
+      }
+    }
+
+    // 2. Auto-equip directly if player has an empty gear slot!
+    if (def.category === 'weapon' && !this.save.loadout.primary) {
+      this.save.loadout.primary = { ...stack, inspected: true };
+      this.openContainer.items.splice(idx, 1);
+      this.activeWeaponSlot = 'primary';
+      this.sound.playPickup(false);
+      this.pushToast(`🔫 已直接装备主武器：${def.cnName}`);
+      return;
+    }
+    if (def.category === 'armor' && !this.save.loadout.armor) {
+      this.save.loadout.armor = { ...stack, inspected: true };
+      this.openContainer.items.splice(idx, 1);
+      this.sound.playPickup(false);
+      this.pushToast(`🦺 已穿戴护甲：${def.cnName}`);
+      return;
+    }
+    if (def.category === 'backpack' && !this.save.loadout.backpack) {
+      this.save.loadout.backpack = { ...stack, inspected: true };
+      this.openContainer.items.splice(idx, 1);
+      this.sound.playPickup(false);
+      this.pushToast(`🎒 已背上背包：${def.cnName}`);
+      return;
+    }
+    if (def.category === 'artifact' && !this.save.loadout.artifact1) {
+      this.save.loadout.artifact1 = { ...stack, inspected: true };
+      this.openContainer.items.splice(idx, 1);
+      this.sound.playPickup(false);
+      this.pushToast(`✨ 已佩戴禁区神器：${def.cnName}`);
+      return;
+    }
+
+    // 3. Meds & Throwables prefer Tactical Pockets (4 slots), then Backpack
+    const bpCap = getBackpackSlotCapacity(this.save);
+    if (def.category === 'med' || def.category === 'throwable') {
+      if (tryStoreInList(this.save.pocketSlots, 4, stack)) {
+        this.openContainer.items.splice(idx, 1);
+        this.sound.playPickup(false);
+        return;
+      }
+    }
+
+    if (tryStoreInList(this.save.backpackItems, bpCap, stack)) {
+      this.openContainer.items.splice(idx, 1);
+      this.sound.playPickup(def.category === 'ammo');
+      return;
+    }
+
+    if (tryStoreInList(this.save.pocketSlots, 4, stack)) {
+      this.openContainer.items.splice(idx, 1);
+      this.sound.playPickup(def.category === 'ammo');
+      return;
+    }
+
+    this.sound.playError();
+    this.pushToast('⚠️ 背包与口袋格子已满！可点击低价值物品丢弃腾位');
+  }
+
+  /**
+   * Moves an item between Backpack <-> Safe Box during a raid!
+   */
+  public moveCarryItemToSafeBox(uid: string, from: 'backpack' | 'pockets' | 'safebox'): void {
+    if (from === 'safebox') {
+      const idx = this.save.safeBoxItems.findIndex((i) => i.uid === uid);
+      if (idx === -1) return;
+      const item = this.save.safeBoxItems[idx];
+      if (tryStoreInList(this.save.backpackItems, getBackpackSlotCapacity(this.save), item)) {
+        this.save.safeBoxItems.splice(idx, 1);
+        this.sound.playUiClick();
+      } else {
+        this.sound.playError();
+        this.pushToast('⚠️ 背包已满，无法取出');
+      }
+      return;
+    }
+
+    const srcList = from === 'pockets' ? this.save.pocketSlots : this.save.backpackItems;
+    const idx = srcList.findIndex((i) => i.uid === uid);
+    if (idx === -1) return;
+    const item = srcList[idx];
+    const def = ITEMS[item.itemId];
+    if (!def || def.category === 'weapon' || def.category === 'armor' || def.category === 'backpack') {
+      this.sound.playError();
+      this.pushToast('⚠️ 大件武器护甲无法塞入小型安全箱');
+      return;
+    }
+    if (tryStoreInList(this.save.safeBoxItems, getSafeBoxCapacity(this.save), item)) {
+      srcList.splice(idx, 1);
+      this.sound.playPickup(false);
+      this.pushToast(`🔒 已移入安全箱：${def.cnName}`);
+    } else {
+      this.sound.playError();
+      this.pushToast('⚠️ 安全箱空间不足！');
+    }
+  }
+
+  /**
+   * Drops an unwanted item from Backpack/Pockets into a nearby ground bag (or open container) to make room for high-value loot!
+   */
+  public discardCarryItem(uid: string, from: 'backpack' | 'pockets'): void {
+    const list = from === 'pockets' ? this.save.pocketSlots : this.save.backpackItems;
+    const idx = list.findIndex((i) => i.uid === uid);
+    if (idx === -1) return;
+    const [removed] = list.splice(idx, 1);
+    if (this.openContainer) {
+      this.openContainer.items.push({ ...removed, inspected: true });
+    } else if (this.map) {
+      this.map.containers.push({
+        id: `drop_${Date.now()}`,
+        kind: 'corpse_bag',
+        nameCn: '丢弃的物资袋',
+        x: this.px + 14,
+        y: this.py + 14,
+        items: [{ ...removed, inspected: true }],
+        openedOnce: true
+      });
+    }
+    this.sound.playUiClick();
+  }
+
+  public useSpecificMedItem(uid: string): void {
+    for (const list of [this.save.pocketSlots, this.save.backpackItems, this.save.safeBoxItems]) {
+      const found = list.find((i) => i.uid === uid);
+      if (found && ITEMS[found.itemId]?.med) {
+        this.beginMedUse(found);
+        this.bagOpen = false;
+        this.openContainer = null;
+        return;
+      }
+    }
+  }
+
+  public abortRaidToBunker(): void {
+    if (!this.zone) return;
+    const zone = this.zone;
+    this.stop();
+    const relief = applyRaidDeathPenalty(this.save);
+    this.onRaidFinish({
+      extracted: false,
+      extractName: '中途放弃撤离（失踪 MIA）',
+      zone,
+      durationSec: this.elapsed,
+      killsZombies: this.killsZombies,
+      killsBandits: this.killsBandits,
+      killsBoss: this.killsBoss,
+      lootedValue: 0,
+      safeBoxValue: this.computeSafeBoxValue(),
+      xpEarned: Math.round(this.killsZombies * 8 + this.killsBandits * 16),
+      highlightItems: this.collectSafeBoxHighlights(),
+      deathReason: relief
+        ? '你在禁区迷失，随身装备遗失（安全箱已保留，酒保为你发放了保底手枪补给）'
+        : '中途放弃任务，仅安全箱内物资带回地堡'
+    });
+  }
+
+  private spawnInitialEnemies(): void {
+    if (!this.map) return;
+    const statsTable: Record<
+      EnemyKind,
+      { hp: number; speed: number; dmg: number; range: number }
+    > = {
+      zombie: { hp: 68, speed: 66, dmg: 16, range: 28 },
+      armored_zombie: { hp: 125, speed: 58, dmg: 22, range: 29 },
+      fast_hound: { hp: 52, speed: 128, dmg: 14, range: 26 },
+      bandit: { hp: 95, speed: 82, dmg: 14, range: 290 },
+      boss_butcher: { hp: 520, speed: 78, dmg: 34, range: 38 }
+    };
+
+    for (const seed of this.map.enemySeeds) {
+      const st = statsTable[seed.kind];
+      this.enemies.push({
+        id: this.nextEnemyId++,
+        kind: seed.kind,
+        x: seed.x,
+        y: seed.y,
+        vx: 0,
+        vy: 0,
+        angle: Math.random() * Math.PI * 2,
+        hp: st.hp,
+        maxHp: st.hp,
+        speed: st.speed,
+        damage: st.dmg,
+        attackRange: st.range,
+        attackCooldown: 0.4 + Math.random() * 0.6,
+        muzzleTimer: 0,
+        hitFlash: 0,
+        walkPhase: Math.random() * Math.PI * 2,
+        alertTimer: 0,
+        targetX: seed.x,
+        targetY: seed.y,
+        patrolX: seed.patrolCenterX,
+        patrolY: seed.patrolCenterY,
+        groanTimer: 2 + Math.random() * 5
+      });
+    }
+  }
+
+  private pushToast(text: string): void {
+    this.toasts.unshift({ text, timer: 3.6 });
+    if (this.toasts.length > 4) this.toasts.pop();
+  }
+
+  private loop = (now: number): void => {
+    if (!this.running) return;
+    this.rafId = requestAnimationFrame(this.loop);
+
+    const dt = Math.min(0.05, (now - this.lastTime) / 1000);
+    this.lastTime = now;
+
+    this.update(dt);
+    this.render();
+  };
+
+  private update(dt: number): void {
+    if (!this.map || !this.zone) return;
+    const inp = this.input.poll();
+
+    this.elapsed += dt;
+    this.raidTimeLeft -= dt;
+    if (this.raidTimeLeft <= 0) {
+      this.raidTimeLeft = 0;
+      this.handlePlayerDeath('禁区风暴降临，超出撤离时限（MIA）');
+      return;
+    }
+
+    for (let i = this.toasts.length - 1; i >= 0; i--) {
+      this.toasts[i].timer -= dt;
+      if (this.toasts[i].timer <= 0) this.toasts.splice(i, 1);
+    }
+    for (let i = this.soundBlips.length - 1; i >= 0; i--) {
+      this.soundBlips[i].life -= dt;
+      if (this.soundBlips[i].life <= 0) this.soundBlips.splice(i, 1);
+    }
+
+    if (this.fireCooldown > 0) this.fireCooldown -= dt;
+    if (this.muzzleFlashTimer > 0) this.muzzleFlashTimer -= dt;
+    if (this.hurtFlashTimer > 0) this.hurtFlashTimer -= dt;
+    if (this.boltCooldown > 0) this.boltCooldown -= dt;
+    if (this.camShake > 0) this.camShake = Math.max(0, this.camShake - dt * 18);
+
+    if (inp.escapeJustPressed) {
+      if (this.openContainer || this.bagOpen || this.bigMapOpen) {
+        this.closeOverlays();
+      }
+    }
+    if (inp.bagJustPressed) this.toggleBag();
+    if (inp.mapJustPressed) this.toggleBigMap();
+    if (inp.swapWeaponJustPressed) this.swapWeaponSlot();
+    if (inp.quickHealJustPressed) this.triggerSmartHeal();
+    if (inp.quickAntiradJustPressed) this.triggerSmartAntirad();
+    if (inp.grenadeJustPressed) this.throwFragGrenade();
+    if (inp.boltJustPressed) this.throwStalkerBolt();
+
+    // Update Magnifying-Glass Search Reveal when a Loot Container is open!
+    let searchingIdx = -1;
+    let searchRatio = 0;
+    if (this.openContainer) {
+      // Auto-close if player walked too far from container
+      if (Math.hypot(this.openContainer.x - this.px, this.openContainer.y - this.py) > 95) {
+        this.openContainer = null;
+      } else {
+        searchingIdx = this.openContainer.items.findIndex((it) => !it.inspected);
+        if (searchingIdx !== -1) {
+          const targetStack = this.openContainer.items[searchingIdx];
+          const def = ITEMS[targetStack.itemId];
+          const needSec = def ? def.searchSec : 0.4;
+          const prevTick = Math.floor(this.searchProgressTimer * 4);
+          this.searchProgressTimer += dt;
+          if (Math.floor(this.searchProgressTimer * 4) !== prevTick) {
+            this.sound.playSearchTick();
+          }
+          searchRatio = Math.min(1, this.searchProgressTimer / needSec);
+          if (this.searchProgressTimer >= needSec) {
+            targetStack.inspected = true;
+            this.searchProgressTimer = 0;
+            if (def) {
+              this.sound.playLootReveal(def.rarity);
+              if (def.rarity === 'mythic') {
+                this.pushToast(`🔴 摸出绝密大红：【${def.cnName}】(估值 ₽${def.price.toLocaleString()})！快塞进安全箱！`);
+              } else if (def.rarity === 'legendary') {
+                this.pushToast(`🟡 发现传说物资：【${def.cnName}】(₽${def.price.toLocaleString()})！`);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // Artifact passive bonuses & Radiation / Bleeding survival ticks
+    const artBonuses = getCombinedArtifactBonuses(this.save);
+    if (artBonuses.hpRegenPerSec > 0 && this.hp < this.maxHp) {
+      this.hp = Math.min(this.maxHp, this.hp + artBonuses.hpRegenPerSec * dt);
+    }
+    this.radiation = Math.max(0, Math.min(100, this.radiation + artBonuses.radPerSec * dt));
+
+    // Ambient radiation in Lab X-4 or near anomalies
+    let envRadRate = this.zone.id === 'lab_x4' ? 1.35 : 0;
+    for (const anom of this.map.anomalies) {
+      const d = Math.hypot(anom.x - this.px, anom.y - this.py);
+      if (d < anom.radius * 2.4) {
+        envRadRate += (1 - d / (anom.radius * 2.4)) * 7.5;
+      }
+    }
+    if (envRadRate > 0) {
+      const armorDef = this.save.loadout.armor ? ITEMS[this.save.loadout.armor.itemId]?.armor : undefined;
+      const radProt = armorDef ? armorDef.radProtection : 0;
+      this.radiation = Math.min(100, this.radiation + envRadRate * (1 - radProt) * dt);
+      this.geigerTimer -= dt * (1 + envRadRate * 0.8);
+      if (this.geigerTimer <= 0) {
+        this.sound.playGeigerClick();
+        this.geigerTimer = 0.28 + Math.random() * 0.2;
+      }
+    }
+
+    if (this.radiation >= 55) {
+      this.hp -= ((this.radiation - 50) / 50) * 3.8 * dt;
+      if (this.hp <= 0) {
+        this.handlePlayerDeath('死于急性核辐射病（记得使用伏特加或抗辐针！）');
+        return;
+      }
+    }
+
+    if (this.bleeding) {
+      this.bleedTickTimer -= dt;
+      this.hp -= 2.8 * dt;
+      if (this.bleedTickTimer <= 0) {
+        this.bleedTickTimer = 0.9;
+        this.decals.push({ x: this.px, y: this.py, r: 4 + Math.random() * 3, color: 'rgba(135, 16, 22, 0.55)' });
+      }
+      if (this.hp <= 0) {
+        this.handlePlayerDeath('失血过多倒在禁区（流血时请及时按 [3] 打绷带！）');
+        return;
+      }
+    }
+
+    // Active Medkit / Bandage channel
+    if (this.medTimer > 0) {
+      this.medTimer -= dt;
+      if (this.medTimer <= 0) {
+        this.completeMedUse();
+      }
+    }
+
+    // Active Weapon Reload channel
+    const activeWeaponStack = this.getActiveWeaponStack();
+    const activeWeaponDef = activeWeaponStack ? ITEMS[activeWeaponStack.itemId]?.weapon : undefined;
+    if (this.reloadTimer > 0) {
+      this.reloadTimer -= dt;
+      if (this.reloadTimer <= 0 && activeWeaponStack && activeWeaponDef) {
+        const currentMag = activeWeaponStack.mag ?? 0;
+        const needed = activeWeaponDef.magSize - currentMag;
+        if (needed > 0) {
+          const loaded = consumeReserveAmmo(this.save, activeWeaponDef.caliber, needed);
+          activeWeaponStack.mag = currentMag + loaded;
+        }
+      }
+    } else if (inp.reloadJustPressed && activeWeaponStack && activeWeaponDef) {
+      this.startReload();
+    }
+
+    // Aiming (Mouse world position OR Twin-Stick Right Touch Joystick + Smart Auto-Target on Tap!)
+    if (inp.usingTouchAim) {
+      this.aimAngle = inp.touchAimAngle;
+    } else if (!this.openContainer && !this.bagOpen && !this.bigMapOpen) {
+      this.cursorScreenX = inp.mouseScreenX;
+      this.cursorScreenY = inp.mouseScreenY;
+      const worldMouseX = this.camX - this.canvas.width * 0.5 + inp.mouseScreenX;
+      const worldMouseY = this.camY - this.canvas.height * 0.5 + inp.mouseScreenY;
+      this.aimAngle = Math.atan2(worldMouseY - this.py, worldMouseX - this.px);
+    }
+
+    // Player Movement & Weight Encumbrance
+    const curWeight = getCurrentCarryWeightKg(this.save);
+    const maxWeight = getMaxCarryWeightKg(this.save);
+    const overWeightPenalty =
+      curWeight > maxWeight ? Math.max(0.52, 1 - (curWeight - maxWeight) * 0.03) : 1.0;
+
+    const isMoving = Math.hypot(inp.moveX, inp.moveY) > 0.05;
+    const wantsSprint = inp.sprint && isMoving && this.stamina > 6 && this.medTimer <= 0;
+    if (wantsSprint) {
+      this.stamina = Math.max(0, this.stamina - 22 * dt);
+    } else {
+      this.stamina = Math.min(100, this.stamina + 18 * dt);
+    }
+
+    const baseSpeed = 148 * (1 + artBonuses.speedBonus) * overWeightPenalty;
+    const moveSpeed = (wantsSprint ? baseSpeed * 1.38 : this.medTimer > 0 ? baseSpeed * 0.65 : baseSpeed);
+
+    if (isMoving) {
+      if (this.openContainer && Math.hypot(inp.moveX, inp.moveY) > 0.45) {
+        this.openContainer = null; // Moving away smoothly closes loot panel
+      }
+      this.moveEntityWithSlide(this.px, this.py, inp.moveX * moveSpeed * dt, inp.moveY * moveSpeed * dt, 12, true);
+      this.walkPhase += dt * (wantsSprint ? 15 : 10);
+      this.stepTimer -= dt;
+      if (this.stepTimer <= 0) {
+        const ptx = Math.floor(this.px / TILE_SIZE);
+        const pty = Math.floor(this.py / TILE_SIZE);
+        const indoors = this.map.roomIds[pty]?.[ptx] !== -1;
+        this.sound.playFootstep(indoors);
+        this.stepTimer = wantsSprint ? 0.27 : 0.4;
+      }
+    }
+
+    // Smooth camera follow
+    this.camX += (this.px - this.camX) * Math.min(1, dt * 10);
+    this.camY += (this.py - this.camY) * Math.min(1, dt * 10);
+
+    // Update Explored Fog-of-War & Building Roof Cutaway Alphas
+    this.updateVisionAndRoofs(dt);
+
+    // Nearby Door / Loot Container Interaction
+    const nearbyAction = this.findNearestInteractTarget();
+    if (inp.interactJustPressed) {
+      if (this.openContainer) {
+        this.openContainer = null;
+        this.sound.playUiClick();
+      } else if (nearbyAction?.type === 'door') {
+        this.toggleDoorTile(nearbyAction.tx, nearbyAction.ty);
+      } else if (nearbyAction?.type === 'container') {
+        this.openContainer = nearbyAction.container;
+        this.openContainer.openedOnce = true;
+        this.searchProgressTimer = 0;
+        this.bagOpen = false;
+        this.bigMapOpen = false;
+        this.sound.playUiClick();
+      }
+    }
+
+    // Shooting (blocked while inventory/container modal is open on PC)
+    if (!this.openContainer && !this.bagOpen && !this.bigMapOpen && activeWeaponStack && activeWeaponDef) {
+      const wantsFire = activeWeaponDef.automatic ? inp.firingHeld || inp.fireJustPressed : inp.fireJustPressed || (inp.usingTouchAim && inp.firingHeld);
+      if (wantsFire && this.fireCooldown <= 0 && this.reloadTimer <= 0 && this.medTimer <= 0) {
+        this.fireActiveWeapon(activeWeaponStack, activeWeaponDef);
+      }
+    }
+
+    // Update Anomalies, Thrown Bolts/Grenades, Bullets, Enemies, Particles & Extraction!
+    this.updateAnomalies(dt);
+    this.updateThrownObjects(dt);
+    this.updateBullets(dt);
+    this.updateEnemies(dt);
+    this.updateParticles(dt);
+    this.updateExtraction(dt);
+
+    this.emitHudSnapshot(nearbyAction, searchingIdx, searchRatio);
+  }
+
+  public snapTouchAimToNearestEnemy(): void {
+    let bestAngle = this.aimAngle;
+    let bestDist = 420;
+    for (const e of this.enemies) {
+      const d = Math.hypot(e.x - this.px, e.y - this.py);
+      if (d < bestDist && this.hasLineOfSight(this.px, this.py, e.x, e.y)) {
+        bestDist = d;
+        bestAngle = Math.atan2(e.y - this.py, e.x - this.px);
+      }
+    }
+    this.aimAngle = bestAngle;
+    this.input.touchAimAngle = bestAngle;
+    this.input.touchAimActive = true;
+  }
+
+  private getActiveWeaponStack(): ItemStack | null {
+    const preferred =
+      this.activeWeaponSlot === 'primary' ? this.save.loadout.primary : this.save.loadout.secondary;
+    if (preferred) return preferred;
+    return this.save.loadout.primary ?? this.save.loadout.secondary;
+  }
+
+  private startReload(): void {
+    const st = this.getActiveWeaponStack();
+    const w = st ? ITEMS[st.itemId]?.weapon : undefined;
+    if (!st || !w) return;
+    if ((st.mag ?? 0) >= w.magSize) return;
+    if (countReserveAmmo(this.save, w.caliber) <= 0) {
+      this.sound.playEmptyClick();
+      this.pushToast(`⚠️ 没有剩余的 ${w.caliber} 弹药了！`);
+      return;
+    }
+    this.reloadDuration = w.reloadTime;
+    this.reloadTimer = w.reloadTime;
+    this.sound.playReload(w.soundKind);
+  }
+
+  private fireActiveWeapon(st: ItemStack, w: NonNullable<typeof ITEMS[string]['weapon']>): void {
+    const curMag = st.mag ?? 0;
+    if (curMag <= 0) {
+      this.sound.playEmptyClick();
+      this.fireCooldown = 0.25;
+      if (countReserveAmmo(this.save, w.caliber) > 0) {
+        this.startReload();
+      }
+      return;
+    }
+
+    st.mag = curMag - 1;
+    this.fireCooldown = w.fireRate;
+    this.muzzleFlashTimer = 0.055;
+    this.camShake = Math.min(7, this.camShake + (w.soundKind === 'shotgun' || w.soundKind === 'heavy' ? 4.5 : 1.8));
+    this.sound.playGunshot(w.soundKind, w.silenced, 1.0);
+
+    const muzzleX = this.px + Math.cos(this.aimAngle) * 20;
+    const muzzleY = this.py + Math.sin(this.aimAngle) * 20;
+
+    // Eject bouncing brass casing particle
+    const sideAng = this.aimAngle + Math.PI * 0.55;
+    this.particles.push({
+      x: this.px + Math.cos(this.aimAngle) * 10,
+      y: this.py + Math.sin(this.aimAngle) * 10,
+      vx: Math.cos(sideAng) * (45 + Math.random() * 30),
+      vy: Math.sin(sideAng) * (45 + Math.random() * 30),
+      size: 3,
+      color: w.caliber === '12g' ? '#d93838' : '#f0c441',
+      life: 0.45,
+      maxLife: 0.45
+    });
+
+    for (let p = 0; p < w.pellets; p++) {
+      const spreadRad = ((Math.random() - 0.5) * w.spreadDeg * Math.PI) / 180;
+      const ang = this.aimAngle + spreadRad;
+      this.bullets.push({
+        fromPlayer: true,
+        fromBandit: false,
+        x: muzzleX,
+        y: muzzleY,
+        vx: Math.cos(ang) * w.projectileSpeed,
+        vy: Math.sin(ang) * w.projectileSpeed,
+        damage: w.damage,
+        life: w.rangePx / w.projectileSpeed,
+        color: w.silenced ? '#9ef5ff' : '#ffe27a'
+      });
+    }
+
+    // Gunfire noise alerts nearby zombies & bandits (VSS suppressor has tiny noise!)
+    this.alertEnemiesBySound(this.px, this.py, w.noiseRadiusPx);
+  }
+
+  private alertEnemiesBySound(sx: number, sy: number, radius: number): void {
+    for (const e of this.enemies) {
+      if (Math.hypot(e.x - sx, e.y - sy) <= radius) {
+        e.alertTimer = Math.max(e.alertTimer, 6.5);
+        e.targetX = sx;
+        e.targetY = sy;
+      }
+    }
+  }
+
+  private triggerSmartHeal(): void {
+    if (this.medTimer > 0) return;
+    // Prioritize curing Bleeding first, else heal missing HP
+    const allCarry = [...this.save.pocketSlots, ...this.save.backpackItems, ...this.save.safeBoxItems];
+    let best: ItemStack | undefined;
+    if (this.bleeding) {
+      best = allCarry.find((i) => ITEMS[i.itemId]?.med?.curesBleed);
+    }
+    if (!best && this.hp < this.maxHp) {
+      best = allCarry.find((i) => (ITEMS[i.itemId]?.med?.healHp ?? 0) >= 25) ??
+             allCarry.find((i) => (ITEMS[i.itemId]?.med?.healHp ?? 0) > 0);
+    }
+    if (!best) {
+      if (this.hp >= this.maxHp && !this.bleeding) {
+        this.pushToast('✓ 当前生命值良好，无需打药');
+      } else {
+        this.sound.playError();
+        this.pushToast('⚠️ 没有可用的急救包或绷带！');
+      }
+      return;
+    }
+    this.beginMedUse(best);
+  }
+
+  private triggerSmartAntirad(): void {
+    if (this.medTimer > 0) return;
+    const allCarry = [...this.save.pocketSlots, ...this.save.backpackItems, ...this.save.safeBoxItems];
+    const best = allCarry.find((i) => (ITEMS[i.itemId]?.med?.clearsRad ?? 0) >= 25);
+    if (!best) {
+      this.sound.playError();
+      this.pushToast('⚠️ 没有伏特加或抗辐射药剂！');
+      return;
+    }
+    this.beginMedUse(best);
+  }
+
+  private beginMedUse(stack: ItemStack): void {
+    const def = ITEMS[stack.itemId];
+    if (!def?.med) return;
+    this.medTargetUid = stack.uid;
+    this.medDuration = def.med.useTimeSec;
+    this.medTimer = def.med.useTimeSec;
+    this.medLabel = `使用 ${def.cnName}...`;
+    this.reloadTimer = 0;
+    this.sound.playUiClick();
+  }
+
+  private completeMedUse(): void {
+    if (!this.medTargetUid) return;
+    for (const list of [this.save.pocketSlots, this.save.backpackItems, this.save.safeBoxItems]) {
+      const idx = list.findIndex((i) => i.uid === this.medTargetUid);
+      if (idx !== -1) {
+        const st = list[idx];
+        const def = ITEMS[st.itemId];
+        if (def?.med) {
+          this.hp = Math.min(this.maxHp, this.hp + def.med.healHp);
+          if (def.med.curesBleed) this.bleeding = false;
+          if (def.med.clearsRad > 0) this.radiation = Math.max(0, this.radiation - def.med.clearsRad);
+          if (def.med.restoresEnergy > 0) this.stamina = Math.min(100, this.stamina + def.med.restoresEnergy);
+          this.sound.playHeal();
+          this.pushToast(`💊 已使用 ${def.cnName}`);
+        }
+        st.count -= 1;
+        if (st.count <= 0) list.splice(idx, 1);
+        break;
+      }
+    }
+    this.medTargetUid = null;
+  }
+
+  public throwStalkerBolt(): void {
+    if (this.boltCooldown > 0) return;
+    this.boltCooldown = 0.65;
+    this.sound.playUiClick();
+    this.thrown.push({
+      kind: 'bolt',
+      x: this.px + Math.cos(this.aimAngle) * 14,
+      y: this.py + Math.sin(this.aimAngle) * 14,
+      vx: Math.cos(this.aimAngle) * 320,
+      vy: Math.sin(this.aimAngle) * 320,
+      timer: 0.55,
+      maxTime: 0.55
+    });
+  }
+
+  public throwFragGrenade(): void {
+    for (const list of [this.save.pocketSlots, this.save.backpackItems]) {
+      const idx = list.findIndex((i) => i.itemId === 'frag_grenade');
+      if (idx !== -1) {
+        list[idx].count -= 1;
+        if (list[idx].count <= 0) list.splice(idx, 1);
+        this.sound.playUiClick();
+        this.pushToast('💣 投掷 F-1 破片手雷！');
+        this.thrown.push({
+          kind: 'grenade',
+          x: this.px + Math.cos(this.aimAngle) * 16,
+          y: this.py + Math.sin(this.aimAngle) * 16,
+          vx: Math.cos(this.aimAngle) * 280,
+          vy: Math.sin(this.aimAngle) * 280,
+          timer: 1.15,
+          maxTime: 1.15
+        });
+        return;
+      }
+    }
+    this.sound.playError();
+    this.pushToast('⚠️ 没有携带 F-1 破片手雷！');
+  }
+
+  private moveEntityWithSlide(
+    cx: number,
+    cy: number,
+    dx: number,
+    dy: number,
+    radius: number,
+    isPlayer: boolean
+  ): { x: number; y: number } {
+    let nx = cx + dx;
+    let ny = cy;
+    if (this.collidesWorld(nx, ny, radius, isPlayer)) {
+      nx = cx;
+    }
+    ny = cy + dy;
+    if (this.collidesWorld(nx, ny, radius, isPlayer)) {
+      ny = cy;
+    }
+    if (isPlayer) {
+      this.px = nx;
+      this.py = ny;
+    }
+    return { x: nx, y: ny };
+  }
+
+  private collidesWorld(wx: number, wy: number, r: number, autoBumpDoor = false): boolean {
+    if (!this.map) return true;
+    const minTx = Math.floor((wx - r) / TILE_SIZE);
+    const maxTx = Math.floor((wx + r) / TILE_SIZE);
+    const minTy = Math.floor((wy - r) / TILE_SIZE);
+    const maxTy = Math.floor((wy + r) / TILE_SIZE);
+
+    for (let ty = minTy; ty <= maxTy; ty++) {
+      for (let tx = minTx; tx <= maxTx; tx++) {
+        if (tx < 0 || ty < 0 || tx >= this.map.width || ty >= this.map.height) return true;
+        const t = this.map.tiles[ty][tx];
+        if (t === 'door_closed' && autoBumpDoor) {
+          // Smooth mobile-friendly door push: walking directly into a door swings it open!
+          this.toggleDoorTile(tx, ty);
+          return false;
+        }
+        if (!isTileWalkable(t)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  private toggleDoorTile(tx: number, ty: number): void {
+    if (!this.map) return;
+    const cur = this.map.tiles[ty]?.[tx];
+    if (cur === 'door_closed') {
+      this.map.tiles[ty][tx] = 'door_open';
+      this.sound.playDoor();
+    } else if (cur === 'door_open') {
+      this.map.tiles[ty][tx] = 'door_closed';
+      this.sound.playDoor();
+    }
+  }
+
+  private findNearestInteractTarget():
+    | { type: 'container'; container: LootContainer; label: string }
+    | { type: 'door'; tx: number; ty: number; label: string }
+    | null {
+    if (!this.map) return null;
+
+    let bestCont: LootContainer | null = null;
+    let bestD = 58;
+    for (const c of this.map.containers) {
+      if (c.items.length === 0 && c.openedOnce) continue;
+      const d = Math.hypot(c.x - this.px, c.y - this.py);
+      if (d < bestD && this.hasLineOfSight(this.px, this.py, c.x, c.y)) {
+        bestD = d;
+        bestCont = c;
+      }
+    }
+    if (bestCont) {
+      const unsearched = bestCont.items.filter((i) => !i.inspected).length;
+      const suffix =
+        bestCont.items.length === 0
+          ? '(空)'
+          : unsearched > 0
+            ? `(🔍 ${bestCont.items.length}件待搜)`
+            : `(${bestCont.items.length}件)`;
+      return {
+        type: 'container',
+        container: bestCont,
+        label: `搜刮 ${bestCont.nameCn} ${suffix}`
+      };
+    }
+
+    const ptx = Math.floor(this.px / TILE_SIZE);
+    const pty = Math.floor(this.py / TILE_SIZE);
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const tx = ptx + dx;
+        const ty = pty + dy;
+        const t = this.map.tiles[ty]?.[tx];
+        if (t === 'door_closed' || t === 'door_open') {
+          const cx = (tx + 0.5) * TILE_SIZE;
+          const cy = (ty + 0.5) * TILE_SIZE;
+          if (Math.hypot(cx - this.px, cy - this.py) < 56) {
+            return {
+              type: 'door',
+              tx,
+              ty,
+              label: t === 'door_closed' ? '推开房门' : '关闭房门'
+            };
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  private hasLineOfSight(x0: number, y0: number, x1: number, y1: number): boolean {
+    if (!this.map) return false;
+    const dist = Math.hypot(x1 - x0, y1 - y0);
+    const steps = Math.ceil(dist / 14);
+    if (steps <= 1) return true;
+    for (let i = 1; i < steps; i++) {
+      const t = i / steps;
+      const tx = Math.floor((x0 + (x1 - x0) * t) / TILE_SIZE);
+      const ty = Math.floor((y0 + (y1 - y0) * t) / TILE_SIZE);
+      const tile = this.map.tiles[ty]?.[tx];
+      if (!tile || doesTileBlockVision(tile)) return false;
+    }
+    return true;
+  }
+
+  private castVisionRay(angle: number, maxDist: number): { x: number; y: number } {
+    if (!this.map) return { x: this.px, y: this.py };
+    const step = 10;
+    const dx = Math.cos(angle);
+    const dy = Math.sin(angle);
+    for (let d = step; d <= maxDist; d += step) {
+      const rx = this.px + dx * d;
+      const ry = this.py + dy * d;
+      const tx = Math.floor(rx / TILE_SIZE);
+      const ty = Math.floor(ry / TILE_SIZE);
+      if (tx < 0 || ty < 0 || tx >= this.map.width || ty >= this.map.height) {
+        return { x: rx, y: ry };
+      }
+      this.exploredTiles[ty * this.map.width + tx] = 1;
+      if (doesTileBlockVision(this.map.tiles[ty][tx])) {
+        return { x: rx, y: ry };
+      }
+    }
+    return { x: this.px + dx * maxDist, y: this.py + dy * maxDist };
+  }
+
+  private updateVisionAndRoofs(dt: number): void {
+    if (!this.map) return;
+    const ptx = Math.floor(this.px / TILE_SIZE);
+    const pty = Math.floor(this.py / TILE_SIZE);
+    const playerRoom = this.map.roomIds[pty]?.[ptx] ?? -1;
+
+    // Mark close 360° circle explored
+    for (let dy = -3; dy <= 3; dy++) {
+      for (let dx = -3; dx <= 3; dx++) {
+        const tx = ptx + dx;
+        const ty = pty + dy;
+        if (tx >= 0 && ty >= 0 && tx < this.map.width && ty < this.map.height) {
+          if (this.hasLineOfSight(this.px, this.py, (tx + 0.5) * TILE_SIZE, (ty + 0.5) * TILE_SIZE)) {
+            this.exploredTiles[ty * this.map.width + tx] = 1;
+          }
+        }
+      }
+    }
+
+    for (let i = 0; i < this.map.rooms.length; i++) {
+      const r = this.map.rooms[i];
+      // Fade roof away when player is inside OR standing right in an open doorway of this building!
+      const nearOpenDoor =
+        Math.abs(this.px - (r.x + r.w * 0.5) * TILE_SIZE) < (r.w * 0.5 + 1.1) * TILE_SIZE &&
+        Math.abs(this.py - (r.y + r.h * 0.5) * TILE_SIZE) < (r.h * 0.5 + 1.1) * TILE_SIZE &&
+        playerRoom === i;
+      const targetAlpha = playerRoom === i || nearOpenDoor ? 0.0 : 1.0;
+      this.roomRoofAlpha[i] += (targetAlpha - this.roomRoofAlpha[i]) * Math.min(1, dt * 11);
+    }
+  }
+
+  private updateAnomalies(dt: number): void {
+    if (!this.map) return;
+    for (const a of this.map.anomalies) {
+      a.pulsePhase += dt * 3.2;
+      if (a.disabledTimer > 0) {
+        a.disabledTimer = Math.max(0, a.disabledTimer - dt);
+        continue;
+      }
+
+      // Trigger on player if stepped inside active anomaly!
+      if (Math.hypot(a.x - this.px, a.y - this.py) < a.radius - 6) {
+        a.disabledTimer = 2.4;
+        this.sound.playAnomalyZap();
+        this.camShake = 9;
+        this.spawnBurst(a.x, a.y, a.kind === 'electro' ? '#63f5ff' : a.kind === 'acid' ? '#6aff5c' : '#d896ff', 18);
+        this.applyPlayerDamage(
+          a.kind === 'electro' ? 28 : 22,
+          a.kind === 'vortex',
+          `误入【${a.kind === 'electro' ? '电弧异象' : a.kind === 'acid' ? '强酸异象' : '引力漩涡'}】（可按 [B/螺母] 排雷！）`
+        );
+      }
+
+      // Zombies stumbling into anomalies ALSO get zapped (authentic S.T.A.L.K.E.R. ecosystem!)
+      for (let i = this.enemies.length - 1; i >= 0; i--) {
+        const e = this.enemies[i];
+        if (e.kind === 'boss_butcher') continue;
+        if (Math.hypot(a.x - e.x, a.y - e.y) < a.radius - 8) {
+          a.disabledTimer = 3.0;
+          this.sound.playAnomalyZap();
+          this.spawnBurst(e.x, e.y, '#63f5ff', 14);
+          this.damageEnemy(e, 65, false);
+          break;
+        }
+      }
+    }
+  }
+
+  private updateThrownObjects(dt: number): void {
+    if (!this.map) return;
+    for (let i = this.thrown.length - 1; i >= 0; i--) {
+      const obj = this.thrown[i];
+      obj.timer -= dt;
+      const nx = obj.x + obj.vx * dt;
+      const ny = obj.y + obj.vy * dt;
+      const tx = Math.floor(nx / TILE_SIZE);
+      const ty = Math.floor(ny / TILE_SIZE);
+      const hitWall = !this.map.tiles[ty]?.[tx] || doesTileBlockBullets(this.map.tiles[ty][tx]);
+      if (hitWall) {
+        obj.vx *= -0.35;
+        obj.vy *= -0.35;
+      } else {
+        obj.x = nx;
+        obj.y = ny;
+      }
+      obj.vx *= Math.pow(0.25, dt);
+      obj.vy *= Math.pow(0.25, dt);
+
+      if (obj.kind === 'bolt') {
+        // Check if bolt entered an anomaly -> discharges & disables it for 6.5s!
+        for (const a of this.map.anomalies) {
+          if (a.disabledTimer <= 0 && Math.hypot(obj.x - a.x, obj.y - a.y) < a.radius + 8) {
+            a.disabledTimer = 6.5;
+            this.sound.playAnomalyZap();
+            this.spawnBurst(a.x, a.y, '#63f5ff', 16);
+            this.pushToast('🔩 螺母引爆异象！6.5秒安全窗口可通行或拾取神器！');
+            obj.timer = 0;
+            break;
+          }
+        }
+        if (obj.timer <= 0) {
+          this.sound.playBoltClink();
+          this.spawnBurst(obj.x, obj.y, '#cfd8dc', 4);
+          this.alertEnemiesBySound(obj.x, obj.y, 170);
+          this.thrown.splice(i, 1);
+        }
+      } else if (obj.kind === 'grenade' && obj.timer <= 0) {
+        // F-1 Frag Grenade detonation!
+        this.sound.playExplosion();
+        this.camShake = 14;
+        this.spawnBurst(obj.x, obj.y, '#ff8c2e', 32);
+        this.spawnBurst(obj.x, obj.y, '#ffe66d', 16);
+        this.alertEnemiesBySound(obj.x, obj.y, 520);
+        const blastR = 145;
+        for (const e of [...this.enemies]) {
+          const d = Math.hypot(e.x - obj.x, e.y - obj.y);
+          if (d < blastR) {
+            this.damageEnemy(e, Math.round(210 * (1 - d / (blastR + 25))), true);
+          }
+        }
+        const pd = Math.hypot(this.px - obj.x, this.py - obj.y);
+        if (pd < blastR * 0.75) {
+          this.applyPlayerDamage(Math.round(55 * (1 - pd / blastR)), true, '被破片手雷波及炸死');
+        }
+        this.thrown.splice(i, 1);
+      }
+    }
+  }
+
+  private updateBullets(dt: number): void {
+    if (!this.map) return;
+    for (let i = this.bullets.length - 1; i >= 0; i--) {
+      const b = this.bullets[i];
+      b.life -= dt;
+      if (b.life <= 0) {
+        this.bullets.splice(i, 1);
+        continue;
+      }
+
+      const nx = b.x + b.vx * dt;
+      const ny = b.y + b.vy * dt;
+      const tx = Math.floor(nx / TILE_SIZE);
+      const ty = Math.floor(ny / TILE_SIZE);
+      const tile = this.map.tiles[ty]?.[tx];
+      if (!tile || doesTileBlockBullets(tile)) {
+        this.spawnBurst(b.x, b.y, '#c8bfa8', 4);
+        this.bullets.splice(i, 1);
+        continue;
+      }
+
+      b.x = nx;
+      b.y = ny;
+
+      if (b.fromPlayer) {
+        let hit = false;
+        for (const e of this.enemies) {
+          const hitR = e.kind === 'boss_butcher' ? 21 : 14;
+          if (Math.hypot(e.x - b.x, e.y - b.y) <= hitR) {
+            this.damageEnemy(e, b.damage, true);
+            this.spawnBurst(b.x, b.y, '#b81822', 6);
+            hit = true;
+            break;
+          }
+        }
+        if (hit) {
+          this.bullets.splice(i, 1);
+          continue;
+        }
+      } else if (b.fromBandit) {
+        // Bandit bullets can hit Player OR Zombies (Faction Crossfire!)
+        if (Math.hypot(this.px - b.x, this.py - b.y) <= 13) {
+          this.applyPlayerDamage(b.damage, Math.random() < 0.25, '在交火中被废土武装强盗击毙');
+          this.spawnBurst(b.x, b.y, '#b81822', 6);
+          this.bullets.splice(i, 1);
+          continue;
+        }
+        let hitZom = false;
+        for (const e of this.enemies) {
+          if (e.kind === 'bandit') continue;
+          if (Math.hypot(e.x - b.x, e.y - b.y) <= 14) {
+            this.damageEnemy(e, b.damage, false);
+            this.spawnBurst(b.x, b.y, '#8f1820', 5);
+            hitZom = true;
+            break;
+          }
+        }
+        if (hitZom) {
+          this.bullets.splice(i, 1);
+        }
+      }
+    }
+  }
+
+  private damageEnemy(e: ActiveEnemy, dmg: number, byPlayer: boolean): void {
+    e.hp -= dmg;
+    e.hitFlash = 0.14;
+    e.alertTimer = 8.0;
+    if (byPlayer) {
+      e.targetX = this.px;
+      e.targetY = this.py;
+      this.sound.playHitFlesh();
+    }
+    if (e.hp <= 0) {
+      this.killEnemy(e, byPlayer);
+    }
+  }
+
+  private killEnemy(e: ActiveEnemy, byPlayer: boolean): void {
+    const idx = this.enemies.indexOf(e);
+    if (idx === -1) return;
+    this.enemies.splice(idx, 1);
+
+    this.decals.push({
+      x: e.x,
+      y: e.y,
+      r: e.kind === 'boss_butcher' ? 20 : 12,
+      color: 'rgba(115, 14, 20, 0.72)'
+    });
+    this.spawnBurst(e.x, e.y, '#9e141c', 12);
+
+    if (byPlayer) {
+      this.save.totalKills += 1;
+      if (e.kind === 'bandit') {
+        this.killsBandits += 1;
+        this.incrementQuestProgress('kill_bandits', 1);
+      } else if (e.kind === 'boss_butcher') {
+        this.killsBoss += 1;
+        this.killsZombies += 1;
+        this.incrementQuestProgress('kill_zombies', 1);
+        this.pushToast(`🏆 击毙禁区首领【${this.zone?.bossNameCn}】！快搜刮首领遗物箱（必出大红）！`);
+      } else {
+        this.killsZombies += 1;
+        this.incrementQuestProgress('kill_zombies', 1);
+      }
+    }
+
+    // Drop lootable Corpse Backpack for Bandits, Bosses & Armored Zombies (35% for normal zombies)
+    if (!this.map || !this.zone) return;
+    if (e.kind === 'boss_butcher') {
+      const bossDrops: ItemStack[] = [
+        createItemStack(
+          Math.random() < 0.5 ? 'ledx_scanner' : Math.random() < 0.5 ? 'nuclear_blackbox' : 'gpu_card',
+          1,
+          false
+        ),
+        createItemStack(Math.random() < 0.5 ? 'vss_vintorez' : 'svd_dragunov', 1, false),
+        createItemStack('army_medkit', 2, false)
+      ];
+      this.map.containers.push({
+        id: `boss_loot_${e.id}`,
+        kind: 'iron_safe',
+        nameCn: '首领重装战利品箱',
+        x: e.x,
+        y: e.y,
+        items: bossDrops,
+        openedOnce: false
+      });
+    } else if (e.kind === 'bandit') {
+      const gunPool = ['pm_makarov', 'toz34', 'pp19_bizon', 'aks74u'];
+      const pickedGun = gunPool[Math.floor(Math.random() * gunPool.length)];
+      const items = [
+        createItemStack(pickedGun, 1, false),
+        ...rollContainerLoot('corpse_bag', this.zone.lootMultiplier)
+      ];
+      this.map.containers.push({
+        id: `bandit_bag_${e.id}`,
+        kind: 'corpse_bag',
+        nameCn: '武装强盗战术背包',
+        x: e.x,
+        y: e.y,
+        items,
+        openedOnce: false
+      });
+    } else if (e.kind === 'armored_zombie' || Math.random() < 0.34) {
+      this.map.containers.push({
+        id: `zom_bag_${e.id}`,
+        kind: 'corpse_bag',
+        nameCn: '遇难潜行者挎包',
+        x: e.x,
+        y: e.y,
+        items: rollContainerLoot('corpse_bag', this.zone.lootMultiplier * 0.9),
+        openedOnce: false
+      });
+    }
+  }
+
+  private incrementQuestProgress(kind: 'kill_zombies' | 'kill_bandits' | 'extract_zone', add: number): void {
+    for (const q of QUESTS) {
+      if (this.save.completedQuests.includes(q.id)) continue;
+      if (q.kind === kind) {
+        const prev = this.save.questProgress[q.id] ?? 0;
+        const next = Math.min(q.targetCount, prev + add);
+        this.save.questProgress[q.id] = next;
+        if (prev < q.targetCount && next >= q.targetCount) {
+          this.sound.playQuestComplete();
+          this.pushToast(`✅ 悬赏达成：【${q.title}】撤离回地堡即可领取丰厚奖励！`);
+        }
+      }
+    }
+  }
+
+  private updateEnemies(dt: number): void {
+    for (const e of this.enemies) {
+      if (e.hitFlash > 0) e.hitFlash -= dt;
+      if (e.muzzleTimer > 0) e.muzzleTimer -= dt;
+      if (e.attackCooldown > 0) e.attackCooldown -= dt;
+      if (e.alertTimer > 0) e.alertTimer -= dt;
+
+      const distToPlayer = Math.hypot(this.px - e.x, this.py - e.y);
+      const seesPlayer = distToPlayer < 360 && this.hasLineOfSight(e.x, e.y, this.px, this.py);
+
+      // Faction target selection: Bandits also target nearby Zombies, Zombies also target nearby Bandits!
+      let targetX = this.px;
+      let targetY = this.py;
+      let targetDist = distToPlayer;
+      let targetEnemy: ActiveEnemy | null = null;
+      let hasActiveTarget = seesPlayer || e.alertTimer > 0;
+
+      if (e.kind === 'bandit') {
+        for (const other of this.enemies) {
+          if (other.kind === 'bandit') continue;
+          const d = Math.hypot(other.x - e.x, other.y - e.y);
+          if (d < 240 && d < targetDist * 0.85 && this.hasLineOfSight(e.x, e.y, other.x, other.y)) {
+            targetEnemy = other;
+            targetX = other.x;
+            targetY = other.y;
+            targetDist = d;
+            hasActiveTarget = true;
+          }
+        }
+      } else {
+        for (const other of this.enemies) {
+          if (other.kind !== 'bandit') continue;
+          const d = Math.hypot(other.x - e.x, other.y - e.y);
+          if (d < 200 && d < targetDist * 0.8 && this.hasLineOfSight(e.x, e.y, other.x, other.y)) {
+            targetEnemy = other;
+            targetX = other.x;
+            targetY = other.y;
+            targetDist = d;
+            hasActiveTarget = true;
+          }
+        }
+      }
+
+      if (seesPlayer && !targetEnemy) {
+        e.targetX = this.px;
+        e.targetY = this.py;
+        e.alertTimer = 4.5;
+      } else if (!targetEnemy && e.alertTimer > 0) {
+        targetX = e.targetX;
+        targetY = e.targetY;
+        targetDist = Math.hypot(targetX - e.x, targetY - e.y);
+      } else if (!hasActiveTarget) {
+        // Gentle idle patrol wander around spawn anchor
+        if (Math.hypot(e.targetX - e.x, e.targetY - e.y) < 18 || Math.random() < 0.012) {
+          const ang = Math.random() * Math.PI * 2;
+          const r = 40 + Math.random() * 70;
+          e.targetX = e.patrolX + Math.cos(ang) * r;
+          e.targetY = e.patrolY + Math.sin(ang) * r;
+        }
+        targetX = e.targetX;
+        targetY = e.targetY;
+        targetDist = Math.hypot(targetX - e.x, targetY - e.y);
+      }
+
+      // Periodic zombie groans + Directional Sound Radar Blips!
+      e.groanTimer -= dt;
+      if (e.groanTimer <= 0) {
+        e.groanTimer = 3.5 + Math.random() * 5.0;
+        if (distToPlayer < 430) {
+          if (e.kind !== 'bandit') {
+            this.sound.playZombieGroan(Math.max(0.2, 1 - distToPlayer / 450));
+          }
+          if (!seesPlayer) {
+            this.addSoundBlip(e.x, e.y, e.kind === 'bandit' ? '#ffd24c' : '#ff5c66');
+          }
+        }
+      }
+
+      const dx = targetX - e.x;
+      const dy = targetY - e.y;
+      const d = Math.hypot(dx, dy) || 1;
+      e.angle = Math.atan2(dy, dx);
+
+      if (e.kind === 'bandit' && (seesPlayer || targetEnemy)) {
+        // Bandit ranged gunfight AI: strafe/hold at medium range & burst fire!
+        if (d > 175) {
+          const spd = e.speed * dt;
+          const res = this.moveEntityWithSlide(e.x, e.y, (dx / d) * spd, (dy / d) * spd, 11, false);
+          e.x = res.x;
+          e.y = res.y;
+          e.walkPhase += dt * 8;
+        }
+        if (d < e.attackRange && e.attackCooldown <= 0) {
+          e.attackCooldown = 0.65 + Math.random() * 0.45;
+          e.muzzleTimer = 0.06;
+          if (distToPlayer < 560) {
+            this.sound.playGunshot('rifle', false, Math.max(0.18, 1 - distToPlayer / 600));
+            this.addSoundBlip(e.x, e.y, '#ffae38');
+          }
+          const spread = (Math.random() - 0.5) * 0.16;
+          const shotAng = e.angle + spread;
+          this.bullets.push({
+            fromPlayer: false,
+            fromBandit: true,
+            x: e.x + Math.cos(shotAng) * 18,
+            y: e.y + Math.sin(shotAng) * 18,
+            vx: Math.cos(shotAng) * 680,
+            vy: Math.sin(shotAng) * 680,
+            damage: e.damage,
+            life: 0.62,
+            color: '#ff9d42'
+          });
+        }
+      } else {
+        // Melee chase (Zombies, Mutant Hounds, Boss Butcher) or advancing toward last heard gunshot
+        const activeSpd = hasActiveTarget ? e.speed : e.speed * 0.38;
+        if (d > e.attackRange * 0.8) {
+          const step = activeSpd * dt;
+          const prevX = e.x;
+          const prevY = e.y;
+          const res = this.moveEntityWithSlide(e.x, e.y, (dx / d) * step, (dy / d) * step, 11, false);
+          e.x = res.x;
+          e.y = res.y;
+          // Simple wall/corner slide assist
+          if (hasActiveTarget && Math.hypot(e.x - prevX, e.y - prevY) < step * 0.2) {
+            const perp = e.id % 2 === 0 ? 1 : -1;
+            const alt = this.moveEntityWithSlide(
+              prevX,
+              prevY,
+              (-dy / d) * perp * step,
+              (dx / d) * perp * step,
+              11,
+              false
+            );
+            e.x = alt.x;
+            e.y = alt.y;
+            // Zombies banging on a closed door eventually bash it open!
+            const ftx = Math.floor((prevX + (dx / d) * 22) / TILE_SIZE);
+            const fty = Math.floor((prevY + (dy / d) * 22) / TILE_SIZE);
+            if (this.map?.tiles[fty]?.[ftx] === 'door_closed' && Math.random() < 0.04) {
+              this.toggleDoorTile(ftx, fty);
+            }
+          }
+          e.walkPhase += dt * (activeSpd * 0.12);
+        }
+
+        // Melee strike against Target Bandit or Player!
+        if (targetEnemy && d <= e.attackRange + 6 && e.attackCooldown <= 0) {
+          e.attackCooldown = 1.0;
+          this.damageEnemy(targetEnemy, e.damage, false);
+        } else if (!targetEnemy && distToPlayer <= e.attackRange + 5 && e.attackCooldown <= 0) {
+          e.attackCooldown = e.kind === 'fast_hound' ? 0.85 : 1.1;
+          const causesBleed = e.kind === 'fast_hound' ? Math.random() < 0.45 : Math.random() < 0.22;
+          const deathLabel =
+            e.kind === 'boss_butcher'
+              ? `惨遭【${this.zone?.bossNameCn}】撕碎`
+              : e.kind === 'fast_hound'
+                ? '被变异盲犬扑倒撕咬致死'
+                : '被禁区尸群围攻吞噬';
+          this.applyPlayerDamage(e.damage, causesBleed, deathLabel);
+        }
+      }
+    }
+  }
+
+  private addSoundBlip(wx: number, wy: number, color: string): void {
+    const ang = Math.atan2(wy - this.py, wx - this.px);
+    if (this.soundBlips.some((b) => Math.abs(b.angle - ang) < 0.35 && b.life > 0.45)) return;
+    this.soundBlips.push({ angle: ang, color, life: 0.85 });
+  }
+
+  private applyPlayerDamage(rawDmg: number, inflictBleed: boolean, deathReason: string): void {
+    // Interrupt open loot modal on hit so player can fight back immediately!
+    if (this.openContainer) {
+      this.openContainer = null;
+      this.pushToast('⚠️ 遭受袭击！已自动退出搜刮状态！');
+    }
+
+    let reduction = getCombinedArtifactBonuses(this.save).damageReductionBonus;
+    const armorStack = this.save.loadout.armor;
+    const armorDef = armorStack ? ITEMS[armorStack.itemId]?.armor : undefined;
+    if (armorStack && armorDef && (armorStack.durability ?? 0) > 0) {
+      reduction += armorDef.damageReduction;
+      armorStack.durability = Math.max(0, (armorStack.durability ?? armorDef.maxDurability) - Math.ceil(rawDmg * 0.35));
+    }
+    reduction = Math.min(0.78, reduction);
+
+    const finalDmg = Math.max(3, Math.round(rawDmg * (1 - reduction)));
+    this.hp -= finalDmg;
+    this.hurtFlashTimer = 0.22;
+    this.camShake = Math.max(this.camShake, 7);
+    this.sound.playPlayerHurt();
+
+    if (inflictBleed && !this.bleeding) {
+      this.bleeding = true;
+      this.pushToast('🩸 伤口正在流血！按 [3] 或点击绷带快速止血！');
+    }
+
+    if (this.hp <= 0) {
+      this.hp = 0;
+      this.handlePlayerDeath(deathReason);
+    }
+  }
+
+  private updateExtraction(dt: number): void {
+    if (!this.map || !this.zone) return;
+    let inside: ExtractionPoint | null = null;
+    for (const ext of this.map.extractions) {
+      if (Math.hypot(ext.x - this.px, ext.y - this.py) <= ext.radius) {
+        inside = ext;
+        break;
+      }
+    }
+
+    if (!inside) {
+      this.activeExtract = null;
+      this.extractTimer = 0;
+      return;
+    }
+
+    if (inside.costRubles > 0 && this.save.rubles < inside.costRubles) {
+      if (this.activeExtract !== inside) {
+        this.activeExtract = inside;
+        this.pushToast(`⚠️ 付费撤离点需要 ₽${inside.costRubles}（当前余额不足，请前往北侧免费撤离点！）`);
+      }
+      this.extractTimer = 0;
+      return;
+    }
+
+    if (this.activeExtract !== inside) {
+      this.activeExtract = inside;
+      this.extractTimer = 0;
+      this.extractBeaconTick = 0;
+      this.pushToast(`🟢 已进入【${inside.nameCn}】！坚守 ${this.EXTRACT_HOLD_SEC} 秒撤离信号区！`);
+      // Extraction flare attracts nearby zombies for a tense finale!
+      this.alertEnemiesBySound(inside.x, inside.y, 320);
+    }
+
+    this.extractTimer += dt;
+    this.extractBeaconTick -= dt;
+    if (this.extractBeaconTick <= 0) {
+      this.extractBeaconTick = 1.0;
+      this.sound.playExtractBeacon();
+    }
+
+    if (this.extractTimer >= this.EXTRACT_HOLD_SEC) {
+      if (inside.costRubles > 0) {
+        this.save.rubles -= inside.costRubles;
+      }
+      this.handleSuccessfulExtraction(inside);
+    }
+  }
+
+  private handleSuccessfulExtraction(ext: ExtractionPoint): void {
+    if (!this.zone) return;
+    const zone = this.zone;
+    this.stop();
+
+    this.save.raidsExtracted += 1;
+    this.incrementQuestProgress('extract_zone', 1);
+
+    const endValue = this.computeCarriedLootValue();
+    const netLootedValue = Math.max(0, endValue - this.startLootValue);
+    if (netLootedValue > this.save.bestRaidValue) {
+      this.save.bestRaidValue = netLootedValue;
+    }
+
+    const xpEarned =
+      90 +
+      this.killsZombies * 16 +
+      this.killsBandits * 32 +
+      this.killsBoss * 150 +
+      Math.round(netLootedValue / 600);
+    addPlayerXp(this.save, xpEarned);
+    persistSave(this.save);
+
+    this.sound.playQuestComplete();
+    this.onRaidFinish({
+      extracted: true,
+      extractName: ext.nameCn,
+      zone,
+      durationSec: this.elapsed,
+      killsZombies: this.killsZombies,
+      killsBandits: this.killsBandits,
+      killsBoss: this.killsBoss,
+      lootedValue: netLootedValue,
+      safeBoxValue: this.computeSafeBoxValue(),
+      xpEarned,
+      highlightItems: this.collectAllCarriedHighlights()
+    });
+  }
+
+  private handlePlayerDeath(reason: string): void {
+    if (!this.zone) return;
+    const zone = this.zone;
+    this.stop();
+
+    const safeValue = this.computeSafeBoxValue();
+    const safeHighlights = this.collectSafeBoxHighlights();
+    const xpEarned = Math.round(this.killsZombies * 8 + this.killsBandits * 15);
+    addPlayerXp(this.save, xpEarned);
+    const grantedRelief = applyRaidDeathPenalty(this.save);
+
+    this.onRaidFinish({
+      extracted: false,
+      extractName: '撤离失败 (KIA)',
+      zone,
+      durationSec: this.elapsed,
+      killsZombies: this.killsZombies,
+      killsBandits: this.killsBandits,
+      killsBoss: this.killsBoss,
+      lootedValue: safeValue,
+      safeBoxValue: safeValue,
+      xpEarned,
+      highlightItems: safeHighlights,
+      deathReason: grantedRelief
+        ? `${reason}（🔒 安全箱物资已成功带回，酒保为你补充了免费保底手枪套装）`
+        : `${reason}（随身装备遗失在禁区，🔒 安全箱内物资已 100% 保留！）`
+    });
+  }
+
+  private computeCarriedLootValue(): number {
+    let v = 0;
+    for (const s of this.save.pocketSlots) v += getStackValueRubles(s);
+    for (const s of this.save.backpackItems) v += getStackValueRubles(s);
+    for (const s of this.save.safeBoxItems) v += getStackValueRubles(s);
+    for (const eq of [
+      this.save.loadout.primary,
+      this.save.loadout.secondary,
+      this.save.loadout.armor,
+      this.save.loadout.backpack,
+      this.save.loadout.artifact1,
+      this.save.loadout.artifact2
+    ]) {
+      v += getStackValueRubles(eq);
+    }
+    return v;
+  }
+
+  private computeSafeBoxValue(): number {
+    return this.save.safeBoxItems.reduce((sum, s) => sum + getStackValueRubles(s), 0);
+  }
+
+  private collectSafeBoxHighlights(): Array<{ itemId: string; count: number; inSafeBox: boolean }> {
+    return this.save.safeBoxItems.map((s) => ({ itemId: s.itemId, count: s.count, inSafeBox: true }));
+  }
+
+  private collectAllCarriedHighlights(): Array<{ itemId: string; count: number; inSafeBox: boolean }> {
+    const list: Array<{ itemId: string; count: number; inSafeBox: boolean; val: number }> = [];
+    for (const s of this.save.safeBoxItems) {
+      list.push({ itemId: s.itemId, count: s.count, inSafeBox: true, val: getStackValueRubles(s) });
+    }
+    for (const s of [...this.save.backpackItems, ...this.save.pocketSlots]) {
+      list.push({ itemId: s.itemId, count: s.count, inSafeBox: false, val: getStackValueRubles(s) });
+    }
+    list.sort((a, b) => b.val - a.val);
+    return list.slice(0, 10);
+  }
+
+  private spawnBurst(x: number, y: number, color: string, count: number): void {
+    for (let i = 0; i < count; i++) {
+      const ang = Math.random() * Math.PI * 2;
+      const spd = 30 + Math.random() * 140;
+      const life = 0.25 + Math.random() * 0.35;
+      this.particles.push({
+        x,
+        y,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd,
+        size: 2 + Math.floor(Math.random() * 4),
+        color,
+        life,
+        maxLife: life
+      });
+    }
+  }
+
+  private updateParticles(dt: number): void {
+    for (let i = this.particles.length - 1; i >= 0; i--) {
+      const p = this.particles[i];
+      p.life -= dt;
+      if (p.life <= 0) {
+        this.particles.splice(i, 1);
+        continue;
+      }
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.vx *= Math.pow(0.15, dt);
+      p.vy *= Math.pow(0.15, dt);
+    }
+  }
+
+  private emitHudSnapshot(
+    nearby: ReturnType<RaidEngine['findNearestInteractTarget']>,
+    searchingIdx: number,
+    searchRatio: number
+  ): void {
+    const wStack = this.getActiveWeaponStack();
+    const wDef = wStack ? ITEMS[wStack.itemId] : undefined;
+    const armorSt = this.save.loadout.armor;
+    const armorDef = armorSt ? ITEMS[armorSt.itemId]?.armor : undefined;
+
+    const allCarry = [...this.save.pocketSlots, ...this.save.backpackItems, ...this.save.safeBoxItems];
+    const medCount = allCarry
+      .filter((i) => (ITEMS[i.itemId]?.med?.healHp ?? 0) >= 15 || ITEMS[i.itemId]?.med?.curesBleed)
+      .reduce((s, i) => s + i.count, 0);
+    const antiradCount = allCarry
+      .filter((i) => (ITEMS[i.itemId]?.med?.clearsRad ?? 0) >= 25)
+      .reduce((s, i) => s + i.count, 0);
+    const grenadeCount = [...this.save.pocketSlots, ...this.save.backpackItems]
+      .filter((i) => i.itemId === 'frag_grenade')
+      .reduce((s, i) => s + i.count, 0);
+
+    let nearestExt: RaidHudState['nearestExtractInfo'] = null;
+    if (this.map) {
+      let bestD = Infinity;
+      for (const ext of this.map.extractions) {
+        if (ext.costRubles > 0 && this.save.rubles < ext.costRubles) continue;
+        const d = Math.hypot(ext.x - this.px, ext.y - this.py);
+        if (d < bestD) {
+          bestD = d;
+          nearestExt = {
+            name: ext.nameCn,
+            distMeters: Math.round(d / 18),
+            angle: Math.atan2(ext.y - this.py, ext.x - this.px)
+          };
+        }
+      }
+    }
+
+    this.onHudSync({
+      hp: Math.ceil(this.hp),
+      maxHp: this.maxHp,
+      stamina: Math.round(this.stamina),
+      radiation: Math.round(this.radiation),
+      bleeding: this.bleeding,
+      armorDurability: armorSt?.durability ?? 0,
+      armorMax: armorDef?.maxDurability ?? 0,
+      weightKg: getCurrentCarryWeightKg(this.save),
+      maxWeightKg: getMaxCarryWeightKg(this.save),
+      raidTimeLeft: Math.ceil(this.raidTimeLeft),
+      rubles: this.save.rubles,
+      activeSlot: this.activeWeaponSlot,
+      weaponName: wDef ? wDef.cnName : '未装备武器',
+      mag: wStack?.mag ?? 0,
+      magMax: wDef?.weapon?.magSize ?? 0,
+      reserveAmmo: wDef?.weapon ? countReserveAmmo(this.save, wDef.weapon.caliber) : 0,
+      reloadingProgress:
+        this.reloadTimer > 0 ? 1 - this.reloadTimer / Math.max(0.1, this.reloadDuration) : 0,
+      medUseProgress: this.medTimer > 0 ? 1 - this.medTimer / Math.max(0.1, this.medDuration) : 0,
+      medUseLabel: this.medLabel,
+      medCount,
+      antiradCount,
+      grenadeCount,
+      nearbyPrompt: nearby ? nearby.label : null,
+      extractName: this.activeExtract ? this.activeExtract.nameCn : null,
+      extractProgress: this.activeExtract ? Math.min(1, this.extractTimer / this.EXTRACT_HOLD_SEC) : 0,
+      openContainer: this.openContainer,
+      searchingSlotIndex: searchingIdx,
+      searchSlotProgress: searchRatio,
+      bagOpen: this.bagOpen,
+      bigMapOpen: this.bigMapOpen,
+      toasts: this.toasts.map((t) => t.text),
+      nearestExtractInfo: nearestExt
+    });
+  }
+
+  // ===================== 2D TOP-DOWN PIXEL RENDERER =====================
+  private render(): void {
+    if (!this.map || !this.zone) return;
+    const ctx = this.ctx;
+    const W = this.canvas.width;
+    const H = this.canvas.height;
+
+    ctx.imageSmoothingEnabled = false;
+    ctx.fillStyle = '#0d100e';
+    ctx.fillRect(0, 0, W, H);
+
+    const shakeX = (Math.random() - 0.5) * this.camShake;
+    const shakeY = (Math.random() - 0.5) * this.camShake;
+    const viewLeft = Math.round(this.camX - W * 0.5 + shakeX);
+    const viewTop = Math.round(this.camY - H * 0.5 + shakeY);
+
+    ctx.save();
+    ctx.translate(-viewLeft, -viewTop);
+
+    // 1. Visible Tile Bounds
+    const minTx = Math.max(0, Math.floor(viewLeft / TILE_SIZE) - 1);
+    const maxTx = Math.min(this.map.width - 1, Math.ceil((viewLeft + W) / TILE_SIZE) + 1);
+    const minTy = Math.max(0, Math.floor(viewTop / TILE_SIZE) - 1);
+    const maxTy = Math.min(this.map.height - 1, Math.ceil((viewTop + H) / TILE_SIZE) + 1);
+
+    for (let ty = minTy; ty <= maxTy; ty++) {
+      for (let tx = minTx; tx <= maxTx; tx++) {
+        const sprite = getTileSprite(
+          this.map.tiles[ty][tx],
+          this.zone.theme,
+          this.map.variants[ty][tx]
+        );
+        ctx.drawImage(sprite, tx * TILE_SIZE, ty * TILE_SIZE, TILE_SIZE, TILE_SIZE);
+      }
+    }
+
+    // 2. Blood Decals
+    for (const d of this.decals) {
+      ctx.fillStyle = d.color;
+      ctx.beginPath();
+      ctx.arc(d.x, d.y, d.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 3. Extraction Zones & Soviet BTR-80 Armored Vehicles
+    for (const ext of this.map.extractions) {
+      const prog = this.activeExtract === ext ? this.extractTimer / this.EXTRACT_HOLD_SEC : 0;
+      drawPixelExtractionZone(ctx, ext.x, ext.y, ext.radius, ext.nameCn, ext.costRubles, this.elapsed, prog);
+    }
+
+    // 4. S.T.A.L.K.E.R. / Pocket Zone Anomalies
+    for (const a of this.map.anomalies) {
+      this.drawAnomaly(ctx, a);
+    }
+
+    // 5. Loot Containers (only draw indoor containers when roof is faded OR in line of sight)
+    const nearby = this.findNearestInteractTarget();
+    for (const c of this.map.containers) {
+      if (c.items.length === 0 && c.openedOnce) continue;
+      if (Math.abs(c.x - this.camX) > W * 0.65 || Math.abs(c.y - this.camY) > H * 0.65) continue;
+      const ctxTile = Math.floor(c.x / TILE_SIZE);
+      const ctyTile = Math.floor(c.y / TILE_SIZE);
+      const rid = this.map.roomIds[ctyTile]?.[ctxTile] ?? -1;
+      if (rid !== -1 && this.roomRoofAlpha[rid] > 0.85 && !this.hasLineOfSight(this.px, this.py, c.x, c.y)) {
+        continue;
+      }
+      const hasUninspected = c.items.some((it) => !it.inspected);
+      const isHi = nearby?.type === 'container' && nearby.container.id === c.id;
+      drawPixelContainer(ctx, c.kind, c.x, c.y, hasUninspected, isHi, this.elapsed);
+    }
+
+    // 6. Enemies (Tactical Fog-of-War visibility: only rendered when inside player's vision cone / close sense!)
+    for (const e of this.enemies) {
+      if (Math.abs(e.x - this.camX) > W * 0.6 || Math.abs(e.y - this.camY) > H * 0.6) continue;
+      const d = Math.hypot(e.x - this.px, e.y - this.py);
+      if (d > 520) continue;
+      const angDiff = Math.abs(this.normalizeAngle(Math.atan2(e.y - this.py, e.x - this.px) - this.aimAngle));
+      const inCloseSense = d < 135;
+      const inCone = angDiff < 1.15 && d < 490;
+      if ((inCloseSense || inCone) && this.hasLineOfSight(this.px, this.py, e.x, e.y)) {
+        drawPixelEnemy(
+          ctx,
+          e.kind,
+          e.x,
+          e.y,
+          e.angle,
+          e.walkPhase,
+          e.hitFlash > 0,
+          Math.max(0, e.hp / e.maxHp),
+          e.muzzleTimer > 0
+        );
+      }
+    }
+
+    // 7. Thrown Bolts & F-1 Grenades + Tracer Bullets
+    for (const t of this.thrown) {
+      ctx.fillStyle = t.kind === 'grenade' ? '#4f6b3a' : '#cfd8dc';
+      ctx.fillRect(Math.round(t.x - 3), Math.round(t.y - 3), 6, 6);
+      if (t.kind === 'grenade' && Math.floor(t.timer * 10) % 2 === 0) {
+        ctx.fillStyle = '#ff3b47';
+        ctx.fillRect(Math.round(t.x - 1), Math.round(t.y - 5), 3, 3);
+      }
+    }
+
+    for (const b of this.bullets) {
+      ctx.strokeStyle = b.color;
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(b.x, b.y);
+      ctx.lineTo(b.x - b.vx * 0.022, b.y - b.vy * 0.022);
+      ctx.stroke();
+    }
+
+    // 8. Particles
+    for (const p of this.particles) {
+      ctx.globalAlpha = Math.max(0, p.life / p.maxLife);
+      ctx.fillStyle = p.color;
+      ctx.fillRect(Math.round(p.x - p.size * 0.5), Math.round(p.y - p.size * 0.5), p.size, p.size);
+    }
+    ctx.globalAlpha = 1;
+
+    // 9. Stalker Player Character
+    const armorDef = this.save.loadout.armor ? ITEMS[this.save.loadout.armor.itemId]?.armor : undefined;
+    const wStack = this.getActiveWeaponStack();
+    const wStyle = (wStack ? ITEMS[wStack.itemId]?.weapon?.spriteStyle : undefined) ?? 'pistol';
+    drawPixelStalker(
+      ctx,
+      this.px,
+      this.py,
+      this.aimAngle,
+      this.walkPhase,
+      Math.abs(this.walkPhase) > 0.01,
+      armorDef?.suitColor ?? '#555b49',
+      armorDef?.accentColor ?? '#373d30',
+      wStyle,
+      this.muzzleFlashTimer > 0,
+      this.hurtFlashTimer > 0
+    );
+
+    // 10. Building Roof Cutaways (drawn cleanly over unexplored/outdoor roofs, fades smoothly when entering!)
+    for (let i = 0; i < this.map.rooms.length; i++) {
+      const alpha = this.roomRoofAlpha[i];
+      if (alpha <= 0.02) continue;
+      const r = this.map.rooms[i];
+      const rx = (r.x + 1) * TILE_SIZE;
+      const ry = (r.y + 1) * TILE_SIZE;
+      const rw = (r.w - 2) * TILE_SIZE;
+      const rh = (r.h - 2) * TILE_SIZE;
+
+      ctx.save();
+      ctx.globalAlpha = alpha * 0.94;
+      ctx.fillStyle = r.roofColor;
+      ctx.fillRect(rx, ry, rw, rh);
+      // Sloped Soviet corrugated roof ridges
+      ctx.strokeStyle = 'rgba(0,0,0,0.28)';
+      ctx.lineWidth = 2;
+      for (let sx = rx + 16; sx < rx + rw; sx += 20) {
+        ctx.beginPath();
+        ctx.moveTo(sx, ry);
+        ctx.lineTo(sx, ry + rh);
+        ctx.stroke();
+      }
+      ctx.fillStyle = 'rgba(255,255,255,0.06)';
+      ctx.fillRect(rx, ry, rw, rh * 0.45);
+
+      // Building stencil sign
+      ctx.fillStyle = r.highValue ? '#ffd24c' : '#c8cec4';
+      ctx.font = 'bold 12px "Segoe UI", "PingFang SC", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(r.highValue ? `★ ${r.nameCn}` : r.nameCn, rx + rw * 0.5, ry + rh * 0.5 + 4);
+      ctx.restore();
+    }
+
+    // 11. Tactical Raycast Flashlight Cone & Fog-of-War Shroud
+    this.renderTacticalVisionOverlay(ctx, viewLeft, viewTop, W, H);
+
+    // 12. Delta Force / Duckov Directional Sound Radar Arcs around Player!
+    for (const blip of this.soundBlips) {
+      ctx.save();
+      ctx.translate(this.px, this.py);
+      ctx.strokeStyle = blip.color;
+      ctx.globalAlpha = Math.min(1, blip.life * 0.85);
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(0, 0, 44 + (1 - blip.life) * 14, blip.angle - 0.26, blip.angle + 0.26);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 13. Scanner Lv.2+ High-Value Safe / Artifact Radar Pulse
+    if (this.save.hideout.scannerLv >= 2) {
+      for (const c of this.map.containers) {
+        if ((c.kind === 'iron_safe' || c.kind === 'artifact_pod') && c.items.length > 0) {
+          const d = Math.hypot(c.x - this.px, c.y - this.py);
+          if (d < 420 && d > 55) {
+            const ang = Math.atan2(c.y - this.py, c.x - this.px);
+            ctx.save();
+            ctx.translate(this.px + Math.cos(ang) * 34, this.py + Math.sin(ang) * 34);
+            ctx.fillStyle = c.kind === 'artifact_pod' ? '#5cf2ff' : '#ffd24c';
+            ctx.beginPath();
+            ctx.arc(0, 0, 3.2, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+          }
+        }
+      }
+    }
+
+    ctx.restore();
+
+    // 14. Top-Right PDA Tactical Minimap (always crisp & clickable to expand!)
+    this.renderMinimap(ctx, W);
+
+    // 15. PC Tactical Crosshair (when not on touch or modal)
+    if (!this.openContainer && !this.bagOpen && !this.bigMapOpen && !this.input.touchAimActive) {
+      this.renderCrosshair(ctx);
+    }
+
+    // 16. Hurt / Radiation Screen Vignette
+    if (this.hurtFlashTimer > 0 || this.bleeding || this.radiation > 45) {
+      const alpha = Math.max(
+        this.hurtFlashTimer * 1.4,
+        this.bleeding ? 0.14 + Math.sin(this.elapsed * 6) * 0.06 : 0
+      );
+      if (alpha > 0) {
+        const grad = ctx.createRadialGradient(W * 0.5, H * 0.5, W * 0.25, W * 0.5, H * 0.5, W * 0.65);
+        grad.addColorStop(0, 'rgba(0,0,0,0)');
+        grad.addColorStop(1, `rgba(180, 18, 28, ${Math.min(0.45, alpha)})`);
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, W, H);
+      }
+    }
+  }
+
+  private drawAnomaly(ctx: CanvasRenderingContext2D, a: GeneratedRaidMap['anomalies'][number]): void {
+    ctx.save();
+    ctx.translate(Math.round(a.x), Math.round(a.y));
+    const disabled = a.disabledTimer > 0;
+    const pulse = 0.5 + 0.5 * Math.sin(a.pulsePhase);
+
+    if (a.kind === 'electro') {
+      ctx.strokeStyle = disabled ? 'rgba(95, 160, 180, 0.22)' : `rgba(92, 242, 255, ${0.35 + pulse * 0.4})`;
+      ctx.lineWidth = disabled ? 1 : 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, a.radius * (0.85 + pulse * 0.12), 0, Math.PI * 2);
+      ctx.stroke();
+
+      if (!disabled && Math.sin(a.pulsePhase * 3) > 0.1) {
+        // Pixel lightning arcs
+        ctx.strokeStyle = '#d6fcff';
+        ctx.beginPath();
+        ctx.moveTo(-14, -6);
+        ctx.lineTo(-2, -16 + pulse * 8);
+        ctx.lineTo(6, 4);
+        ctx.lineTo(16, -8);
+        ctx.stroke();
+      }
+    } else if (a.kind === 'acid') {
+      ctx.fillStyle = disabled ? 'rgba(60, 95, 55, 0.18)' : `rgba(88, 224, 72, ${0.16 + pulse * 0.14})`;
+      ctx.beginPath();
+      ctx.arc(0, 0, a.radius, 0, Math.PI * 2);
+      ctx.fill();
+      if (!disabled) {
+        ctx.fillStyle = '#9dff70';
+        ctx.fillRect(Math.round(Math.cos(a.pulsePhase) * 16), Math.round(Math.sin(a.pulsePhase * 1.3) * 14), 4, 4);
+        ctx.fillRect(Math.round(Math.cos(a.pulsePhase + 2) * 20), Math.round(Math.sin(a.pulsePhase + 1) * 18), 3, 3);
+      }
+    } else {
+      // Gravitational Vortex
+      ctx.strokeStyle = disabled ? 'rgba(130, 110, 150, 0.2)' : `rgba(205, 132, 255, ${0.3 + pulse * 0.35})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, a.radius * (0.65 + pulse * 0.25), a.pulsePhase, a.pulsePhase + Math.PI * 1.4);
+      ctx.stroke();
+    }
+
+    if (disabled) {
+      ctx.fillStyle = '#9ee8ff';
+      ctx.font = 'bold 10px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(`${a.disabledTimer.toFixed(1)}s`, 0, 4);
+    }
+    ctx.restore();
+  }
+
+  private renderTacticalVisionOverlay(
+    ctx: CanvasRenderingContext2D,
+    viewLeft: number,
+    viewTop: number,
+    W: number,
+    H: number
+  ): void {
+    // Subtle tactical darkness outside raycasted vision cone (readable on mobile screens, never pitch-black!)
+    const rayCount = 68;
+    const halfFov = 1.04; // ~120 degrees wide tactical cone
+    const maxDist = 470;
+
+    const poly: Array<{ x: number; y: number }> = [];
+    // Rear 360° close awareness perimeter (118px)
+    const rearSteps = 18;
+    for (let i = 0; i <= rearSteps; i++) {
+      const ang =
+        this.aimAngle + halfFov + ((Math.PI * 2 - halfFov * 2) * i) / rearSteps;
+      poly.push(this.castVisionRay(ang, 118));
+    }
+    // Forward raycasted tactical flashlight cone!
+    for (let i = 0; i <= rayCount; i++) {
+      const ang = this.aimAngle - halfFov + (halfFov * 2 * i) / rayCount;
+      poly.push(this.castVisionRay(ang, maxDist));
+    }
+
+    ctx.save();
+    ctx.fillStyle = 'rgba(6, 10, 8, 0.56)';
+    ctx.beginPath();
+    ctx.rect(viewLeft, viewTop, W, H);
+    if (poly.length > 2) {
+      ctx.moveTo(poly[0].x, poly[0].y);
+      for (let i = 1; i < poly.length; i++) {
+        ctx.lineTo(poly[i].x, poly[i].y);
+      }
+      ctx.closePath();
+    }
+    ctx.fill('evenodd');
+
+    // Warm subtle flashlight beam tint inside vision cone
+    const beamGrad = ctx.createRadialGradient(this.px, this.py, 20, this.px, this.py, maxDist);
+    beamGrad.addColorStop(0, 'rgba(255, 244, 205, 0.09)');
+    beamGrad.addColorStop(1, 'rgba(255, 244, 205, 0.0)');
+    ctx.fillStyle = beamGrad;
+    ctx.beginPath();
+    if (poly.length > 2) {
+      ctx.moveTo(poly[0].x, poly[0].y);
+      for (let i = 1; i < poly.length; i++) ctx.lineTo(poly[i].x, poly[i].y);
+      ctx.closePath();
+    }
+    ctx.fill();
+    ctx.restore();
+  }
+
+  private renderMinimap(ctx: CanvasRenderingContext2D, screenW: number): void {
+    if (!this.map) return;
+    const size = screenW < 640 ? 104 : 136;
+    const mx = screenW - size - 12;
+    const my = 54;
+    const scale = size / this.map.width;
+
+    ctx.save();
+    ctx.fillStyle = 'rgba(10, 16, 13, 0.86)';
+    ctx.strokeStyle = '#4c6652';
+    ctx.lineWidth = 2;
+    ctx.fillRect(mx, my, size, size);
+    ctx.strokeRect(mx, my, size, size);
+
+    // Draw explored buildings & roads
+    for (let y = 0; y < this.map.height; y++) {
+      for (let x = 0; x < this.map.width; x++) {
+        const explored = this.exploredTiles[y * this.map.width + x] === 1;
+        const t = this.map.tiles[y][x];
+        if (t === 'road') {
+          ctx.fillStyle = explored ? '#52585c' : '#292e30';
+          ctx.fillRect(mx + x * scale, my + y * scale, Math.ceil(scale), Math.ceil(scale));
+        } else if (t === 'wall_brick' || t === 'wall_concrete') {
+          ctx.fillStyle = explored ? '#9ea89e' : '#3d4740';
+          ctx.fillRect(mx + x * scale, my + y * scale, Math.ceil(scale), Math.ceil(scale));
+        }
+      }
+    }
+
+    // Extraction markers (always visible on Stalker PDA!)
+    for (const ext of this.map.extractions) {
+      const ex = mx + (ext.x / TILE_SIZE) * scale;
+      const ey = my + (ext.y / TILE_SIZE) * scale;
+      ctx.fillStyle = ext.costRubles > 0 ? '#ffd24c' : '#4dff88';
+      ctx.beginPath();
+      ctx.arc(ex, ey, 4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Scanner Lv.3 shows unopened Iron Safes on PDA minimap!
+    if (this.save.hideout.scannerLv >= 3) {
+      for (const c of this.map.containers) {
+        if (c.kind === 'iron_safe' && c.items.length > 0) {
+          ctx.fillStyle = '#ff5c66';
+          ctx.fillRect(mx + (c.x / TILE_SIZE) * scale - 2, my + (c.y / TILE_SIZE) * scale - 2, 4, 4);
+        }
+      }
+    }
+
+    // Player dot & aim direction tick
+    const pmx = mx + (this.px / TILE_SIZE) * scale;
+    const pmy = my + (this.py / TILE_SIZE) * scale;
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(pmx, pmy);
+    ctx.lineTo(pmx + Math.cos(this.aimAngle) * 8, pmy + Math.sin(this.aimAngle) * 8);
+    ctx.stroke();
+
+    ctx.fillStyle = '#3bf0ff';
+    ctx.beginPath();
+    ctx.arc(pmx, pmy, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#9bb5a0';
+    ctx.font = 'bold 10px monospace';
+    ctx.textAlign = 'left';
+    ctx.fillText('КПК · 战术雷达 [M]', mx + 4, my + size + 12);
+    ctx.restore();
+  }
+
+  private renderCrosshair(ctx: CanvasRenderingContext2D): void {
+    const cx = Math.round(this.cursorScreenX);
+    const cy = Math.round(this.cursorScreenY);
+    if (cx <= 0 && cy <= 0) return;
+    const gap = this.muzzleFlashTimer > 0 ? 9 : 5;
+    ctx.save();
+    ctx.strokeStyle = '#7dff9e';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(cx - gap - 6, cy);
+    ctx.lineTo(cx - gap, cy);
+    ctx.moveTo(cx + gap, cy);
+    ctx.lineTo(cx + gap + 6, cy);
+    ctx.moveTo(cx, cy - gap - 6);
+    ctx.lineTo(cx, cy - gap);
+    ctx.moveTo(cx, cy + gap);
+    ctx.lineTo(cx, cy + gap + 6);
+    ctx.stroke();
+    ctx.fillStyle = '#ff5c66';
+    ctx.fillRect(cx - 1, cy - 1, 2, 2);
+    ctx.restore();
+  }
+
+  private normalizeAngle(a: number): number {
+    let r = a;
+    while (r > Math.PI) r -= Math.PI * 2;
+    while (r < -Math.PI) r += Math.PI * 2;
+    return r;
+  }
+
+  public getMapForBigOverlay(): {
+    map: GeneratedRaidMap | null;
+    px: number;
+    py: number;
+    explored: Uint8Array;
+  } {
+    return {
+      map: this.map,
+      px: this.px,
+      py: this.py,
+      explored: this.exploredTiles
+    };
+  }
+}
+
+export { RARITY_META };
