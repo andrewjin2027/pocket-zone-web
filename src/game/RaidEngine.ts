@@ -163,8 +163,12 @@ export interface RaidHudState {
   stamina: number;
   radiation: number;
   bleeding: boolean;
+  poisoned: boolean;
   armorDurability: number;
   armorMax: number;
+  armorRadPct: number;
+  armorBleedPct: number;
+  armorPoisonPct: number;
   weightKg: number;
   maxWeightKg: number;
   raidTimeLeft: number;
@@ -179,7 +183,7 @@ export interface RaidHudState {
   medUseLabel: string;
   smartMedLabel: string;
   smartMedTouchLabel: string;
-  smartMedIntent: 'bleed' | 'rad' | 'heal' | 'idle';
+  smartMedIntent: 'bleed' | 'poison' | 'rad' | 'heal' | 'idle';
   medTotalCount: number;
   bandageCount: number;
   healHpCount: number;
@@ -235,6 +239,8 @@ export class RaidEngine {
   private radiation = 0;
   private bleeding = false;
   private bleedTickTimer = 0;
+  private poisonTimer = 0;
+  private poisonTickTimer = 0;
   private geigerTimer = 0;
   private radSicknessWarned = false;
   private radPopupTimer = 0;
@@ -361,6 +367,8 @@ export class RaidEngine {
     this.stamina = 100;
     this.radiation = 0;
     this.bleeding = false;
+    this.poisonTimer = 0;
+    this.poisonTickTimer = 0;
     this.radSicknessWarned = false;
     this.radPopupTimer = 0;
     this.activeWeaponSlot = this.save.loadout.primary ? 'primary' : 'secondary';
@@ -1057,6 +1065,27 @@ export class RaidEngine {
       }
     }
 
+    if (this.poisonTimer > 0) {
+      const res = this.getActiveArmorResists();
+      this.poisonTimer = Math.max(0, this.poisonTimer - dt);
+      const poisDps = 3.2 * (1 - res.poison * 0.65);
+      this.hp -= poisDps * dt;
+      this.poisonTickTimer -= dt;
+      if (this.poisonTickTimer <= 0) {
+        this.poisonTickTimer = 1.1;
+        this.spawnFloatingPopup(
+          this.px,
+          this.py - 22,
+          `-${Math.max(1, Math.round(poisDps * 1.1))} ☠️中毒[按3/6解毒]`,
+          '#a6ff4d'
+        );
+      }
+      if (this.hp <= 0) {
+        this.handlePlayerDeath('死于异象化学酸雾中毒（中毒时按 [3] 或 [6] 喝伏特加/打抗辐针解毒！）');
+        return;
+      }
+    }
+
     // Active Medkit / Bandage channel
     if (this.medTimer > 0) {
       this.medTimer -= dt;
@@ -1153,15 +1182,23 @@ export class RaidEngine {
       } else if (nearbyAction?.type === 'door') {
         this.toggleDoorTile(nearbyAction.tx, nearbyAction.ty);
       } else if (nearbyAction?.type === 'container') {
-        const wasFresh = !nearbyAction.container.openedOnce;
-        this.openContainer = nearbyAction.container;
+        const cont = nearbyAction.container;
+        const wasFresh = !cont.openedOnce;
+        // Artifact Pods require Stamina + Protective Armor Resistances (or Bolt weakening) to endure the anomaly field!
+        if (wasFresh && cont.kind === 'artifact_pod' && cont.items.length > 0) {
+          if (!this.attemptHarvestArtifactPod(cont)) {
+            this.emitHudSnapshot(nearbyAction, searchingIdx, searchRatio);
+            return;
+          }
+        }
+        this.openContainer = cont;
         this.openContainer.openedOnce = true;
         this.searchProgressTimer = 0;
         this.bagOpen = false;
         this.bigMapOpen = false;
         this.sound.playUiClick();
-        if (wasFresh && nearbyAction.container.items.length > 0) {
-          this.addPerkCharge(nearbyAction.container.kind === 'iron_safe' ? 28 : 14);
+        if (wasFresh && cont.items.length > 0) {
+          this.addPerkCharge(cont.kind === 'iron_safe' ? 28 : cont.kind === 'artifact_pod' ? 26 : 14);
         }
       }
     }
@@ -1352,9 +1389,117 @@ export class RaidEngine {
     return bleedMeds.find((i) => i.itemId === 'bandage') ?? bleedMeds[0];
   }
 
+  private getActiveArmorResists(): {
+    dur: number;
+    dmg: number;
+    rad: number;
+    bleed: number;
+    poison: number;
+  } {
+    const st = this.save.loadout.armor;
+    const def = st ? ITEMS[st.itemId]?.armor : undefined;
+    const dur = st?.durability ?? 0;
+    if (!st || !def || dur <= 0) {
+      return { dur: 0, dmg: 0, rad: 0, bleed: 0, poison: 0 };
+    }
+    return {
+      dur,
+      dmg: def.damageReduction,
+      rad: def.radProtection,
+      bleed: def.bleedProtection,
+      poison: def.poisonProtection
+    };
+  }
+
+  private attemptHarvestArtifactPod(pod: LootContainer): boolean {
+    const kind = pod.anomalyKind ?? 'electro';
+    const res = this.getActiveArmorResists();
+    const boltWeakened = Boolean(
+      this.map?.anomalies.some(
+        (a) => Math.hypot(a.x - pod.x, a.y - pod.y) < 230 && a.disabledTimer > 0
+      )
+    );
+    const needStamina = boltWeakened ? 25 : 35;
+
+    if (this.stamina < needStamina) {
+      this.sound.playError();
+      this.pushToast(
+        `⚡ 体力不足（当前 ${Math.round(this.stamina)}/${needStamina}）！需留足体力才能顶住异象力场强行采摘神器！`
+      );
+      return false;
+    }
+
+    if (res.dur < 12 && !boltWeakened) {
+      this.sound.playError();
+      this.pushToast(
+        '🛡️ 护甲耐久不足（需有效护甲耐久 ≥12）！徒手摸取神器会被异象重创，请穿戴防护服或先按 [B] 扔螺母削弱力场！'
+      );
+      return false;
+    }
+
+    // Consume stamina to brace against the anomaly pull!
+    this.stamina = Math.max(0, this.stamina - needStamina);
+
+    // Compute resistance specific to this anomaly type (抗辐射 / 抗中毒 / 抗流血)
+    const perkAttune = this.perkCount('perk_anomaly_attune');
+    const specificResist =
+      kind === 'electro'
+        ? res.rad * 0.65 + res.dmg * 0.35
+        : kind === 'acid'
+          ? res.poison * 0.72 + res.rad * 0.28
+          : res.bleed * 0.68 + res.dmg * 0.32;
+    const totalResist = Math.min(0.88, specificResist + perkAttune * 0.22);
+
+    const baseBacklash = boltWeakened ? 18 : 42;
+    const mitigatedDmg = Math.max(4, Math.round(baseBacklash * (1 - totalResist)));
+
+    // Apply residual armor wear & hazard feedback
+    if (this.save.loadout.armor && (this.save.loadout.armor.durability ?? 0) > 0) {
+      const wear = Math.max(3, Math.round((boltWeakened ? 6 : 14) * (1 - totalResist * 0.65)));
+      this.save.loadout.armor.durability = Math.max(0, (this.save.loadout.armor.durability ?? 0) - wear);
+    }
+
+    const fxColor = kind === 'electro' ? '#63f5ff' : kind === 'acid' ? '#b8ff47' : '#e09eff';
+    this.spawnBurst(pod.x, pod.y, fxColor, 16);
+    this.sound.playAnomalyZap();
+
+    if (kind === 'electro') {
+      const radAdd = Math.round((boltWeakened ? 8 : 22) * (1 - res.rad) * Math.pow(0.55, perkAttune));
+      if (radAdd > 0) this.radiation = Math.min(100, this.radiation + radAdd);
+    } else if (kind === 'acid') {
+      const radAdd = Math.round((boltWeakened ? 5 : 14) * (1 - res.rad) * Math.pow(0.55, perkAttune));
+      if (radAdd > 0) this.radiation = Math.min(100, this.radiation + radAdd);
+      if (Math.random() >= res.poison + (boltWeakened ? 0.3 : 0)) {
+        this.poisonTimer = Math.max(this.poisonTimer, 8.5);
+        this.pushToast('☠️ 强酸雾气渗入护甲导致【中毒】！按 [3] 或 [6] 解毒！');
+      }
+    } else if (kind === 'vortex') {
+      if (Math.random() >= res.bleed + (boltWeakened ? 0.3 : 0)) {
+        this.bleeding = true;
+        this.pushToast('🩸 引力碎石撕裂护甲导致【流血】！按 [3] 或 [4] 止血！');
+      }
+    }
+
+    const resistPct = Math.round(totalResist * 100);
+    this.applyPlayerDamage(
+      mitigatedDmg,
+      false,
+      `强采【${pod.nameCn}】时被异象力场反噬（需更高抗辐射/防毒/防裂护甲或先扔螺母削弱！）`,
+      `☢️异象反噬(抗性减免${resistPct}%)`,
+      pod.x,
+      pod.y
+    );
+
+    if (this.hp <= 0) return false;
+    this.pushToast(
+      `✨ 消耗 ${needStamina} 体力扛住异象反噬（护甲抵消 ${resistPct}%），成功打开神器结晶核！`
+    );
+    return true;
+  }
+
   private resolveSmartMedChoice(): {
     stack: ItemStack | null;
-    intent: 'bleed' | 'rad' | 'heal' | 'idle';
+    intent: 'bleed' | 'poison' | 'rad' | 'heal' | 'idle';
     shortLabel: string;
     touchLabel: string;
   } {
@@ -1381,6 +1526,21 @@ export class RaidEngine {
           intent: 'bleed',
           shortLabel: `🩸 止血·${shortName(b)}`,
           touchLabel: `止血(${shortName(b)})`
+        };
+      }
+    }
+
+    // 1.5 Active Chemical Poisoning!
+    if (this.poisonTimer > 0) {
+      const pMed =
+        allCarry.find((i) => ITEMS[i.itemId]?.med?.curesPoison && i.itemId === 'antirad_vodka') ??
+        allCarry.find((i) => ITEMS[i.itemId]?.med?.curesPoison);
+      if (pMed) {
+        return {
+          stack: pMed,
+          intent: 'poison',
+          shortLabel: `☠️ 解毒·${shortName(pMed)}`,
+          touchLabel: `解毒(${shortName(pMed)})`
         };
       }
     }
@@ -1449,11 +1609,11 @@ export class RaidEngine {
     if (this.medTimer > 0) return;
     const choice = this.resolveSmartMedChoice();
     if (!choice.stack) {
-      if (this.hp >= this.maxHp - 3 && !this.bleeding && this.radiation < 15) {
-        this.pushToast('✓ 当前生命、止血与辐射状态均良好，无需用药');
+      if (this.hp >= this.maxHp - 3 && !this.bleeding && this.poisonTimer <= 0 && this.radiation < 15) {
+        this.pushToast('✓ 当前生命、止血、中毒与辐射状态均良好，无需用药');
       } else {
         this.sound.playError();
-        this.pushToast('⚠️ 缺少应对当前状态的绷带、急救包或抗辐射药剂！');
+        this.pushToast('⚠️ 缺少应对当前状态的绷带、急救包或抗辐解毒药剂！');
       }
       return;
     }
@@ -1493,14 +1653,18 @@ export class RaidEngine {
 
   private triggerSmartAntirad(): void {
     if (this.medTimer > 0) return;
-    if (this.radiation < 5) {
-      this.pushToast('✓ 当前体内无明显辐射，无需使用抗辐药');
+    if (this.radiation < 5 && this.poisonTimer <= 0) {
+      this.pushToast('✓ 当前无辐射或化学中毒，无需使用抗辐解毒药');
       return;
     }
-    const best = this.pickBestAntiradItem(this.getAllCarryMeds());
+    const allCarry = this.getAllCarryMeds();
+    const best =
+      this.poisonTimer > 0
+        ? allCarry.find((i) => ITEMS[i.itemId]?.med?.curesPoison) ?? this.pickBestAntiradItem(allCarry)
+        : this.pickBestAntiradItem(allCarry);
     if (!best) {
       this.sound.playError();
-      this.pushToast('⚠️ 没有伏特加或抗辐射药剂！');
+      this.pushToast('⚠️ 没有伏特加、抗辐针或军用急救箱！');
       return;
     }
     this.beginMedUse(best);
@@ -1527,6 +1691,7 @@ export class RaidEngine {
         if (def?.med) {
           this.hp = Math.min(this.maxHp, this.hp + def.med.healHp);
           if (def.med.curesBleed) this.bleeding = false;
+          if (def.med.curesPoison) this.poisonTimer = 0;
           if (def.med.clearsRad > 0) this.radiation = Math.max(0, this.radiation - def.med.clearsRad);
           if (def.med.restoresEnergy > 0) this.stamina = Math.min(100, this.stamina + def.med.restoresEnergy);
           this.sound.playHeal();
@@ -1657,6 +1822,15 @@ export class RaidEngine {
     }
     if (bestCont) {
       const unsearched = bestCont.items.filter((i) => !i.inspected).length;
+      if (bestCont.kind === 'artifact_pod' && !bestCont.openedOnce && bestCont.items.length > 0) {
+        const ak = bestCont.anomalyKind ?? 'electro';
+        const needTag = ak === 'acid' ? '抗毒/防辐' : ak === 'vortex' ? '抗流血/防裂' : '抗辐射/护甲';
+        return {
+          type: 'container',
+          container: bestCont,
+          label: `强采 ${bestCont.nameCn} (耗35体力 · 需${needTag}护甲)`
+        };
+      }
       const suffix =
         bestCont.items.length === 0
           ? '(空)'
@@ -1867,14 +2041,36 @@ export class RaidEngine {
         const fxColor = a.kind === 'electro' ? '#63f5ff' : a.kind === 'acid' ? '#b8ff47' : '#e09eff';
         const label = a.kind === 'electro' ? '⚡移动电弧异象' : a.kind === 'acid' ? '☣️移动强酸异象' : '🌀移动引力异象';
         this.spawnBurst(a.x, a.y, fxColor, 18);
-        this.pushToast(`⚠️ 触碰【${label}】！观察轨迹绕行，或按 [B] 扔螺母定住它 7 秒！`);
-        const anomDmg = Math.round(
-          (a.kind === 'electro' ? 24 : 20) * (this.perkCount('perk_anomaly_attune') > 0 ? 0.5 : 1)
+
+        const res = this.getActiveArmorResists();
+        const perkAttune = this.perkCount('perk_anomaly_attune');
+        const resist =
+          a.kind === 'electro'
+            ? res.rad * 0.6 + res.dmg * 0.4
+            : a.kind === 'acid'
+              ? res.poison * 0.72 + res.rad * 0.28
+              : res.bleed * 0.65 + res.dmg * 0.35;
+        const baseDmg = a.kind === 'vortex' ? 34 : a.kind === 'electro' ? 32 : 30;
+        const anomDmg = Math.max(
+          5,
+          Math.round(baseDmg * (1 - Math.min(0.84, resist)) * (perkAttune > 0 ? 0.5 : 1))
         );
+
+        if (a.kind === 'electro') {
+          this.radiation = Math.min(100, this.radiation + Math.round(16 * (1 - res.rad) * Math.pow(0.55, perkAttune)));
+        } else if (a.kind === 'acid') {
+          this.radiation = Math.min(100, this.radiation + Math.round(10 * (1 - res.rad) * Math.pow(0.55, perkAttune)));
+          if (Math.random() >= res.poison) {
+            this.poisonTimer = Math.max(this.poisonTimer, 9.0);
+            this.pushToast('☠️ 触碰强酸异象导致【化学中毒】！按 [3] 或 [6] 解毒！');
+          }
+        }
+
+        this.pushToast(`⚠️ 触碰【${label}】！穿高抗性护甲可大幅减伤，或按 [B] 扔螺母定住 7 秒！`);
         this.applyPlayerDamage(
           anomDmg,
           a.kind === 'vortex',
-          `误触【${label}】（可按 [B/螺母] 冻结排雷！）`,
+          `误触【${label}】（穿抗辐/防毒/防裂护甲或按 [B/螺母] 排雷！）`,
           label,
           a.x,
           a.y
@@ -2521,8 +2717,13 @@ export class RaidEngine {
     }
 
     if (inflictBleed && !this.bleeding) {
-      this.bleeding = true;
-      this.pushToast('🩸 伤口正在流血！按 [3] 或点击绷带快速止血！');
+      const bleedProt = this.getActiveArmorResists().bleed;
+      if (Math.random() >= bleedProt) {
+        this.bleeding = true;
+        this.pushToast('🩸 伤口正在流血！按 [3] 或 [4] 使用绷带快速止血！');
+      } else {
+        this.spawnFloatingPopup(this.px, this.py - 34, '🛡️ 护甲抵御流血', '#7df7ff');
+      }
     }
 
     if (this.hp <= 0) {
@@ -2790,8 +2991,12 @@ export class RaidEngine {
       stamina: Math.round(this.stamina),
       radiation: Math.round(this.radiation),
       bleeding: this.bleeding,
+      poisoned: this.poisonTimer > 0,
       armorDurability: armorSt?.durability ?? 0,
       armorMax: armorDef?.maxDurability ?? 0,
+      armorRadPct: armorDef && (armorSt?.durability ?? 0) > 0 ? Math.round(armorDef.radProtection * 100) : 0,
+      armorBleedPct: armorDef && (armorSt?.durability ?? 0) > 0 ? Math.round(armorDef.bleedProtection * 100) : 0,
+      armorPoisonPct: armorDef && (armorSt?.durability ?? 0) > 0 ? Math.round(armorDef.poisonProtection * 100) : 0,
       weightKg: getCurrentCarryWeightKg(this.save),
       maxWeightKg: getMaxCarryWeightKg(this.save),
       raidTimeLeft: Math.ceil(this.raidTimeLeft),

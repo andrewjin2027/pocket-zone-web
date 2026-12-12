@@ -142,7 +142,9 @@ export class GameUI {
     stamFill?: HTMLElement;
     radText?: HTMLElement;
     bleedTag?: HTMLElement;
+    poisonTag?: HTMLElement;
     radWarnTag?: HTMLElement;
+    armorResText?: HTMLElement;
     timeText?: HTMLElement;
     weightText?: HTMLElement;
     extractCompass?: HTMLElement;
@@ -417,7 +419,11 @@ export class GameUI {
             <div style="display:flex; flex-direction:column; gap:7px; font-size:13px;">
               <div>主武器：${fmtEquipGunLine(pGun, pEff)}</div>
               <div>副武器：${fmtEquipGunLine(sGun, sEff)}</div>
-              <div>护甲防护：<strong>${armor ? `${armor.icon} ${armor.cnName}` : '<span style="color:#ff7b82;">无护甲 (易受伤!)</span>'}</strong></div>
+              <div>护甲防护：<strong>${
+                armor
+                  ? `${armor.icon} ${armor.cnName} <span style="font-size:11px; color:#9de8c0;">(☢️辐${Math.round((armor.armor?.radProtection ?? 0) * 100)}% 🩸血${Math.round((armor.armor?.bleedProtection ?? 0) * 100)}% ☠️毒${Math.round((armor.armor?.poisonProtection ?? 0) * 100)}%)</span>`
+                  : '<span style="color:#ff7b82;">无护甲 (易受伤/无法硬抗异象!)</span>'
+              }</strong></div>
               <div>战术背包：<strong>${pack ? `${pack.icon} ${pack.cnName}` : '基础行囊'}</strong>（${bpD.cols}×${bpD.rows} 网格 · 已占 ${bpUsed}/${bpD.cols * bpD.rows} 格）</div>
               <div>🔒 保险安全箱：<strong style="color:var(--pz-cyan);">${safeD.cols}×${safeD.rows} 网格 (已占 ${safeUsed}/${safeD.cols * safeD.rows} 格)</strong>（手动拼图摆放 · 阵亡不掉！）</div>
               ${
@@ -435,7 +441,7 @@ export class GameUI {
           <div class="panel-card" style="font-size:12px; color:#b8c7bc; line-height:1.65;">
             <strong style="color:#fff; font-size:13px;">📖 禁区「搜·打·撤」生存法则：</strong><br>
             • <strong>🔍 读条搜刮大红</strong>：推门进入建筑搜刮<strong>铁皮保险箱、军火箱与强盗背包</strong>，放大镜鉴定出<span style="color:#ff5c66; font-weight:700;">【绝密大红 / 神器】</span>立刻塞入 <strong>🔒安全箱</strong>，就算撤离失败也稳赚不赔！<br>
-            • <strong>🔩 螺母排雷摸神器</strong>：遇到闪烁蓝电或绿酸的<strong>禁区异象</strong>，按 <strong>B 键（或螺母按钮）</strong>扔出螺母引爆异象，即可趁 6.5 秒安全窗口冲进去摸走高价<strong>异象神器</strong>！<br>
+            • <strong>🔩 异象抗性与摸神器</strong>：禁区稀有移动异象（⚡电弧 / ☣️强酸 / 🌀引力）会造成辐射、中毒与流血！强采神器核需消耗 <strong>35 体力</strong>并依靠护甲的<strong>抗辐射/抗流血/抗中毒</strong>减伤扛住反噬（穿 <strong>SSP-99 防化服</strong> 或先按 <strong>B 扔螺母</strong>可大幅减伤）！<br>
             • <strong>🟢 装甲车撤离</strong>：右上角雷达与左上角罗盘实时指引<strong>绿色撤离点</strong>，踏入绿圈坚守 5.5 秒即可携带满包战利品撤回地堡！<br>
             • <strong>💻 电脑键鼠</strong>：WASD 移动 / Shift 冲刺 / 鼠标瞄准射击 / <strong>F 或 E</strong> 开门搜刮 / R 换弹 / <strong>3 智能急救</strong>（自动适配止血/回血/降辐）或独立 <strong>4 止血 / 5 回血 / 6 抗辐</strong> / G 手雷 / B 扔螺母 / M 战术大地图。<br>
             • <strong>📱 手机触控</strong>：左摇杆走位（撞门自动推开），<strong>右摇杆拖动 360° 瞄准连射（轻点自动锁敌点射！）</strong>，右侧大按钮一键开箱舔包。
@@ -1733,7 +1739,14 @@ export class GameUI {
                       <div>📏射程 ${eff.rangeMeters}m ｜ 🔊${eff.silenced ? `<span style="color:#7df7ff;">🔇消音${eff.noiseMeters}m</span>` : `噪音${eff.noiseMeters}m`} ｜ 🎯精准${eff.accuracyPct}%</div>
                     </div>
                   `
-                  : it.attachment
+                  : it.armor
+                    ? `
+                      <div class="weapon-mini-specs" style="margin-top:5px; border-left-color:#5cf2ff;">
+                        <div>🛡️ 物理减伤 <strong>${Math.round(it.armor.damageReduction * 100)}%</strong> · 耐久 ${it.armor.maxDurability}</div>
+                        <div>☢️抗辐 <strong>${Math.round(it.armor.radProtection * 100)}%</strong> ｜ 🩸抗血 <strong>${Math.round(it.armor.bleedProtection * 100)}%</strong> ｜ ☠️抗毒 <strong>${Math.round(it.armor.poisonProtection * 100)}%</strong></div>
+                      </div>
+                    `
+                    : it.attachment
                     ? `
                       <div class="weapon-mini-specs" style="margin-top:5px; border-left-color:#b494ff;">
                         <div>槽位：<strong>${it.attachment.slotCn}</strong></div>
@@ -2505,12 +2518,16 @@ export class GameUI {
               <div class="bar-track"><div class="bar-fill" id="r-stm-fill" style="width:100%; background:#e6b83c;"></div></div>
               <span id="r-rad-txt" style="width:54px; text-align:right; color:#a4b8a8;">☢️ 0</span>
             </div>
+            <div id="r-arm-res-txt" style="font-size:10px; color:#8fb89d; text-align:right; margin-top:2px;">
+              抗性：☢️0% 🩸0% ☠️0%
+            </div>
           </div>
 
           <div class="hud-box" style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; font-size:12px; font-weight:700;">
             <span id="r-time-txt" style="color:var(--pz-amber);">⏱ 06:00</span>
             <span id="r-weight-txt">⚖️ 8.0/22kg</span>
             <span id="r-bleed-tag" style="display:none; color:#ff4d57; font-weight:900;">🩸 流血掉血!</span>
+            <span id="r-poison-tag" style="display:none; color:#a6ff4d; font-weight:900;">☠️ 中毒掉血!</span>
             <span id="r-rad-warn-tag" style="display:none; color:#d4ff4d; font-weight:900;">☢️ 辐射掉血!</span>
           </div>
 
@@ -2598,7 +2615,9 @@ export class GameUI {
       stamFill: this.root.querySelector('#r-stm-fill') as HTMLElement,
       radText: this.root.querySelector('#r-rad-txt') as HTMLElement,
       bleedTag: this.root.querySelector('#r-bleed-tag') as HTMLElement,
+      poisonTag: this.root.querySelector('#r-poison-tag') as HTMLElement,
       radWarnTag: this.root.querySelector('#r-rad-warn-tag') as HTMLElement,
+      armorResText: this.root.querySelector('#r-arm-res-txt') as HTMLElement,
       timeText: this.root.querySelector('#r-time-txt') as HTMLElement,
       weightText: this.root.querySelector('#r-weight-txt') as HTMLElement,
       extractCompass: this.root.querySelector('#r-ext-compass') as HTMLElement,
@@ -2846,7 +2865,15 @@ export class GameUI {
       d.radText.style.color = h.radiation >= 55 ? '#ff525e' : h.radiation > 20 ? '#ffd24c' : '#a4b8a8';
     }
     if (d.bleedTag) d.bleedTag.style.display = h.bleeding ? 'inline' : 'none';
+    if (d.poisonTag) d.poisonTag.style.display = h.poisoned ? 'inline' : 'none';
     if (d.radWarnTag) d.radWarnTag.style.display = h.radiation >= 55 ? 'inline' : 'none';
+    if (d.armorResText) {
+      d.armorResText.textContent =
+        h.armorDurability > 0
+          ? `护甲抗性：☢️辐${h.armorRadPct}% · 🩸血${h.armorBleedPct}% · ☠️毒${h.armorPoisonPct}%`
+          : '⚠️ 护甲失效（抗性 0% · 难以硬抗异象）';
+      d.armorResText.style.color = h.armorDurability > 0 ? '#93c7a7' : '#ff7a82';
+    }
 
     if (d.timeText) {
       const mm = String(Math.floor(h.raidTimeLeft / 60)).padStart(2, '0');
@@ -2918,7 +2945,7 @@ export class GameUI {
         : `${h.smartMedLabel} [3]`;
       const targetEl = isTouch ? d.touchMedWrap ?? d.smartMedBtn : d.smartMedBtn;
       targetEl.classList.toggle('med-urgent-bleed', h.smartMedIntent === 'bleed');
-      targetEl.classList.toggle('med-urgent-rad', h.smartMedIntent === 'rad');
+      targetEl.classList.toggle('med-urgent-rad', h.smartMedIntent === 'rad' || h.smartMedIntent === 'poison');
       targetEl.classList.toggle('med-urgent-heal', h.smartMedIntent === 'heal');
     }
     if (d.bandageBtn) {
@@ -2930,8 +2957,10 @@ export class GameUI {
       d.healHpBtn.classList.toggle('med-urgent-heal', h.hp < h.maxHp * 0.65);
     }
     if (d.radBtn) {
-      d.radBtn.textContent = `🍾 抗辐 ×${h.antiradCount} [6]`;
-      d.radBtn.classList.toggle('med-urgent-rad', h.radiation >= 50);
+      d.radBtn.textContent = h.poisoned
+        ? `☠️ 解毒/抗辐 ×${h.antiradCount} [6]`
+        : `🍾 抗辐/解毒 ×${h.antiradCount} [6]`;
+      d.radBtn.classList.toggle('med-urgent-rad', h.radiation >= 50 || h.poisoned);
     }
     if (d.grenBtn) {
       d.grenBtn.textContent = this.isTouchControlsEnabled() ? `雷(${h.grenadeCount})` : `💣 手雷 ×${h.grenadeCount} [G]`;

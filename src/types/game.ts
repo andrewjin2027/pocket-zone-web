@@ -63,7 +63,9 @@ export interface AttachmentStats {
 
 export interface ArmorStats {
   damageReduction: number; // 0..0.75
-  radProtection: number; // 0..0.95
+  radProtection: number; // 0..0.95 (抗辐射)
+  bleedProtection: number; // 0..0.95 (抗流血/防撕裂)
+  poisonProtection: number; // 0..0.95 (抗中毒/防化学酸蚀)
   maxDurability: number;
   bonusWeightKg: number;
   suitColor: string;
@@ -87,6 +89,7 @@ export interface ArtifactStats {
 export interface MedStats {
   healHp: number;
   curesBleed: boolean;
+  curesPoison?: boolean;
   clearsRad: number;
   restoresEnergy: number;
   useTimeSec: number;
@@ -243,6 +246,7 @@ export interface LootContainer {
   y: number;
   items: ItemStack[];
   openedOnce: boolean;
+  anomalyKind?: AnomalyKind;
 }
 
 export type AnomalyKind = 'electro' | 'acid' | 'vortex';

@@ -1219,10 +1219,20 @@ export function generateRaidMap(zone: RaidZoneConfig, eventMod?: RaidEventModifi
     reachable = runBfs();
   }
 
-  // 8. Place Roaming S.T.A.L.K.E.R. Anomalies + Glowing Artifact Pods!
+  // 8. Place Rare Probabilistic Roaming S.T.A.L.K.E.R. Anomalies + Glowing Artifact Pods!
   const anomalies: AnomalyZone[] = [];
   const anomalyKinds: AnomalyKind[] = ['electro', 'acid', 'vortex'];
-  const targetAnomalies = Math.max(2, zone.anomalyCount + (eventMod?.extraAnomalies ?? 0));
+  const maxAnomSlots = zone.anomalyCount + (eventMod?.extraAnomalies ?? 0);
+  const spawnProb = eventMod?.id === 'ev_artifact_bloom' ? 1.0 : 0.68;
+  let targetAnomalies = 0;
+  for (let s = 0; s < maxAnomSlots; s++) {
+    if (Math.random() < spawnProb) targetAnomalies++;
+  }
+  // On high-anomaly zones (Swamp / Lab X-4 / CNPP) ensure at least 1 rare anomaly appears
+  if (targetAnomalies === 0 && (zone.id === 'swamp' || zone.id === 'lab_x4' || zone.id === 'cnpp')) {
+    targetAnomalies = 1;
+  }
+
   let placedAnom = 0;
   for (let tries = 0; tries < 450 && placedAnom < targetAnomalies; tries++) {
     const tx = randInt(6, S - 7);
@@ -1238,9 +1248,9 @@ export function generateRaidMap(zone: RaidZoneConfig, eventMod?: RaidEventModifi
     if (extractions.some((e) => Math.hypot(wx - e.x, wy - e.y) < 280)) continue;
     if (anomalies.some((a) => Math.hypot(wx - a.x, wy - a.y) < 340)) continue;
 
-    const kind = anomalyKinds[placedAnom % anomalyKinds.length];
+    const kind = anomalyKinds[(placedAnom + Math.floor(Math.random() * 3)) % anomalyKinds.length];
     const dirAng = Math.random() * Math.PI * 2;
-    const speed = 38 + Math.random() * 14;
+    const speed = 36 + Math.random() * 14;
     anomalies.push({
       id: `anom_${placedAnom}`,
       kind,
@@ -1259,14 +1269,21 @@ export function generateRaidMap(zone: RaidZoneConfig, eventMod?: RaidEventModifi
       trail: []
     });
 
+    const podName =
+      kind === 'electro'
+        ? '⚡电弧异象神器核'
+        : kind === 'acid'
+          ? '☣️毒酸异象神器核'
+          : '🌀引力异象神器核';
     containers.push({
       id: `cnt_${containerSeq++}`,
       kind: 'artifact_pod',
-      nameCn: '异象神器结晶核',
+      nameCn: podName,
       x: wx,
       y: wy,
-      items: rollContainerLoot('artifact_pod', totalLootMult),
-      openedOnce: false
+      items: rollContainerLoot('artifact_pod', totalLootMult * 1.15),
+      openedOnce: false,
+      anomalyKind: kind
     });
     placedAnom += 1;
   }
