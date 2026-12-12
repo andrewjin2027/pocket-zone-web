@@ -585,47 +585,53 @@ export function generateRaidMap(zone: RaidZoneConfig): GeneratedRaidMap {
     }
   }
 
-  // 6. Place S.T.A.L.K.E.R. / Pocket Zone Anomalies + Glowing Artifact Pods!
+  // 6. Place Rare Roaming/Moving S.T.A.L.K.E.R. Anomalies + Glowing Artifact Pods!
   const anomalies: AnomalyZone[] = [];
   const anomalyKinds: AnomalyKind[] = ['electro', 'acid', 'vortex'];
   let placedAnom = 0;
-  for (let tries = 0; tries < 240 && placedAnom < zone.anomalyCount; tries++) {
-    const tx = 5 + Math.floor(Math.random() * (S - 10));
-    const ty = 5 + Math.floor(Math.random() * (S - 10));
+  for (let tries = 0; tries < 300 && placedAnom < zone.anomalyCount; tries++) {
+    const tx = 6 + Math.floor(Math.random() * (S - 12));
+    const ty = 6 + Math.floor(Math.random() * (S - 12));
     if (roomIds[ty][tx] !== -1) continue;
     if (tiles[ty][tx] !== 'grass' && tiles[ty][tx] !== 'dirt') continue;
     if (doorClearTiles.has(keyTile(tx, ty))) continue;
 
     const wx = (tx + 0.5) * TILE_SIZE;
     const wy = (ty + 0.5) * TILE_SIZE;
-    if (Math.hypot(wx - playerStart.x, wy - playerStart.y) < 340) continue;
-    if (extractions.some((e) => Math.hypot(wx - e.x, wy - e.y) < 220)) continue;
-    if (anomalies.some((a) => Math.hypot(wx - a.x, wy - a.y) < 150)) continue;
+    if (Math.hypot(wx - playerStart.x, wy - playerStart.y) < 460) continue;
+    if (extractions.some((e) => Math.hypot(wx - e.x, wy - e.y) < 280)) continue;
+    if (anomalies.some((a) => Math.hypot(wx - a.x, wy - a.y) < 360)) continue;
 
     const kind = anomalyKinds[placedAnom % anomalyKinds.length];
-    const spawnArt = placedAnom % 2 === 0;
+    const dirAng = Math.random() * Math.PI * 2;
+    const speed = 38 + Math.random() * 12;
     anomalies.push({
       id: `anom_${placedAnom}`,
       kind,
       x: wx,
       y: wy,
-      radius: 46,
+      originX: wx,
+      originY: wy,
+      vx: Math.cos(dirAng) * speed,
+      vy: Math.sin(dirAng) * speed,
+      roamRadius: 165 + Math.random() * 45,
+      speed,
+      radius: 38,
       disabledTimer: 0,
       pulsePhase: Math.random() * Math.PI * 2,
-      hasSpawnedArtifact: spawnArt
+      hasSpawnedArtifact: true,
+      trail: []
     });
 
-    if (spawnArt) {
-      containers.push({
-        id: `cnt_${containerSeq++}`,
-        kind: 'artifact_pod',
-        nameCn: '异象神器结晶核',
-        x: wx + 16,
-        y: wy - 12,
-        items: rollContainerLoot('artifact_pod', zone.lootMultiplier),
-        openedOnce: false
-      });
-    }
+    containers.push({
+      id: `cnt_${containerSeq++}`,
+      kind: 'artifact_pod',
+      nameCn: '异象神器结晶核',
+      x: wx,
+      y: wy,
+      items: rollContainerLoot('artifact_pod', zone.lootMultiplier),
+      openedOnce: false
+    });
     placedAnom += 1;
   }
 

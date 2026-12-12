@@ -244,10 +244,17 @@ export interface AnomalyZone {
   kind: AnomalyKind;
   x: number;
   y: number;
+  originX: number;
+  originY: number;
+  vx: number;
+  vy: number;
+  roamRadius: number;
+  speed: number;
   radius: number;
   disabledTimer: number;
   pulsePhase: number;
   hasSpawnedArtifact: boolean;
+  trail: Array<{ x: number; y: number; life: number }>;
 }
 
 export interface ExtractionPoint {

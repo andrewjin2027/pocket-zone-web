@@ -123,6 +123,16 @@ interface SoundBlip {
   life: number;
 }
 
+interface FloatingPopup {
+  x: number;
+  y: number;
+  vy: number;
+  text: string;
+  color: string;
+  life: number;
+  maxLife: number;
+}
+
 export interface RaidHudState {
   hp: number;
   maxHp: number;
@@ -187,6 +197,9 @@ export class RaidEngine {
   private bleeding = false;
   private bleedTickTimer = 0;
   private geigerTimer = 0;
+  private radSicknessWarned = false;
+  private radPopupTimer = 0;
+  private anomTrailTick = 0;
   private activeWeaponSlot: 'primary' | 'secondary' = 'primary';
   private fireCooldown = 0;
   private reloadTimer = 0;
@@ -213,6 +226,7 @@ export class RaidEngine {
   private particles: FxParticle[] = [];
   private decals: BloodDecal[] = [];
   private soundBlips: SoundBlip[] = [];
+  private popups: FloatingPopup[] = [];
   private nextEnemyId = 1;
 
   private openContainer: LootContainer | null = null;
@@ -285,6 +299,8 @@ export class RaidEngine {
     this.stamina = 100;
     this.radiation = 0;
     this.bleeding = false;
+    this.radSicknessWarned = false;
+    this.radPopupTimer = 0;
     this.activeWeaponSlot = this.save.loadout.primary ? 'primary' : 'secondary';
     this.fireCooldown = 0;
     this.reloadTimer = 0;
@@ -314,6 +330,7 @@ export class RaidEngine {
     this.particles = [];
     this.decals = [];
     this.soundBlips = [];
+    this.popups = [];
     this.enemies = [];
     this.spawnInitialEnemies();
 
@@ -634,6 +651,12 @@ export class RaidEngine {
       this.soundBlips[i].life -= dt;
       if (this.soundBlips[i].life <= 0) this.soundBlips.splice(i, 1);
     }
+    for (let i = this.popups.length - 1; i >= 0; i--) {
+      const p = this.popups[i];
+      p.life -= dt;
+      p.y += p.vy * dt;
+      if (p.life <= 0) this.popups.splice(i, 1);
+    }
 
     if (this.fireCooldown > 0) this.fireCooldown -= dt;
     if (this.muzzleFlashTimer > 0) this.muzzleFlashTimer -= dt;
@@ -696,12 +719,13 @@ export class RaidEngine {
     }
     this.radiation = Math.max(0, Math.min(100, this.radiation + artBonuses.radPerSec * dt));
 
-    // Ambient radiation in Lab X-4 or near anomalies
-    let envRadRate = this.zone.id === 'lab_x4' ? 1.35 : 0;
+    // Ambient radiation in Lab X-4 or right at the edge of active anomalies (no wide invisible rad aura!)
+    let envRadRate = this.zone.id === 'lab_x4' ? 0.48 : 0;
     for (const anom of this.map.anomalies) {
+      if (anom.disabledTimer > 0) continue;
       const d = Math.hypot(anom.x - this.px, anom.y - this.py);
-      if (d < anom.radius * 2.4) {
-        envRadRate += (1 - d / (anom.radius * 2.4)) * 7.5;
+      if (d < anom.radius * 1.28) {
+        envRadRate += (1 - d / (anom.radius * 1.28)) * 3.4;
       }
     }
     if (envRadRate > 0) {
@@ -713,22 +737,43 @@ export class RaidEngine {
         this.sound.playGeigerClick();
         this.geigerTimer = 0.28 + Math.random() * 0.2;
       }
+    } else if (artBonuses.radPerSec <= 0 && this.radiation > 0 && this.radiation < 55) {
+      // Gentle natural radiation decay when out of radiation hotspots
+      this.radiation = Math.max(0, this.radiation - 0.3 * dt);
     }
 
     if (this.radiation >= 55) {
-      this.hp -= ((this.radiation - 50) / 50) * 3.8 * dt;
+      if (!this.radSicknessWarned) {
+        this.radSicknessWarned = true;
+        this.pushToast('☢️ 警告：辐射超标 (≥55) 正在持续掉血！请按 [4] 使用伏特加或抗辐药！');
+      }
+      const radDps = ((this.radiation - 50) / 50) * 3.2;
+      this.hp -= radDps * dt;
+      this.radPopupTimer -= dt;
+      if (this.radPopupTimer <= 0) {
+        this.radPopupTimer = 1.4;
+        this.spawnFloatingPopup(
+          this.px,
+          this.py - 20,
+          `-${Math.max(1, Math.round(radDps * 1.4))} ☢️辐射超标[按4]`,
+          '#d4ff4d'
+        );
+      }
       if (this.hp <= 0) {
-        this.handlePlayerDeath('死于急性核辐射病（记得使用伏特加或抗辐针！）');
+        this.handlePlayerDeath('死于急性核辐射病（辐射≥55时记得按 [4] 喝伏特加或打抗辐针！）');
         return;
       }
+    } else if (this.radiation < 50) {
+      this.radSicknessWarned = false;
     }
 
     if (this.bleeding) {
       this.bleedTickTimer -= dt;
-      this.hp -= 2.8 * dt;
+      this.hp -= 2.6 * dt;
       if (this.bleedTickTimer <= 0) {
-        this.bleedTickTimer = 0.9;
+        this.bleedTickTimer = 1.0;
         this.decals.push({ x: this.px, y: this.py, r: 4 + Math.random() * 3, color: 'rgba(135, 16, 22, 0.55)' });
+        this.spawnFloatingPopup(this.px, this.py - 18, '-3 🩸流血[按3止血]', '#ff5263');
       }
       if (this.hp <= 0) {
         this.handlePlayerDeath('失血过多倒在禁区（流血时请及时按 [3] 打绷带！）');
@@ -962,22 +1007,34 @@ export class RaidEngine {
 
   private triggerSmartHeal(): void {
     if (this.medTimer > 0) return;
-    // Prioritize curing Bleeding first, else heal missing HP
+    // Smartly prioritize Bleeding -> Critical HP -> Radiation Sickness (>=55) -> Missing HP -> Moderate Radiation
     const allCarry = [...this.save.pocketSlots, ...this.save.backpackItems, ...this.save.safeBoxItems];
     let best: ItemStack | undefined;
     if (this.bleeding) {
       best = allCarry.find((i) => ITEMS[i.itemId]?.med?.curesBleed);
     }
+    if (!best && this.hp < this.maxHp * 0.65) {
+      best =
+        allCarry.find((i) => (ITEMS[i.itemId]?.med?.healHp ?? 0) >= 25) ??
+        allCarry.find((i) => (ITEMS[i.itemId]?.med?.healHp ?? 0) > 0);
+    }
+    if (!best && this.radiation >= 55) {
+      best = allCarry.find((i) => (ITEMS[i.itemId]?.med?.clearsRad ?? 0) >= 25);
+    }
     if (!best && this.hp < this.maxHp) {
-      best = allCarry.find((i) => (ITEMS[i.itemId]?.med?.healHp ?? 0) >= 25) ??
-             allCarry.find((i) => (ITEMS[i.itemId]?.med?.healHp ?? 0) > 0);
+      best =
+        allCarry.find((i) => (ITEMS[i.itemId]?.med?.healHp ?? 0) >= 25) ??
+        allCarry.find((i) => (ITEMS[i.itemId]?.med?.healHp ?? 0) > 0);
+    }
+    if (!best && this.radiation >= 30) {
+      best = allCarry.find((i) => (ITEMS[i.itemId]?.med?.clearsRad ?? 0) >= 25);
     }
     if (!best) {
-      if (this.hp >= this.maxHp && !this.bleeding) {
-        this.pushToast('✓ 当前生命值良好，无需打药');
+      if (this.hp >= this.maxHp && !this.bleeding && this.radiation < 30) {
+        this.pushToast('✓ 当前生命与辐射状态良好，无需打药');
       } else {
         this.sound.playError();
-        this.pushToast('⚠️ 没有可用的急救包或绷带！');
+        this.pushToast('⚠️ 没有对应的急救包、绷带或抗辐射药剂！');
       }
       return;
     }
@@ -1251,37 +1308,112 @@ export class RaidEngine {
     }
   }
 
+  private spawnFloatingPopup(x: number, y: number, text: string, color: string): void {
+    this.popups.push({
+      x: x + (Math.random() - 0.5) * 10,
+      y,
+      vy: -24,
+      text,
+      color,
+      life: 1.05,
+      maxLife: 1.05
+    });
+  }
+
+  private isAnomalyPositionAllowed(wx: number, wy: number): boolean {
+    if (!this.map) return false;
+    const tx = Math.floor(wx / TILE_SIZE);
+    const ty = Math.floor(wy / TILE_SIZE);
+    if (tx < 4 || ty < 4 || tx >= this.map.width - 4 || ty >= this.map.height - 4) return false;
+    // Keep moving anomalies strictly outdoors and away from walls/doorways!
+    for (let oy = -1; oy <= 1; oy++) {
+      for (let ox = -1; ox <= 1; ox++) {
+        const ntx = tx + ox;
+        const nty = ty + oy;
+        if (this.map.roomIds[nty]?.[ntx] !== -1) return false;
+        const t = this.map.tiles[nty]?.[ntx];
+        if (t !== 'grass' && t !== 'dirt' && t !== 'road') return false;
+      }
+    }
+    if (Math.hypot(wx - this.map.playerStart.x, wy - this.map.playerStart.y) < 260) return false;
+    if (this.map.extractions.some((e) => Math.hypot(wx - e.x, wy - e.y) < 195)) return false;
+    return true;
+  }
+
   private updateAnomalies(dt: number): void {
     if (!this.map) return;
+    this.anomTrailTick -= dt;
+    const recordTrail = this.anomTrailTick <= 0;
+    if (recordTrail) this.anomTrailTick = 0.14;
+
     for (const a of this.map.anomalies) {
       a.pulsePhase += dt * 3.2;
+      for (let i = a.trail.length - 1; i >= 0; i--) {
+        a.trail[i].life -= dt;
+        if (a.trail[i].life <= 0) a.trail.splice(i, 1);
+      }
+
       if (a.disabledTimer > 0) {
         a.disabledTimer = Math.max(0, a.disabledTimer - dt);
         continue;
       }
 
-      // Trigger on player if stepped inside active anomaly!
+      // Smooth roaming movement for mobile anomalies!
+      const curveTurn = Math.sin(a.pulsePhase * 0.35) * 0.45 * dt;
+      const curAng = Math.atan2(a.vy, a.vx) + curveTurn;
+      a.vx = Math.cos(curAng) * a.speed;
+      a.vy = Math.sin(curAng) * a.speed;
+
+      const nx = a.x + a.vx * dt;
+      const ny = a.y + a.vy * dt;
+      const distFromOrigin = Math.hypot(nx - a.originX, ny - a.originY);
+      if (distFromOrigin <= a.roamRadius && this.isAnomalyPositionAllowed(nx, ny)) {
+        if (recordTrail) {
+          a.trail.push({ x: a.x, y: a.y, life: 0.95 });
+          if (a.trail.length > 8) a.trail.shift();
+        }
+        a.x = nx;
+        a.y = ny;
+      } else {
+        // Smoothly steer back toward roam origin with slight angle deflection
+        const backAng = Math.atan2(a.originY - a.y, a.originX - a.x) + (Math.random() - 0.5) * 1.1;
+        a.vx = Math.cos(backAng) * a.speed;
+        a.vy = Math.sin(backAng) * a.speed;
+      }
+
+      // Trigger on player ONLY strictly inside the visible hazard ring!
       if (Math.hypot(a.x - this.px, a.y - this.py) < a.radius - 6) {
-        a.disabledTimer = 2.4;
+        a.disabledTimer = 2.6;
         this.sound.playAnomalyZap();
         this.camShake = 9;
-        this.spawnBurst(a.x, a.y, a.kind === 'electro' ? '#63f5ff' : a.kind === 'acid' ? '#6aff5c' : '#d896ff', 18);
+        const fxColor = a.kind === 'electro' ? '#63f5ff' : a.kind === 'acid' ? '#b8ff47' : '#e09eff';
+        const label = a.kind === 'electro' ? '⚡移动电弧异象' : a.kind === 'acid' ? '☣️移动强酸异象' : '🌀移动引力异象';
+        this.spawnBurst(a.x, a.y, fxColor, 18);
+        this.pushToast(`⚠️ 触碰【${label}】！观察轨迹绕行，或按 [B] 扔螺母定住它 7 秒！`);
         this.applyPlayerDamage(
-          a.kind === 'electro' ? 28 : 22,
+          a.kind === 'electro' ? 24 : 20,
           a.kind === 'vortex',
-          `误入【${a.kind === 'electro' ? '电弧异象' : a.kind === 'acid' ? '强酸异象' : '引力漩涡'}】（可按 [B/螺母] 排雷！）`
+          `误触【${label}】（可按 [B/螺母] 冻结排雷！）`,
+          label,
+          a.x,
+          a.y
         );
       }
 
-      // Zombies stumbling into anomalies ALSO get zapped (authentic S.T.A.L.K.E.R. ecosystem!)
+      // Only zap enemies when the player actively lures an alerted enemy into the anomaly in view (never off-screen!)
       for (let i = this.enemies.length - 1; i >= 0; i--) {
         const e = this.enemies[i];
         if (e.kind === 'boss_butcher') continue;
-        if (Math.hypot(a.x - e.x, a.y - e.y) < a.radius - 8) {
+        if (
+          e.alertTimer > 0 &&
+          Math.hypot(e.x - this.px, e.y - this.py) < 330 &&
+          Math.hypot(a.x - e.x, a.y - e.y) < a.radius - 7
+        ) {
           a.disabledTimer = 3.0;
           this.sound.playAnomalyZap();
           this.spawnBurst(e.x, e.y, '#63f5ff', 14);
-          this.damageEnemy(e, 65, false);
+          this.spawnFloatingPopup(e.x, e.y - 16, '-55 ⚡异象轰击', '#63f5ff');
+          this.damageEnemy(e, 55, false);
           break;
         }
       }
@@ -1309,13 +1441,14 @@ export class RaidEngine {
       obj.vy *= Math.pow(0.25, dt);
 
       if (obj.kind === 'bolt') {
-        // Check if bolt entered an anomaly -> discharges & disables it for 6.5s!
+        // Check if bolt entered an anomaly -> freezes & disables the moving anomaly for 7.0s!
         for (const a of this.map.anomalies) {
-          if (a.disabledTimer <= 0 && Math.hypot(obj.x - a.x, obj.y - a.y) < a.radius + 8) {
-            a.disabledTimer = 6.5;
+          if (a.disabledTimer <= 0 && Math.hypot(obj.x - a.x, obj.y - a.y) < a.radius + 12) {
+            a.disabledTimer = 7.0;
             this.sound.playAnomalyZap();
             this.spawnBurst(a.x, a.y, '#63f5ff', 16);
-            this.pushToast('🔩 螺母引爆异象！6.5秒安全窗口可通行或拾取神器！');
+            this.spawnFloatingPopup(a.x, a.y - 16, '🔩 已冻结 7.0s', '#7df7ff');
+            this.pushToast('🔩 螺母引爆并定住移动异象！7秒安全窗口可通行或摸取神器！');
             obj.timer = 0;
             break;
           }
@@ -1342,7 +1475,14 @@ export class RaidEngine {
         }
         const pd = Math.hypot(this.px - obj.x, this.py - obj.y);
         if (pd < blastR * 0.75) {
-          this.applyPlayerDamage(Math.round(55 * (1 - pd / blastR)), true, '被破片手雷波及炸死');
+          this.applyPlayerDamage(
+            Math.round(55 * (1 - pd / blastR)),
+            true,
+            '被破片手雷波及炸死',
+            '💣手雷波及',
+            obj.x,
+            obj.y
+          );
         }
         this.thrown.splice(i, 1);
       }
@@ -1408,6 +1548,9 @@ export class RaidEngine {
 
             const finalDmg = Math.max(2, Math.round(b.damage * distMult * penMult));
             this.damageEnemy(e, finalDmg, true);
+            const popColor = penMult < 0.95 ? '#b8c4cc' : penMult > 1.02 ? '#ffd24c' : '#ffffff';
+            const popSuffix = penMult < 0.85 ? '🛡️' : '';
+            this.spawnFloatingPopup(e.x, e.y - 16, `-${finalDmg}${popSuffix}`, popColor);
             this.spawnBurst(b.x, b.y, '#b81822', 6);
             hit = true;
             break;
@@ -1418,25 +1561,19 @@ export class RaidEngine {
           continue;
         }
       } else if (b.fromBandit) {
-        // Bandit bullets can hit Player OR Zombies (Faction Crossfire!)
+        // Bandit bullets only damage the Player (no off-screen AI-vs-AI pre-damaging!)
         if (Math.hypot(this.px - b.x, this.py - b.y) <= 13) {
-          this.applyPlayerDamage(b.damage, Math.random() < 0.25, '在交火中被废土武装强盗击毙');
+          this.applyPlayerDamage(
+            b.damage,
+            Math.random() < 0.25,
+            '在交火中被废土武装强盗击毙',
+            '🔫强盗射击',
+            b.startX,
+            b.startY
+          );
           this.spawnBurst(b.x, b.y, '#b81822', 6);
           this.bullets.splice(i, 1);
           continue;
-        }
-        let hitZom = false;
-        for (const e of this.enemies) {
-          if (e.kind === 'bandit') continue;
-          if (Math.hypot(e.x - b.x, e.y - b.y) <= 14) {
-            this.damageEnemy(e, b.damage, false);
-            this.spawnBurst(b.x, b.y, '#8f1820', 5);
-            hitZom = true;
-            break;
-          }
-        }
-        if (hitZom) {
-          this.bullets.splice(i, 1);
         }
       }
     }
@@ -1579,52 +1716,23 @@ export class RaidEngine {
       if (e.attackCooldown > 0) e.attackCooldown -= dt;
       if (e.alertTimer > 0) e.alertTimer -= dt;
 
-      const distToPlayer = Math.hypot(this.px - e.x, this.py - e.y);
+      const distToPlayer = Math.hypot(this.px - e.x, e.y - this.py);
       const seesPlayer = distToPlayer < 360 && this.hasLineOfSight(e.x, e.y, this.px, this.py);
 
-      // Faction target selection: Bandits also target nearby Zombies, Zombies also target nearby Bandits!
+      // Enemies focus strictly on the Player (no off-screen AI-vs-AI skirmishes leaving mysterious half-HP enemies!)
       let targetX = this.px;
       let targetY = this.py;
-      let targetDist = distToPlayer;
-      let targetEnemy: ActiveEnemy | null = null;
-      let hasActiveTarget = seesPlayer || e.alertTimer > 0;
+      const hasActiveTarget = seesPlayer || e.alertTimer > 0;
 
-      if (e.kind === 'bandit') {
-        for (const other of this.enemies) {
-          if (other.kind === 'bandit') continue;
-          const d = Math.hypot(other.x - e.x, other.y - e.y);
-          if (d < 240 && d < targetDist * 0.85 && this.hasLineOfSight(e.x, e.y, other.x, other.y)) {
-            targetEnemy = other;
-            targetX = other.x;
-            targetY = other.y;
-            targetDist = d;
-            hasActiveTarget = true;
-          }
-        }
-      } else {
-        for (const other of this.enemies) {
-          if (other.kind !== 'bandit') continue;
-          const d = Math.hypot(other.x - e.x, other.y - e.y);
-          if (d < 200 && d < targetDist * 0.8 && this.hasLineOfSight(e.x, e.y, other.x, other.y)) {
-            targetEnemy = other;
-            targetX = other.x;
-            targetY = other.y;
-            targetDist = d;
-            hasActiveTarget = true;
-          }
-        }
-      }
-
-      if (seesPlayer && !targetEnemy) {
+      if (seesPlayer) {
         e.targetX = this.px;
         e.targetY = this.py;
         e.alertTimer = 4.5;
-      } else if (!targetEnemy && e.alertTimer > 0) {
+      } else if (e.alertTimer > 0) {
         targetX = e.targetX;
         targetY = e.targetY;
-        targetDist = Math.hypot(targetX - e.x, targetY - e.y);
-      } else if (!hasActiveTarget) {
-        // Gentle idle patrol wander around spawn anchor
+      } else {
+        // Gentle idle patrol wander around spawn anchor (avoiding nearby anomalies)
         if (Math.hypot(e.targetX - e.x, e.targetY - e.y) < 18 || Math.random() < 0.012) {
           const ang = Math.random() * Math.PI * 2;
           const r = 40 + Math.random() * 70;
@@ -1633,7 +1741,6 @@ export class RaidEngine {
         }
         targetX = e.targetX;
         targetY = e.targetY;
-        targetDist = Math.hypot(targetX - e.x, targetY - e.y);
       }
 
       // Periodic zombie groans + Directional Sound Radar Blips!
@@ -1650,12 +1757,22 @@ export class RaidEngine {
         }
       }
 
-      const dx = targetX - e.x;
-      const dy = targetY - e.y;
+      let dx = targetX - e.x;
+      let dy = targetY - e.y;
+      // Unalerted patrol enemies steer around anomalies so they stay at 100% full HP until engaging player!
+      if (!hasActiveTarget && this.map) {
+        for (const a of this.map.anomalies) {
+          const ad = Math.hypot(e.x - a.x, e.y - a.y);
+          if (ad < a.radius + 36 && ad > 1) {
+            dx += ((e.x - a.x) / ad) * 90;
+            dy += ((e.y - a.y) / ad) * 90;
+          }
+        }
+      }
       const d = Math.hypot(dx, dy) || 1;
       e.angle = Math.atan2(dy, dx);
 
-      if (e.kind === 'bandit' && (seesPlayer || targetEnemy)) {
+      if (e.kind === 'bandit' && seesPlayer) {
         // Bandit ranged gunfight AI: strafe/hold at medium range & burst fire!
         if (d > 175) {
           const spd = e.speed * dt;
@@ -1725,11 +1842,8 @@ export class RaidEngine {
           e.walkPhase += dt * (activeSpd * 0.12);
         }
 
-        // Melee strike against Target Bandit or Player!
-        if (targetEnemy && d <= e.attackRange + 6 && e.attackCooldown <= 0) {
-          e.attackCooldown = 1.0;
-          this.damageEnemy(targetEnemy, e.damage, false);
-        } else if (!targetEnemy && distToPlayer <= e.attackRange + 5 && e.attackCooldown <= 0) {
+        // Melee strike against Player!
+        if (distToPlayer <= e.attackRange + 5 && e.attackCooldown <= 0) {
           e.attackCooldown = e.kind === 'fast_hound' ? 0.85 : 1.1;
           const causesBleed = e.kind === 'fast_hound' ? Math.random() < 0.45 : Math.random() < 0.22;
           const deathLabel =
@@ -1738,7 +1852,15 @@ export class RaidEngine {
               : e.kind === 'fast_hound'
                 ? '被变异盲犬扑倒撕咬致死'
                 : '被禁区尸群围攻吞噬';
-          this.applyPlayerDamage(e.damage, causesBleed, deathLabel);
+          const hitSource =
+            e.kind === 'boss_butcher'
+              ? '🪓首领重击'
+              : e.kind === 'fast_hound'
+                ? '🐕变异犬撕咬'
+                : e.kind === 'armored_zombie'
+                  ? '🧟重甲尸攻击'
+                  : '🧟丧尸抓伤';
+          this.applyPlayerDamage(e.damage, causesBleed, deathLabel, hitSource, e.x, e.y);
         }
       }
     }
@@ -1750,7 +1872,14 @@ export class RaidEngine {
     this.soundBlips.push({ angle: ang, color, life: 0.85 });
   }
 
-  private applyPlayerDamage(rawDmg: number, inflictBleed: boolean, deathReason: string): void {
+  private applyPlayerDamage(
+    rawDmg: number,
+    inflictBleed: boolean,
+    deathReason: string,
+    sourceLabel = '受伤',
+    sourceX?: number,
+    sourceY?: number
+  ): void {
     // Interrupt open loot modal on hit so player can fight back immediately!
     if (this.openContainer) {
       this.openContainer = null;
@@ -1771,6 +1900,12 @@ export class RaidEngine {
     this.hurtFlashTimer = 0.22;
     this.camShake = Math.max(this.camShake, 7);
     this.sound.playPlayerHurt();
+
+    // Always show floating cause & damage number + directional threat indicator so no hit is ever mysterious!
+    this.spawnFloatingPopup(this.px, this.py - 22, `-${finalDmg} ${sourceLabel}`, '#ff5c66');
+    if (sourceX !== undefined && sourceY !== undefined) {
+      this.addSoundBlip(sourceX, sourceY, '#ff2e3d');
+    }
 
     if (inflictBleed && !this.bleeding) {
       this.bleeding = true;
@@ -2278,6 +2413,34 @@ export class RaidEngine {
     // 11. Tactical Raycast Flashlight Cone & Fog-of-War Shroud
     this.renderTacticalVisionOverlay(ctx, viewLeft, viewTop, W, H, 470 + visionBonus, Boolean(activeEff?.hasThermal));
 
+    // 11.5 Self-Illuminating Roaming Anomaly Glow (never invisible in peripheral darkness!)
+    for (const a of this.map.anomalies) {
+      if (a.disabledTimer > 0) continue;
+      const dist = Math.hypot(a.x - this.px, a.y - this.py);
+      if (dist < 380 && this.hasLineOfSight(this.px, this.py, a.x, a.y)) {
+        const pulse = 0.5 + 0.5 * Math.sin(a.pulsePhase);
+        const col =
+          a.kind === 'electro'
+            ? '92, 242, 255'
+            : a.kind === 'acid'
+              ? '184, 255, 64'
+              : '220, 140, 255';
+        ctx.save();
+        ctx.strokeStyle = `rgba(${col}, ${0.42 + pulse * 0.3})`;
+        ctx.lineWidth = 2;
+        ctx.setLineDash([5, 5]);
+        ctx.beginPath();
+        ctx.arc(a.x, a.y, a.radius - 4, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = `rgba(${col}, 0.22)`;
+        ctx.beginPath();
+        ctx.arc(a.x, a.y, 10 + pulse * 5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+
     // 12. Delta Force / Duckov Directional Sound Radar Arcs around Player!
     for (const blip of this.soundBlips) {
       ctx.save();
@@ -2288,6 +2451,19 @@ export class RaidEngine {
       ctx.beginPath();
       ctx.arc(0, 0, 44 + (1 - blip.life) * 14, blip.angle - 0.26, blip.angle + 0.26);
       ctx.stroke();
+      ctx.restore();
+    }
+
+    // 12.5 Floating Combat & Hazard Damage Callouts (always crisp & legible!)
+    for (const p of this.popups) {
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, (p.life / p.maxLife) * 1.3);
+      ctx.font = 'bold 12px "Segoe UI", "PingFang SC", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.78)';
+      ctx.fillText(p.text, Math.round(p.x) + 1, Math.round(p.y) + 1);
+      ctx.fillStyle = p.color;
+      ctx.fillText(p.text, Math.round(p.x), Math.round(p.y));
       ctx.restore();
     }
 
@@ -2337,52 +2513,107 @@ export class RaidEngine {
   }
 
   private drawAnomaly(ctx: CanvasRenderingContext2D, a: GeneratedRaidMap['anomalies'][number]): void {
-    ctx.save();
-    ctx.translate(Math.round(a.x), Math.round(a.y));
     const disabled = a.disabledTimer > 0;
     const pulse = 0.5 + 0.5 * Math.sin(a.pulsePhase);
+    const themeRgb =
+      a.kind === 'electro'
+        ? '92, 242, 255'
+        : a.kind === 'acid'
+          ? '190, 255, 58'
+          : '216, 132, 255';
+
+    // 1. Draw roaming movement wake/trail in world coordinates!
+    if (!disabled && a.trail.length > 0) {
+      ctx.save();
+      for (let i = 0; i < a.trail.length; i++) {
+        const tr = a.trail[i];
+        const ratio = Math.max(0, tr.life / 0.95);
+        ctx.fillStyle = `rgba(${themeRgb}, ${ratio * 0.28})`;
+        ctx.beginPath();
+        ctx.arc(tr.x, tr.y, 4 + ratio * 7, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    ctx.save();
+    ctx.translate(Math.round(a.x), Math.round(a.y));
+
+    // 2. Crisp dashed outer hazard perimeter matching actual trigger zone!
+    ctx.strokeStyle = disabled ? 'rgba(120, 150, 160, 0.28)' : `rgba(${themeRgb}, ${0.55 + pulse * 0.35})`;
+    ctx.lineWidth = disabled ? 1 : 2;
+    ctx.setLineDash([6, 4]);
+    ctx.beginPath();
+    ctx.arc(0, 0, a.radius - 5, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
 
     if (a.kind === 'electro') {
-      ctx.strokeStyle = disabled ? 'rgba(95, 160, 180, 0.22)' : `rgba(92, 242, 255, ${0.35 + pulse * 0.4})`;
-      ctx.lineWidth = disabled ? 1 : 2;
+      ctx.fillStyle = disabled ? 'rgba(40, 80, 95, 0.16)' : `rgba(36, 175, 225, ${0.24 + pulse * 0.16})`;
       ctx.beginPath();
-      ctx.arc(0, 0, a.radius * (0.85 + pulse * 0.12), 0, Math.PI * 2);
-      ctx.stroke();
+      ctx.arc(0, 0, a.radius - 7, 0, Math.PI * 2);
+      ctx.fill();
 
-      if (!disabled && Math.sin(a.pulsePhase * 3) > 0.1) {
-        // Pixel lightning arcs
-        ctx.strokeStyle = '#d6fcff';
+      if (!disabled) {
+        // Bright glowing plasma core + crackling pixel lightning arcs
+        ctx.fillStyle = '#e3fdff';
         ctx.beginPath();
-        ctx.moveTo(-14, -6);
-        ctx.lineTo(-2, -16 + pulse * 8);
-        ctx.lineTo(6, 4);
-        ctx.lineTo(16, -8);
+        ctx.arc(0, 0, 6 + pulse * 3, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(-16, -6);
+        ctx.lineTo(-4, -15 + pulse * 9);
+        ctx.lineTo(5, 5);
+        ctx.lineTo(17, -9);
         ctx.stroke();
       }
     } else if (a.kind === 'acid') {
-      ctx.fillStyle = disabled ? 'rgba(60, 95, 55, 0.18)' : `rgba(88, 224, 72, ${0.16 + pulse * 0.14})`;
+      // High-contrast dark toxic core + neon yellow-lime bubbling rim (never blends into grass!)
+      ctx.fillStyle = disabled ? 'rgba(35, 50, 32, 0.25)' : 'rgba(18, 36, 14, 0.68)';
       ctx.beginPath();
-      ctx.arc(0, 0, a.radius, 0, Math.PI * 2);
+      ctx.arc(0, 0, a.radius - 7, 0, Math.PI * 2);
       ctx.fill();
+
       if (!disabled) {
-        ctx.fillStyle = '#9dff70';
-        ctx.fillRect(Math.round(Math.cos(a.pulsePhase) * 16), Math.round(Math.sin(a.pulsePhase * 1.3) * 14), 4, 4);
-        ctx.fillRect(Math.round(Math.cos(a.pulsePhase + 2) * 20), Math.round(Math.sin(a.pulsePhase + 1) * 18), 3, 3);
+        ctx.fillStyle = `rgba(195, 255, 56, ${0.42 + pulse * 0.25})`;
+        ctx.beginPath();
+        ctx.arc(0, 0, (a.radius - 13) * (0.85 + pulse * 0.15), 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#f2ff80';
+        ctx.fillRect(Math.round(Math.cos(a.pulsePhase) * 14) - 2, Math.round(Math.sin(a.pulsePhase * 1.3) * 12) - 2, 5, 5);
+        ctx.fillRect(Math.round(Math.cos(a.pulsePhase + 2.2) * 17) - 2, Math.round(Math.sin(a.pulsePhase + 1.1) * 15) - 2, 4, 4);
       }
     } else {
-      // Gravitational Vortex
-      ctx.strokeStyle = disabled ? 'rgba(130, 110, 150, 0.2)' : `rgba(205, 132, 255, ${0.3 + pulse * 0.35})`;
-      ctx.lineWidth = 2;
+      // Gravitational Vortex: dark singularity core + double swirling violet-gold rings
+      ctx.fillStyle = disabled ? 'rgba(45, 35, 55, 0.22)' : 'rgba(18, 10, 28, 0.65)';
       ctx.beginPath();
-      ctx.arc(0, 0, a.radius * (0.65 + pulse * 0.25), a.pulsePhase, a.pulsePhase + Math.PI * 1.4);
-      ctx.stroke();
+      ctx.arc(0, 0, a.radius - 8, 0, Math.PI * 2);
+      ctx.fill();
+
+      if (!disabled) {
+        ctx.strokeStyle = '#e59eff';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(0, 0, (a.radius - 12) * (0.75 + pulse * 0.2), a.pulsePhase, a.pulsePhase + Math.PI * 1.35);
+        ctx.stroke();
+
+        ctx.strokeStyle = '#ffd266';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.arc(0, 0, 10 + pulse * 4, -a.pulsePhase * 1.3, -a.pulsePhase * 1.3 + Math.PI * 1.2);
+        ctx.stroke();
+      }
     }
 
     if (disabled) {
       ctx.fillStyle = '#9ee8ff';
-      ctx.font = 'bold 10px monospace';
+      ctx.font = 'bold 11px monospace';
       ctx.textAlign = 'center';
-      ctx.fillText(`${a.disabledTimer.toFixed(1)}s`, 0, 4);
+      ctx.fillText(`冻结 ${a.disabledTimer.toFixed(1)}s`, 0, 4);
     }
     ctx.restore();
   }
@@ -2529,6 +2760,22 @@ export class RaidEngine {
       ctx.beginPath();
       ctx.arc(ex, ey, 4, 0, Math.PI * 2);
       ctx.fill();
+    }
+
+    // Roaming Anomalies on PDA Minimap (visible when within 520px or explored!)
+    for (const a of this.map.anomalies) {
+      const atx = Math.floor(a.x / TILE_SIZE);
+      const aty = Math.floor(a.y / TILE_SIZE);
+      const seen =
+        Math.hypot(a.x - this.px, a.y - this.py) < 520 ||
+        this.exploredTiles[aty * this.map.width + atx] === 1;
+      if (seen) {
+        ctx.strokeStyle = a.kind === 'acid' ? '#c6ff47' : a.kind === 'vortex' ? '#e09eff' : '#5cf2ff';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(mx + (a.x / TILE_SIZE) * scale, my + (a.y / TILE_SIZE) * scale, 3.2, 0, Math.PI * 2);
+        ctx.stroke();
+      }
     }
 
     // Scanner Lv.3 shows unopened Iron Safes on PDA minimap!

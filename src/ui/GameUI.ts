@@ -132,6 +132,7 @@ export class GameUI {
     stamFill?: HTMLElement;
     radText?: HTMLElement;
     bleedTag?: HTMLElement;
+    radWarnTag?: HTMLElement;
     timeText?: HTMLElement;
     weightText?: HTMLElement;
     extractCompass?: HTMLElement;
@@ -2030,10 +2031,11 @@ export class GameUI {
             </div>
           </div>
 
-          <div class="hud-box" style="display:flex; justify-content:space-between; align-items:center; gap:8px; font-size:12px; font-weight:700;">
+          <div class="hud-box" style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; font-size:12px; font-weight:700;">
             <span id="r-time-txt" style="color:var(--pz-amber);">⏱ 06:00</span>
             <span id="r-weight-txt">⚖️ 8.0/22kg</span>
-            <span id="r-bleed-tag" style="display:none; color:#ff4d57; font-weight:900;">🩸 流血中!</span>
+            <span id="r-bleed-tag" style="display:none; color:#ff4d57; font-weight:900;">🩸 流血掉血!</span>
+            <span id="r-rad-warn-tag" style="display:none; color:#d4ff4d; font-weight:900;">☢️ 辐射掉血!</span>
           </div>
 
           <div class="hud-box" id="r-ext-compass" style="font-size:12px; font-weight:800; color:#4dff88; border-color:#3a7a4e;">
@@ -2108,6 +2110,7 @@ export class GameUI {
       stamFill: this.root.querySelector('#r-stm-fill') as HTMLElement,
       radText: this.root.querySelector('#r-rad-txt') as HTMLElement,
       bleedTag: this.root.querySelector('#r-bleed-tag') as HTMLElement,
+      radWarnTag: this.root.querySelector('#r-rad-warn-tag') as HTMLElement,
       timeText: this.root.querySelector('#r-time-txt') as HTMLElement,
       weightText: this.root.querySelector('#r-weight-txt') as HTMLElement,
       extractCompass: this.root.querySelector('#r-ext-compass') as HTMLElement,
@@ -2305,9 +2308,10 @@ export class GameUI {
     if (d.stamFill) d.stamFill.style.width = `${h.stamina}%`;
     if (d.radText) {
       d.radText.textContent = `☢️ ${h.radiation}`;
-      d.radText.style.color = h.radiation >= 50 ? '#ff525e' : h.radiation > 15 ? '#ffd24c' : '#a4b8a8';
+      d.radText.style.color = h.radiation >= 55 ? '#ff525e' : h.radiation > 20 ? '#ffd24c' : '#a4b8a8';
     }
     if (d.bleedTag) d.bleedTag.style.display = h.bleeding ? 'inline' : 'none';
+    if (d.radWarnTag) d.radWarnTag.style.display = h.radiation >= 55 ? 'inline' : 'none';
 
     if (d.timeText) {
       const mm = String(Math.floor(h.raidTimeLeft / 60)).padStart(2, '0');
@@ -2666,7 +2670,7 @@ export class GameUI {
             <span>🔵 你的位置</span>
             <span style="color:#4dff88;">🟢 免费装甲车/地堡撤离点</span>
             <span style="color:#ffd24c;">🟡 付费快反撤离点(₽3000)</span>
-            <span style="color:#5cf2ff;">⚡ 异象区</span>
+            <span style="color:#5cf2ff;">⚡ 移动异象巡游区</span>
           </div>
         </div>
       </div>
@@ -2703,10 +2707,24 @@ export class GameUI {
       }
 
       for (const a of m.anomalies) {
-        g.strokeStyle = 'rgba(92, 242, 255, 0.55)';
+        const ax = (a.x / TILE_SIZE) * sc;
+        const ay = (a.y / TILE_SIZE) * sc;
+        const ox = (a.originX / TILE_SIZE) * sc;
+        const oy = (a.originY / TILE_SIZE) * sc;
+        // Faint dashed roam patrol perimeter
+        g.save();
+        g.strokeStyle = 'rgba(92, 242, 255, 0.25)';
+        g.setLineDash([3, 3]);
         g.beginPath();
-        g.arc((a.x / TILE_SIZE) * sc, (a.y / TILE_SIZE) * sc, 5, 0, Math.PI * 2);
+        g.arc(ox, oy, (a.roamRadius / TILE_SIZE) * sc, 0, Math.PI * 2);
         g.stroke();
+        g.setLineDash([]);
+        // Current live moving anomaly dot & velocity direction
+        g.fillStyle = a.kind === 'acid' ? '#c8ff4d' : a.kind === 'vortex' ? '#e09eff' : '#5cf2ff';
+        g.beginPath();
+        g.arc(ax, ay, 4.5, 0, Math.PI * 2);
+        g.fill();
+        g.restore();
       }
 
       for (const ext of m.extractions) {

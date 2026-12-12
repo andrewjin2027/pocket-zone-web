@@ -1572,13 +1572,13 @@ export const ITEMS: Record<string, ItemDef> = {
     searchSec: 0.9,
     icon: '🪼',
     shortTag: '减伤+12%',
-    description: '在引力异象旁凝结的扭曲结晶。装备腰带：受到伤害 -12%（每秒微增 +0.3 辐射）。',
+    description: '在引力异象旁凝结的扭曲结晶。装备腰带：受到伤害 -12%。',
     artifact: {
       hpRegenPerSec: 0,
       speedBonus: 0,
       damageReductionBonus: 0.12,
       bonusWeightKg: 0,
-      radPerSec: 0.3,
+      radPerSec: 0.1,
       glowColor: '#63b8ff'
     }
   },
@@ -1600,7 +1600,7 @@ export const ITEMS: Record<string, ItemDef> = {
       speedBonus: 0.14,
       damageReductionBonus: 0,
       bonusWeightKg: 4,
-      radPerSec: 0.25,
+      radPerSec: 0.08,
       glowColor: '#5cf2ff'
     }
   },
@@ -1644,7 +1644,7 @@ export const ITEMS: Record<string, ItemDef> = {
       speedBonus: 0.05,
       damageReductionBonus: 0,
       bonusWeightKg: 0,
-      radPerSec: 0.2,
+      radPerSec: 0,
       glowColor: '#48ff7a'
     }
   },
@@ -1666,7 +1666,7 @@ export const ITEMS: Record<string, ItemDef> = {
       speedBonus: 0.08,
       damageReductionBonus: 0.15,
       bonusWeightKg: 14,
-      radPerSec: 0.35,
+      radPerSec: 0.12,
       glowColor: '#ffd24c'
     }
   },
@@ -1839,7 +1839,7 @@ export const RAID_ZONES: RaidZoneConfig[] = [
     banditCount: 4,
     bossType: 'none',
     bossNameCn: '无',
-    anomalyCount: 6,
+    anomalyCount: 2,
     lootMultiplier: 1.0,
     theme: 'grassland',
     description: '禁区边缘的荒芜农舍与公路哨卡。游荡着普通行尸与少量拾荒强盗，适合搜刮基础枪械、瞄具配件与第一桶卢布。'
@@ -1860,7 +1860,7 @@ export const RAID_ZONES: RaidZoneConfig[] = [
     banditCount: 9,
     bossType: 'butcher',
     bossNameCn: '「铁锤」重甲屠夫长官',
-    anomalyCount: 10,
+    anomalyCount: 3,
     lootMultiplier: 1.9,
     theme: 'industrial',
     description: '遍布苏式军火箱、高级枪械配件与密码保险箱的废弃基地！武装强盗配备改装武器，击败重甲屠夫必出传说重器与大红！'
@@ -1881,7 +1881,7 @@ export const RAID_ZONES: RaidZoneConfig[] = [
     banditCount: 11,
     bossType: 'chimera',
     bossNameCn: '「X-4 实验体」禁区暴君',
-    anomalyCount: 14,
+    anomalyCount: 4,
     lootMultiplier: 3.1,
     theme: 'laboratory',
     description: '切尔诺贝利核心封锁区！密集辐射场与科学保险箱遍布每个房间，极高概率摸出显卡、LEDX、热成像瞄具与终极重机枪！'
