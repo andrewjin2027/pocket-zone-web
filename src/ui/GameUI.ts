@@ -19,10 +19,72 @@ import {
 } from '../core/SaveManager';
 import { ITEMS, QUESTS, RAID_ZONES, RARITY_META } from '../data/items';
 import { RaidEngine, RaidHudState } from '../game/RaidEngine';
-import { ItemStack, PlayerSave, RaidSummary, RaidZoneConfig } from '../types/game';
+import { ItemCategory, ItemStack, PlayerSave, RaidSummary, RaidZoneConfig, Rarity } from '../types/game';
 
 type BunkerTab = 'deploy' | 'stash' | 'trader' | 'hideout';
 type ShopFilter = 'all' | 'weapon' | 'gear' | 'ammo' | 'med';
+type StashFilter = 'all' | 'valuable' | 'artifact' | 'weapon' | 'gear' | 'med' | 'ammo';
+type StashSortMode = 'grouped' | 'value_desc' | 'rarity_desc';
+
+const RARITY_RANK: Record<Rarity, number> = {
+  mythic: 6,
+  legendary: 5,
+  epic: 4,
+  rare: 3,
+  uncommon: 2,
+  common: 1
+};
+
+const STASH_GROUPS: Array<{
+  key: Exclude<StashFilter, 'all'>;
+  title: string;
+  shortLabel: string;
+  accent: string;
+  match: (cat: ItemCategory) => boolean;
+}> = [
+  {
+    key: 'valuable',
+    title: '💎 大红收藏与变卖物资',
+    shortLabel: '💎 大红/变卖',
+    accent: '#ff5c66',
+    match: (c) => c === 'valuable'
+  },
+  {
+    key: 'artifact',
+    title: '✨ 禁区异象神器',
+    shortLabel: '✨ 神器',
+    accent: '#5cf2ff',
+    match: (c) => c === 'artifact'
+  },
+  {
+    key: 'weapon',
+    title: '🔫 武器与军械',
+    shortLabel: '🔫 枪械',
+    accent: '#f0b840',
+    match: (c) => c === 'weapon'
+  },
+  {
+    key: 'gear',
+    title: '🦺 护甲、防护服与战术背囊',
+    shortLabel: '🦺 护甲/背囊',
+    accent: '#63b8ff',
+    match: (c) => c === 'armor' || c === 'backpack'
+  },
+  {
+    key: 'med',
+    title: '💊 医疗补给与战术投掷物',
+    shortLabel: '💊 医疗/投掷',
+    accent: '#63e688',
+    match: (c) => c === 'med' || c === 'throwable'
+  },
+  {
+    key: 'ammo',
+    title: '🟧 弹药储备',
+    shortLabel: '🟧 弹药',
+    accent: '#d99b52',
+    match: (c) => c === 'ammo'
+  }
+];
 
 export class GameUI {
   private root: HTMLElement;
@@ -35,6 +97,9 @@ export class GameUI {
   private mode: 'bunker' | 'raid' | 'summary' = 'bunker';
   private bunkerTab: BunkerTab = 'deploy';
   private shopFilter: ShopFilter = 'all';
+  private stashFilter: StashFilter = 'all';
+  private stashSort: StashSortMode = 'grouped';
+  private sellFilter: StashFilter = 'all';
   private bunkerNotice = 'Добро пожаловать, Сталкер! 整备好枪械与安全箱，随时进入禁区搜刮大红！';
   private lastSummary: RaidSummary | null = null;
 
@@ -399,32 +464,205 @@ export class GameUI {
         </div>
 
         <div class="panel-card">
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; flex-wrap:wrap; gap:8px;">
-            <strong style="font-size:15px; color:var(--pz-amber);">📦 地堡安全大仓库 (${this.save.stashItems.length} / ${stashCap} 格)</strong>
-            <button class="pz-btn pz-btn-amber" id="btn-stash-sell-junk">💰 一键变卖仓库杂物</button>
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; flex-wrap:wrap; gap:8px;">
+            <div>
+              <strong style="font-size:15px; color:var(--pz-amber);">📦 地堡安全大仓库 (${this.save.stashItems.length} / ${stashCap} 格)</strong>
+              <span style="font-size:12px; color:var(--pz-green); margin-left:8px; font-weight:700;">
+                总估值 ₽${this.save.stashItems.reduce((sum, s) => sum + getStackValueRubles(s), 0).toLocaleString()}
+              </span>
+            </div>
+            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+              <button class="pz-btn" id="btn-stash-organize" title="合并零散同类弹药药品并按类别稀有度排序">🧹 整理合并</button>
+              <button class="pz-btn" id="btn-stash-sort">
+                ${this.stashSort === 'grouped' ? '📑 视图: 分类分组' : this.stashSort === 'value_desc' ? '💰 排序: 价值最高' : '🌟 排序: 稀有度'}
+              </button>
+              <button class="pz-btn pz-btn-amber" id="btn-stash-sell-junk">💰 一键变卖杂物</button>
+            </div>
           </div>
+
+          <div class="stash-filter-bar">
+            <button class="filter-pill ${this.stashFilter === 'all' ? 'active' : ''}" data-stash-filter="all">
+              全部 <span class="filter-count">${this.save.stashItems.length}</span>
+            </button>
+            ${STASH_GROUPS.map((grp) => {
+              const cnt = this.save.stashItems.filter((s) => {
+                const cat = ITEMS[s.itemId]?.category;
+                return cat ? grp.match(cat) : false;
+              }).length;
+              return `
+                <button class="filter-pill ${this.stashFilter === grp.key ? 'active' : ''}" data-stash-filter="${grp.key}">
+                  ${grp.shortLabel} <span class="filter-count">${cnt}</span>
+                </button>
+              `;
+            }).join('')}
+          </div>
+
           <div style="font-size:11px; color:var(--pz-muted); margin-bottom:10px;">
-            提示：点击仓库中的【武器/护甲/背包/神器】自动穿戴；点击【弹药/急救包/手雷】自动带入随身背包！
+            提示：点击【武器/护甲/背囊/神器】自动穿戴上身；点击【弹药/急救包/手雷】自动带入随身背包！
           </div>
-          <div class="item-grid">
-            ${
-              this.save.stashItems.length > 0
-                ? this.save.stashItems
-                    .map((s) => {
-                      const cat = ITEMS[s.itemId]?.category;
-                      const hint =
-                        cat === 'weapon' || cat === 'armor' || cat === 'backpack' || cat === 'artifact'
-                          ? '穿戴装备'
-                          : '带入背包';
-                      return this.renderItemCardHtml(s, 'data-from-stash', hint);
-                    })
-                    .join('')
-                : `<div style="font-size:13px; color:#748578; padding:14px;">仓库暂无存货，前往禁区搜刮或找黑市酒保采购吧！</div>`
-            }
-          </div>
+
+          ${this.renderCategorizedStashHtml()}
         </div>
       </div>
     `;
+  }
+
+  private sortStacks(list: ItemStack[], mode: 'value_desc' | 'rarity_desc'): ItemStack[] {
+    return [...list].sort((a, b) => {
+      const da = ITEMS[a.itemId];
+      const db = ITEMS[b.itemId];
+      if (!da || !db) return 0;
+      if (mode === 'rarity_desc') {
+        const rDiff = RARITY_RANK[db.rarity] - RARITY_RANK[da.rarity];
+        if (rDiff !== 0) return rDiff;
+      }
+      const vDiff = getStackValueRubles(b) - getStackValueRubles(a);
+      if (vDiff !== 0) return vDiff;
+      return da.cnName.localeCompare(db.cnName);
+    });
+  }
+
+  private renderStashCard(s: ItemStack): string {
+    const cat = ITEMS[s.itemId]?.category;
+    const hint =
+      cat === 'weapon' || cat === 'armor' || cat === 'backpack' || cat === 'artifact'
+        ? '穿戴装备'
+        : '带入背包';
+    return this.renderItemCardHtml(s, 'data-from-stash', hint);
+  }
+
+  private renderCategorizedStashHtml(): string {
+    if (this.save.stashItems.length === 0) {
+      return `<div style="font-size:13px; color:#748578; padding:14px;">仓库暂无存货，前往禁区搜刮或找黑市酒保采购吧！</div>`;
+    }
+
+    // Specific category tab selected -> filter & sort cleanly
+    if (this.stashFilter !== 'all') {
+      const grp = STASH_GROUPS.find((g) => g.key === this.stashFilter)!;
+      const filtered = this.save.stashItems.filter((s) => {
+        const cat = ITEMS[s.itemId]?.category;
+        return cat ? grp.match(cat) : false;
+      });
+      if (filtered.length === 0) {
+        return `<div style="font-size:13px; color:#748578; padding:16px; text-align:center;">该分类【${grp.title}】下暂无物品。</div>`;
+      }
+      const sorted = this.sortStacks(filtered, this.stashSort === 'value_desc' ? 'value_desc' : 'rarity_desc');
+      const subVal = sorted.reduce((sum, x) => sum + getStackValueRubles(x), 0);
+      return `
+        <div class="stash-section-block">
+          <div class="stash-section-header" style="border-left-color:${grp.accent};">
+            <span>${grp.title} (${sorted.length} 组)</span>
+            <span style="color:var(--pz-amber);">₽${subVal.toLocaleString()}</span>
+          </div>
+          <div class="item-grid">${sorted.map((s) => this.renderStashCard(s)).join('')}</div>
+        </div>
+      `;
+    }
+
+    // "All" tab with flat value/rarity sort
+    if (this.stashSort !== 'grouped') {
+      const sorted = this.sortStacks(this.save.stashItems, this.stashSort);
+      return `<div class="item-grid">${sorted.map((s) => this.renderStashCard(s)).join('')}</div>`;
+    }
+
+    // Default "All" tab -> Categorized Section Blocks with clear dividers & subtotals!
+    return STASH_GROUPS.map((grp) => {
+      const items = this.save.stashItems.filter((s) => {
+        const cat = ITEMS[s.itemId]?.category;
+        return cat ? grp.match(cat) : false;
+      });
+      if (items.length === 0) return '';
+      const sorted = this.sortStacks(items, 'rarity_desc');
+      const subVal = sorted.reduce((sum, x) => sum + getStackValueRubles(x), 0);
+      return `
+        <div class="stash-section-block">
+          <div class="stash-section-header" style="border-left-color:${grp.accent};">
+            <span>${grp.title} <span style="color:var(--pz-muted); font-weight:600;">(${sorted.length})</span></span>
+            <span style="color:var(--pz-amber); font-size:11px;">小计 ₽${subVal.toLocaleString()}</span>
+          </div>
+          <div class="item-grid">${sorted.map((s) => this.renderStashCard(s)).join('')}</div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  private renderCategorizedSellListHtml(
+    sellableList: Array<{ st: ItemStack; src: 'stash' | 'bag' | 'safe' }>
+  ): string {
+    if (sellableList.length === 0) {
+      return `<div style="font-size:13px; color:#748578; padding:14px;">暂无可出售物品，去禁区摸几件大红回来吧！</div>`;
+    }
+
+    const renderSellCard = (entry: { st: ItemStack; src: 'stash' | 'bag' | 'safe' }) =>
+      this.renderItemCardHtml(
+        entry.st,
+        `data-sell-${entry.src}`,
+        `出售 (${entry.src === 'safe' ? '安全箱' : entry.src === 'bag' ? '背包' : '仓库'})`
+      );
+
+    if (this.sellFilter !== 'all') {
+      const grp = STASH_GROUPS.find((g) => g.key === this.sellFilter)!;
+      const filtered = sellableList
+        .filter(({ st }) => {
+          const cat = ITEMS[st.itemId]?.category;
+          return cat ? grp.match(cat) : false;
+        })
+        .sort((a, b) => getStackValueRubles(b.st) - getStackValueRubles(a.st));
+      if (filtered.length === 0) {
+        return `<div style="font-size:13px; color:#748578; padding:16px; text-align:center;">该分类【${grp.title}】下暂无可售物品。</div>`;
+      }
+      return `<div class="item-grid">${filtered.map(renderSellCard).join('')}</div>`;
+    }
+
+    return STASH_GROUPS.map((grp) => {
+      const entries = sellableList
+        .filter(({ st }) => {
+          const cat = ITEMS[st.itemId]?.category;
+          return cat ? grp.match(cat) : false;
+        })
+        .sort((a, b) => getStackValueRubles(b.st) - getStackValueRubles(a.st));
+      if (entries.length === 0) return '';
+      const subVal = entries.reduce((s, e) => s + getStackValueRubles(e.st), 0);
+      return `
+        <div class="stash-section-block">
+          <div class="stash-section-header" style="border-left-color:${grp.accent};">
+            <span>${grp.title} (${entries.length})</span>
+            <span style="color:var(--pz-amber); font-size:11px;">可售 ₽${subVal.toLocaleString()}</span>
+          </div>
+          <div class="item-grid">${entries.map(renderSellCard).join('')}</div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  private organizeAndMergeStash(): void {
+    const beforeCount = this.save.stashItems.length;
+    const merged: ItemStack[] = [];
+    const cap = getStashCapacity(this.save) + 20;
+    for (const st of this.save.stashItems) {
+      tryStoreInList(merged, cap, { ...st });
+    }
+    // Order neatly by STASH_GROUPS category order -> Rarity -> Value
+    merged.sort((a, b) => {
+      const da = ITEMS[a.itemId];
+      const db = ITEMS[b.itemId];
+      if (!da || !db) return 0;
+      const ga = STASH_GROUPS.findIndex((g) => g.match(da.category));
+      const gb = STASH_GROUPS.findIndex((g) => g.match(db.category));
+      if (ga !== gb) return ga - gb;
+      const rDiff = RARITY_RANK[db.rarity] - RARITY_RANK[da.rarity];
+      if (rDiff !== 0) return rDiff;
+      return getStackValueRubles(b) - getStackValueRubles(a);
+    });
+    this.save.stashItems = merged;
+    persistSave(this.save);
+    this.sound.playPickup(false);
+    const freed = Math.max(0, beforeCount - merged.length);
+    this.showBunker(
+      freed > 0
+        ? `🧹 仓库整理完毕！已自动合并同类物品，腾出 ${freed} 个仓库格子！`
+        : '🧹 仓库已按类别、稀有度与价值整齐排列！'
+    );
   }
 
   private buildTraderTabHtml(): string {
@@ -505,28 +743,32 @@ export class GameUI {
         </div>
 
         <div class="panel-card">
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; flex-wrap:wrap; gap:8px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; flex-wrap:wrap; gap:8px;">
             <strong style="font-size:15px; color:var(--pz-green);">💰 出售战利品换取卢布（点击立刻变现）</strong>
             <button class="pz-btn pz-btn-amber" id="btn-trader-sell-valuables">⚡ 一键出售所有变卖物</button>
           </div>
+
+          <div class="stash-filter-bar">
+            <button class="filter-pill ${this.sellFilter === 'all' ? 'active' : ''}" data-sell-filter="all">
+              全部 <span class="filter-count">${sellableList.length}</span>
+            </button>
+            ${STASH_GROUPS.map((grp) => {
+              const cnt = sellableList.filter(({ st }) => {
+                const cat = ITEMS[st.itemId]?.category;
+                return cat ? grp.match(cat) : false;
+              }).length;
+              return `
+                <button class="filter-pill ${this.sellFilter === grp.key ? 'active' : ''}" data-sell-filter="${grp.key}">
+                  ${grp.shortLabel} <span class="filter-count">${cnt}</span>
+                </button>
+              `;
+            }).join('')}
+          </div>
+
           <div style="font-size:11px; color:var(--pz-muted); margin-bottom:10px;">
-            包括仓库、随身背包与安全箱内的物资。大红与高价电台可在此高价变现！
+            包括仓库、随身背包与安全箱内的物资（已默认按高价值变卖物优先排列）。
           </div>
-          <div class="item-grid">
-            ${
-              sellableList.length > 0
-                ? sellableList
-                    .map(({ st, src }) =>
-                      this.renderItemCardHtml(
-                        st,
-                        `data-sell-${src}`,
-                        `出售 (${src === 'safe' ? '安全箱' : src === 'bag' ? '背包' : '仓库'})`
-                      )
-                    )
-                    .join('')
-                : `<div style="font-size:13px; color:#748578; padding:14px;">暂无可出售物品，去禁区摸几件大红回来吧！</div>`
-            }
-          </div>
+          ${this.renderCategorizedSellListHtml(sellableList)}
         </div>
       </div>
     `;
@@ -853,6 +1095,33 @@ export class GameUI {
     this.root.querySelector('#btn-sell-valuables')?.addEventListener('click', () => this.sellAllValuables());
     this.root.querySelector('#btn-stash-sell-junk')?.addEventListener('click', () => this.sellAllValuables());
     this.root.querySelector('#btn-trader-sell-valuables')?.addEventListener('click', () => this.sellAllValuables());
+    this.root.querySelector('#btn-stash-organize')?.addEventListener('click', () => this.organizeAndMergeStash());
+    this.root.querySelector('#btn-stash-sort')?.addEventListener('click', () => {
+      this.stashSort =
+        this.stashSort === 'grouped'
+          ? 'value_desc'
+          : this.stashSort === 'value_desc'
+            ? 'rarity_desc'
+            : 'grouped';
+      this.sound.playUiClick();
+      this.renderBunker();
+    });
+
+    this.root.querySelectorAll('[data-stash-filter]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.stashFilter = (btn as HTMLElement).dataset.stashFilter as StashFilter;
+        this.sound.playUiClick();
+        this.renderBunker();
+      });
+    });
+
+    this.root.querySelectorAll('[data-sell-filter]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.sellFilter = (btn as HTMLElement).dataset.sellFilter as StashFilter;
+        this.sound.playUiClick();
+        this.renderBunker();
+      });
+    });
 
     this.root.querySelector('#btn-reset-save')?.addEventListener('click', () => {
       if (window.confirm('确定重置所有仓库物资与等级，重新开始禁区开荒吗？')) {

@@ -303,6 +303,71 @@ body {
   gap: 8px;
 }
 
+.stash-filter-bar {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid rgba(76, 108, 84, 0.35);
+}
+
+.filter-pill {
+  background: rgba(20, 28, 23, 0.9);
+  color: var(--pz-muted);
+  border: 1px solid var(--pz-border);
+  padding: 5px 10px;
+  border-radius: 15px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.12s ease;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.filter-pill:hover {
+  color: #fff;
+  border-color: var(--pz-border-bright);
+}
+
+.filter-pill.active {
+  background: linear-gradient(180deg, rgba(64, 102, 72, 0.95), rgba(34, 58, 39, 0.95));
+  color: #fff;
+  border-color: var(--pz-green);
+  box-shadow: 0 0 8px rgba(99, 230, 136, 0.22);
+}
+
+.filter-count {
+  background: rgba(0, 0, 0, 0.42);
+  padding: 1px 5px;
+  border-radius: 8px;
+  font-size: 10px;
+  color: var(--pz-amber);
+}
+
+.stash-section-block {
+  margin-bottom: 14px;
+}
+
+.stash-section-block:last-child {
+  margin-bottom: 0;
+}
+
+.stash-section-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 5px 9px;
+  margin-bottom: 7px;
+  background: linear-gradient(90deg, rgba(42, 60, 47, 0.65), rgba(20, 28, 22, 0.2));
+  border-left: 3px solid var(--pz-amber);
+  border-radius: 3px;
+  font-size: 12px;
+  font-weight: 800;
+}
+
 .item-card {
   border-radius: 5px;
   padding: 8px;
