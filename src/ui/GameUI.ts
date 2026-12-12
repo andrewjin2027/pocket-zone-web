@@ -13,6 +13,7 @@ import {
   getMaxCarryWeightKg,
   getMaxPlayerHp,
   getSafeBoxCapacity,
+  getStackSellRubles,
   getStackValueRubles,
   getStackWeightKg,
   getStashCapacity,
@@ -391,11 +392,17 @@ export class GameUI {
     `;
   }
 
-  private renderItemCardHtml(st: ItemStack, actionAttr: string, actionHint: string, extraBtnHtml = ''): string {
+  private renderItemCardHtml(
+    st: ItemStack,
+    actionAttr: string,
+    actionHint: string,
+    extraBtnHtml = '',
+    useSellPrice = false
+  ): string {
     const def = ITEMS[st.itemId];
     if (!def) return '';
     const rm = RARITY_META[def.rarity];
-    const val = getStackValueRubles(st);
+    const val = useSellPrice ? getStackSellRubles(st) : getStackValueRubles(st);
     const totalW = getStackWeightKg(st);
     const pulseClass = def.rarity === 'mythic' ? 'mythic-pulse' : '';
     const eff = def.weapon ? computeWeaponStats(st) : null;
@@ -1145,7 +1152,9 @@ export class GameUI {
       this.renderItemCardHtml(
         entry.st,
         `data-sell-${entry.src}`,
-        `出售 (${entry.src === 'safe' ? '安全箱' : entry.src === 'bag' ? '背包' : '仓库'})`
+        `出售 (${entry.src === 'safe' ? '安全箱' : entry.src === 'bag' ? '背包' : '仓库'})`,
+        '',
+        true
       );
 
     if (this.sellFilter !== 'all') {
@@ -1155,7 +1164,7 @@ export class GameUI {
           const cat = ITEMS[st.itemId]?.category;
           return cat ? grp.match(cat) : false;
         })
-        .sort((a, b) => getStackValueRubles(b.st) - getStackValueRubles(a.st));
+        .sort((a, b) => getStackSellRubles(b.st) - getStackSellRubles(a.st));
       if (filtered.length === 0) {
         return `<div style="font-size:13px; color:#748578; padding:16px; text-align:center;">该分类【${grp.title}】下暂无可售物品。</div>`;
       }
@@ -1168,9 +1177,9 @@ export class GameUI {
           const cat = ITEMS[st.itemId]?.category;
           return cat ? grp.match(cat) : false;
         })
-        .sort((a, b) => getStackValueRubles(b.st) - getStackValueRubles(a.st));
+        .sort((a, b) => getStackSellRubles(b.st) - getStackSellRubles(a.st));
       if (entries.length === 0) return '';
-      const subVal = entries.reduce((s, e) => s + getStackValueRubles(e.st), 0);
+      const subVal = entries.reduce((s, e) => s + getStackSellRubles(e.st), 0);
       return `
         <div class="stash-section-block">
           <div class="stash-section-header" style="border-left-color:${grp.accent};">
@@ -1334,7 +1343,7 @@ export class GameUI {
           </div>
 
           <div style="font-size:11px; color:var(--pz-muted); margin-bottom:10px;">
-            包括仓库、随身背包与安全箱内的物资（已默认按高价值变卖物优先排列）。
+            大红变卖物与异象神器按 <strong>100% 市场价</strong>全额收购；二手枪械、护甲、配件与消耗品按 <strong>48% 回收价</strong>折价收购。
           </div>
           ${this.renderCategorizedSellListHtml(sellableList)}
         </div>
@@ -1344,11 +1353,13 @@ export class GameUI {
 
   private buildHideoutTabHtml(): string {
     const h = this.save.hideout;
+    const costTable = (lv: number, costs: number[]): number => costs[Math.max(0, Math.min(costs.length - 1, lv - 1))];
     const upgrades: Array<{
       key: keyof PlayerSave['hideout'];
       icon: string;
       name: string;
       lv: number;
+      maxLv: number;
       cost: number;
       benefit: string;
     }> = [
@@ -1357,32 +1368,36 @@ export class GameUI {
         icon: '🔒',
         name: '钛合金保险安全箱扩容',
         lv: h.safeBoxLv,
-        cost: h.safeBoxLv === 1 ? 18000 : 42000,
-        benefit: '容量 2格 → 4格 → 6格（局内摸到大红锁进安全箱，即使撤离失败也 100% 带回！）'
+        maxLv: 5,
+        cost: costTable(h.safeBoxLv, [35000, 90000, 200000, 420000]),
+        benefit: '容量 2格 → 3格 → 4格 → 5格 → 6格（局内摸到大红锁进安全箱，撤离失败也 100% 带回！）'
       },
       {
         key: 'scannerLv',
         icon: '📡',
         name: '盖革神器与大红保险箱探测器',
         lv: h.scannerLv,
-        cost: h.scannerLv === 1 ? 14000 : 32000,
-        benefit: 'Lv.2 脚下光点指引附近保险箱与神器方向；Lv.3 在右上角 PDA 雷达直接标出全图保险箱！'
+        maxLv: 4,
+        cost: costTable(h.scannerLv, [30000, 85000, 240000]),
+        benefit: 'Lv.2 脚下蓝点指引神器核；Lv.3 脚下金点指引附近保险箱；Lv.4 在 PDA 雷达直接标出全图保险箱！'
       },
       {
         key: 'medbayLv',
         icon: '🏥',
         name: '地堡战地医疗床',
         lv: h.medbayLv,
-        cost: h.medbayLv === 1 ? 12000 : 28000,
-        benefit: '永久提升潜行者最大生命上限：100 HP → 120 HP → 140 HP'
+        maxLv: 5,
+        cost: costTable(h.medbayLv, [25000, 65000, 150000, 320000]),
+        benefit: '永久提升潜行者最大生命上限：100 → 110 → 120 → 132 → 145 HP'
       },
       {
         key: 'stashLv',
         icon: '📦',
         name: '防爆军火仓库扩建',
         lv: h.stashLv,
-        cost: h.stashLv === 1 ? 10000 : 25000,
-        benefit: '大仓库容量扩建：42格 → 66格 → 96格'
+        maxLv: 5,
+        cost: costTable(h.stashLv, [22000, 55000, 130000, 280000]),
+        benefit: '大仓库容量扩建：36格 → 50格 → 66格 → 84格 → 108格'
       }
     ];
 
@@ -1393,13 +1408,13 @@ export class GameUI {
           <div style="display:flex; flex-direction:column; gap:10px;">
             ${upgrades
               .map((u) => {
-                const maxed = u.lv >= 3;
+                const maxed = u.lv >= u.maxLv;
                 const canBuy = !maxed && this.save.rubles >= u.cost;
                 return `
                   <div class="slot-box" style="padding:12px;">
                     <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
-                      <strong style="font-size:14px;">${u.icon} ${u.name} <span style="color:var(--pz-green);">Lv.${u.lv}/3</span></strong>
-                      <button class="pz-btn ${canBuy ? 'pz-btn-amber' : ''}" data-up-hideout="${u.key}:${u.cost}" ${!canBuy ? 'disabled' : ''}>
+                      <strong style="font-size:14px;">${u.icon} ${u.name} <span style="color:var(--pz-green);">Lv.${u.lv}/${u.maxLv}</span></strong>
+                      <button class="pz-btn ${canBuy ? 'pz-btn-amber' : ''}" data-up-hideout="${u.key}:${u.cost}:${u.maxLv}" ${!canBuy ? 'disabled' : ''}>
                         ${maxed ? '✓ 已满级' : `升级 (₽${u.cost.toLocaleString()})`}
                       </button>
                     </div>
@@ -1936,7 +1951,7 @@ export class GameUI {
       });
     });
 
-    // Trader direct item selling
+    // Trader direct item selling (100% for Valuables/Artifacts, 48% secondhand buyback for gear)
     const bindSellFrom = (attr: string, list: ItemStack[]) => {
       this.root.querySelectorAll(`[${attr}]`).forEach((card) => {
         card.addEventListener('click', () => {
@@ -1944,7 +1959,7 @@ export class GameUI {
           const idx = list.findIndex((i) => i.uid === uid);
           if (idx === -1) return;
           const st = list[idx];
-          const val = getStackValueRubles(st);
+          const val = getStackSellRubles(st);
           const name = ITEMS[st.itemId]?.cnName ?? st.itemId;
           list.splice(idx, 1);
           this.save.rubles += val;
@@ -1958,20 +1973,22 @@ export class GameUI {
     bindSellFrom('data-sell-bag', this.save.backpackItems);
     bindSellFrom('data-sell-safe', this.save.safeBoxItems);
 
-    // Hideout Upgrades
+    // Hideout Upgrades (up to Lv.5 / Scanner Lv.4)
     this.root.querySelectorAll('[data-up-hideout]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const [key, costStr] = ((btn as HTMLElement).dataset.upHideout ?? '').split(':') as [
+        const [key, costStr, maxStr] = ((btn as HTMLElement).dataset.upHideout ?? '').split(':') as [
           keyof PlayerSave['hideout'],
+          string,
           string
         ];
         const cost = Number(costStr);
-        if (this.save.hideout[key] < 3 && this.save.rubles >= cost) {
+        const maxLv = Number(maxStr) || 5;
+        if (this.save.hideout[key] < maxLv && this.save.rubles >= cost) {
           this.save.rubles -= cost;
           this.save.hideout[key] += 1;
           persistSave(this.save);
           this.sound.playQuestComplete();
-          this.showBunker(`🛠️ 藏身处设施升级成功（当前 Lv.${this.save.hideout[key]}）！`);
+          this.showBunker(`🛠️ 藏身处设施升级成功（当前 Lv.${this.save.hideout[key]}/${maxLv}）！`);
         }
       });
     });

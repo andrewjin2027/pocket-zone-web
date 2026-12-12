@@ -29,7 +29,7 @@ export function createItemStack(itemId: string, count = 1, inspected = true): It
 
 export function createDefaultSave(): PlayerSave {
   return {
-    rubles: 12500,
+    rubles: 4500,
     level: 1,
     xp: 0,
     raidsPlayed: 0,
@@ -45,30 +45,23 @@ export function createDefaultSave(): PlayerSave {
       artifact2: null
     },
     pocketSlots: [
-      createItemStack('ai2_medkit', 2),
-      createItemStack('bandage', 3),
-      createItemStack('antirad_vodka', 2),
-      createItemStack('frag_grenade', 1)
+      createItemStack('ai2_medkit', 1),
+      createItemStack('bandage', 2),
+      createItemStack('antirad_vodka', 1)
     ],
     backpackItems: [
-      createItemStack('ammo_12g', 24),
-      createItemStack('ammo_9x18', 48)
+      createItemStack('ammo_12g', 16),
+      createItemStack('ammo_9x18', 32)
     ],
     safeBoxItems: [],
     stashItems: [
-      createItemStack('aks74u', 1),
-      createItemStack('sks_carbine', 1),
-      createItemStack('mod_supp_pbs', 1),
-      createItemStack('mod_optic_kobra', 1),
-      createItemStack('mod_laser_perst', 1),
       createItemStack('mod_choke_12g', 1),
-      createItemStack('ammo_545', 90),
-      createItemStack('ammo_762x39', 45),
-      createItemStack('ammo_12g', 24),
-      createItemStack('ammo_9x18', 60),
-      createItemStack('ai2_medkit', 2),
-      createItemStack('bandage', 3),
-      createItemStack('tushonka', 2)
+      createItemStack('mod_optic_kobra', 1),
+      createItemStack('ammo_12g', 16),
+      createItemStack('ammo_9x18', 36),
+      createItemStack('ai2_medkit', 1),
+      createItemStack('bandage', 2),
+      createItemStack('tushonka', 1)
     ],
     hideout: {
       medbayLv: 1,
@@ -144,7 +137,8 @@ export function resetPlayerSave(): PlayerSave {
 }
 
 export function getXpForNextLevel(level: number): number {
-  return 180 + (level - 1) * 140;
+  // Exponential extraction curve: Lv.1->2 = 350, Lv.2->3 = 975, Lv.3->4 = 1780, Lv.4->5 = 2720, ...
+  return Math.round(350 * Math.pow(Math.max(1, level), 1.48));
 }
 
 export function addPlayerXp(save: PlayerSave, amount: number): boolean {
@@ -159,15 +153,21 @@ export function addPlayerXp(save: PlayerSave, amount: number): boolean {
 }
 
 export function getMaxPlayerHp(save: PlayerSave): number {
-  return 100 + (save.hideout.medbayLv - 1) * 20;
+  const table = [100, 110, 120, 132, 145];
+  const idx = Math.max(0, Math.min(table.length - 1, save.hideout.medbayLv - 1));
+  return table[idx];
 }
 
 export function getSafeBoxCapacity(save: PlayerSave): number {
-  return save.hideout.safeBoxLv === 1 ? 2 : save.hideout.safeBoxLv === 2 ? 4 : 6;
+  const table = [2, 3, 4, 5, 6];
+  const idx = Math.max(0, Math.min(table.length - 1, save.hideout.safeBoxLv - 1));
+  return table[idx];
 }
 
 export function getStashCapacity(save: PlayerSave): number {
-  return save.hideout.stashLv === 1 ? 42 : save.hideout.stashLv === 2 ? 66 : 96;
+  const table = [36, 50, 66, 84, 108];
+  const idx = Math.max(0, Math.min(table.length - 1, save.hideout.stashLv - 1));
+  return table[idx];
 }
 
 export function getBackpackSlotCapacity(save: PlayerSave): number {
@@ -237,6 +237,21 @@ export function getStackValueRubles(st: ItemStack | null): number {
     }
   }
   return val;
+}
+
+/**
+ * Realistic Trader buyback value: Valuables ("大红/变卖物") & Artifacts cash out at 100% market value,
+ * while secondhand weapons, armor, bags, attachments, ammo, and meds sell at 48% trade-in value!
+ */
+export function getStackSellRubles(st: ItemStack | null): number {
+  if (!st) return 0;
+  const def = ITEMS[st.itemId];
+  if (!def) return 0;
+  const full = getStackValueRubles(st);
+  if (def.category === 'valuable' || def.category === 'artifact') {
+    return full;
+  }
+  return Math.max(1, Math.round(full * 0.48));
 }
 
 export const CLASS_CN_MAP: Record<WeaponClass, string> = {

@@ -584,7 +584,7 @@ export class RaidEngine {
       killsBoss: this.killsBoss,
       lootedValue: 0,
       safeBoxValue: this.computeSafeBoxValue(),
-      xpEarned: Math.round(this.killsZombies * 8 + this.killsBandits * 16),
+      xpEarned: Math.round(this.killsZombies * 4 + this.killsBandits * 8),
       highlightItems: this.collectSafeBoxHighlights(),
       deathReason: relief
         ? '你在禁区迷失，随身装备遗失（安全箱已保留，酒保为你发放了保底手枪补给）'
@@ -1832,21 +1832,20 @@ export class RaidEngine {
     // Drop lootable Corpse Backpack for Bandits, Bosses & Armored Zombies (35% for normal zombies)
     if (!this.map || !this.zone) return;
     if (e.kind === 'boss_butcher') {
-      const bossGunPool = ['vss_vintorez', 'as_val', 'pkm_machinegun', 'svd_dragunov'];
+      const bossGunPool = ['groza_14', 'rpk74m', 'svd_dragunov', 'as_val', 'vss_vintorez', 'pkm_machinegun'];
       const pickedBossGun = bossGunPool[Math.floor(Math.random() * bossGunPool.length)];
+      const epicPool = ['military_radio', 'intel_usb', 'mod_supp_alpha', 'mod_mag_drum'];
       const bossDrops: ItemStack[] = [
-        createItemStack(
-          Math.random() < 0.5 ? 'ledx_scanner' : Math.random() < 0.5 ? 'nuclear_blackbox' : 'gpu_card',
-          1,
-          false
-        ),
-        createLootWeaponWithRandomMods(pickedBossGun, 0.85, false),
+        createItemStack(epicPool[Math.floor(Math.random() * epicPool.length)], 1, false),
         createItemStack('army_medkit', 2, false)
       ];
+      const redChance = this.zone.id === 'lab_x4' ? 0.55 : 0.3;
+      if (Math.random() < redChance) {
+        const reds = ['gold_watch', 'gpu_card', 'ledx_scanner', 'nuclear_blackbox', 'mod_optic_thermal'];
+        bossDrops.unshift(createItemStack(reds[Math.floor(Math.random() * reds.length)], 1, false));
+      }
       if (Math.random() < 0.45) {
-        bossDrops.push(
-          createItemStack(Math.random() < 0.45 ? 'mod_optic_thermal' : 'mod_supp_alpha', 1, false)
-        );
+        bossDrops.push(createLootWeaponWithRandomMods(pickedBossGun, 0.55, false));
       }
       this.map.containers.push({
         id: `boss_loot_${e.id}`,
@@ -1873,12 +1872,12 @@ export class RaidEngine {
               'rpk74m',
               'aps_stechkin'
             ];
-      const pickedGun = gunPool[Math.floor(Math.random() * gunPool.length)];
-      const modChance = this.zone.id === 'cordon' ? 0.28 : this.zone.id === 'lab_x4' ? 0.72 : 0.52;
-      const items = [
-        createLootWeaponWithRandomMods(pickedGun, modChance, false),
-        ...rollContainerLoot('corpse_bag', this.zone.lootMultiplier)
-      ];
+      const items: ItemStack[] = [...rollContainerLoot('corpse_bag', this.zone.lootMultiplier)];
+      if (Math.random() < 0.52) {
+        const pickedGun = gunPool[Math.floor(Math.random() * gunPool.length)];
+        const modChance = this.zone.id === 'cordon' ? 0.14 : this.zone.id === 'lab_x4' ? 0.42 : 0.28;
+        items.unshift(createLootWeaponWithRandomMods(pickedGun, modChance, false));
+      }
       this.map.containers.push({
         id: `bandit_bag_${e.id}`,
         kind: 'corpse_bag',
@@ -1888,14 +1887,14 @@ export class RaidEngine {
         items,
         openedOnce: false
       });
-    } else if (e.kind === 'armored_zombie' || Math.random() < 0.34) {
+    } else if ((e.kind === 'armored_zombie' && Math.random() < 0.55) || Math.random() < 0.18) {
       this.map.containers.push({
         id: `zom_bag_${e.id}`,
         kind: 'corpse_bag',
         nameCn: '遇难潜行者挎包',
         x: e.x,
         y: e.y,
-        items: rollContainerLoot('corpse_bag', this.zone.lootMultiplier * 0.9),
+        items: rollContainerLoot('corpse_bag', this.zone.lootMultiplier * 0.85),
         openedOnce: false
       });
     }
@@ -2218,11 +2217,11 @@ export class RaidEngine {
     }
 
     const xpEarned =
-      90 +
-      this.killsZombies * 16 +
-      this.killsBandits * 32 +
-      this.killsBoss * 150 +
-      Math.round(netLootedValue / 600);
+      45 +
+      this.killsZombies * 9 +
+      this.killsBandits * 18 +
+      this.killsBoss * 95 +
+      Math.min(120, Math.round(netLootedValue / 2500));
     addPlayerXp(this.save, xpEarned);
     persistSave(this.save);
 
@@ -2249,7 +2248,7 @@ export class RaidEngine {
 
     const safeValue = this.computeSafeBoxValue();
     const safeHighlights = this.collectSafeBoxHighlights();
-    const xpEarned = Math.round(this.killsZombies * 8 + this.killsBandits * 15);
+    const xpEarned = Math.round(this.killsZombies * 4 + this.killsBandits * 8);
     addPlayerXp(this.save, xpEarned);
     const grantedRelief = applyRaidDeathPenalty(this.save);
 
@@ -2777,10 +2776,12 @@ export class RaidEngine {
       ctx.restore();
     }
 
-    // 13. Scanner Lv.2+ High-Value Safe / Artifact Radar Pulse
+    // 13. Scanner Lv.2 (Artifact pulse) / Lv.3+ (Iron Safe pulse)
     if (this.save.hideout.scannerLv >= 2) {
       for (const c of this.map.containers) {
-        if ((c.kind === 'iron_safe' || c.kind === 'artifact_pod') && c.items.length > 0) {
+        const showArt = c.kind === 'artifact_pod' && this.save.hideout.scannerLv >= 2;
+        const showSafe = c.kind === 'iron_safe' && this.save.hideout.scannerLv >= 3;
+        if ((showArt || showSafe) && c.items.length > 0) {
           const d = Math.hypot(c.x - this.px, c.y - this.py);
           if (d < 420 && d > 55) {
             const ang = Math.atan2(c.y - this.py, c.x - this.px);
@@ -3088,8 +3089,8 @@ export class RaidEngine {
       }
     }
 
-    // Scanner Lv.3 shows unopened Iron Safes on PDA minimap!
-    if (this.save.hideout.scannerLv >= 3) {
+    // Scanner Lv.4 shows unopened Iron Safes on PDA minimap!
+    if (this.save.hideout.scannerLv >= 4) {
       for (const c of this.map.containers) {
         if (c.kind === 'iron_safe' && c.items.length > 0) {
           ctx.fillStyle = '#ff5c66';
