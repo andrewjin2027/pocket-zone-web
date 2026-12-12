@@ -8,6 +8,14 @@ export class SoundManager {
   private muted = false;
   private loadingStarted = false;
 
+  constructor() {
+    try {
+      this.muted = localStorage.getItem('pocket_zone_muted_v1') === '1';
+    } catch {
+      this.muted = false;
+    }
+  }
+
   private readonly files: Record<string, string> = {
     ambience: './audio/ambience.mp3',
     handgun_fire: './audio/handgun_fire.mp3',
@@ -66,6 +74,11 @@ export class SoundManager {
 
   public setMuted(m: boolean): void {
     this.muted = m;
+    try {
+      localStorage.setItem('pocket_zone_muted_v1', m ? '1' : '0');
+    } catch {
+      // ignore storage errors
+    }
     if (this.ambientGain && this.ctx) {
       this.ambientGain.gain.setValueAtTime(m ? 0 : 0.16, this.ctx.currentTime);
     }

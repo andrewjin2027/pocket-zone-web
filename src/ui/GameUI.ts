@@ -2044,6 +2044,7 @@ export class GameUI {
         </div>
 
         <div class="hud-top-right pointer-auto">
+          <button class="pz-btn" id="r-btn-mute">${this.sound.isMuted() ? '🔇 静音' : '🔊 音效'}</button>
           <button class="pz-btn" id="r-btn-map">🗺️ 地图 (M)</button>
           <button class="pz-btn pz-btn-amber" id="r-btn-bag">🎒 背包/安全箱 (Tab)</button>
           <button class="pz-btn pz-btn-red" id="r-btn-abort">🏳️ 撤退</button>
@@ -2131,6 +2132,10 @@ export class GameUI {
       modalHost: this.root.querySelector('#r-modal-host') as HTMLElement
     };
 
+    this.root.querySelector('#r-btn-mute')?.addEventListener('click', (e) => {
+      this.sound.setMuted(!this.sound.isMuted());
+      (e.currentTarget as HTMLElement).textContent = this.sound.isMuted() ? '🔇 静音' : '🔊 音效';
+    });
     this.root.querySelector('#r-btn-map')?.addEventListener('click', () => this.engine.toggleBigMap());
     this.root.querySelector('#r-minimap-hotspot')?.addEventListener('click', () => this.engine.toggleBigMap());
     this.root.querySelector('#r-btn-bag')?.addEventListener('click', () => this.engine.toggleBag());
@@ -2700,10 +2705,14 @@ export class GameUI {
       }
 
       for (const r of m.rooms) {
-        g.fillStyle = r.highValue ? '#ffd24c' : '#cfe0d3';
-        g.font = 'bold 10px sans-serif';
+        const lx = Math.max(46, Math.min(cvs.width - 46, (r.x + r.w * 0.5) * sc));
+        const ly = (r.y + r.h * 0.5) * sc + 3;
+        g.font = 'bold 9px "Segoe UI", "PingFang SC", sans-serif';
         g.textAlign = 'center';
-        g.fillText(r.nameCn, (r.x + r.w * 0.5) * sc, (r.y - 0.5) * sc);
+        g.fillStyle = 'rgba(0, 0, 0, 0.72)';
+        g.fillText(r.nameCn, lx + 1, ly + 1);
+        g.fillStyle = r.highValue ? '#ffd24c' : '#d8e8dc';
+        g.fillText(r.nameCn, lx, ly);
       }
 
       for (const a of m.anomalies) {
@@ -2730,13 +2739,18 @@ export class GameUI {
       for (const ext of m.extractions) {
         const ex = (ext.x / TILE_SIZE) * sc;
         const ey = (ext.y / TILE_SIZE) * sc;
+        const labelX = Math.max(66, Math.min(cvs.width - 66, ex));
+        const labelY = ey < 70 ? Math.max(14, ey - 10) : Math.min(cvs.height - 8, ey + 17);
         g.fillStyle = ext.costRubles > 0 ? '#ffd24c' : '#4dff88';
         g.beginPath();
         g.arc(ex, ey, 6, 0, Math.PI * 2);
         g.fill();
-        g.font = 'bold 11px sans-serif';
+        g.font = 'bold 10px "Segoe UI", "PingFang SC", sans-serif';
         g.textAlign = 'center';
-        g.fillText(ext.nameCn, ex, ey + 16);
+        g.fillStyle = 'rgba(0, 0, 0, 0.8)';
+        g.fillText(ext.nameCn, labelX + 1, labelY + 1);
+        g.fillStyle = ext.costRubles > 0 ? '#ffd24c' : '#4dff88';
+        g.fillText(ext.nameCn, labelX, labelY);
       }
 
       const px = (info.px / TILE_SIZE) * sc;

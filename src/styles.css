@@ -130,16 +130,16 @@ body {
   padding: 8px 16px;
   background: rgba(15, 21, 17, 0.9);
   border-bottom: 1px solid rgba(70, 96, 76, 0.45);
-  overflow-x: auto;
+  flex-wrap: wrap;
 }
 
 .nav-tab {
   background: rgba(26, 36, 29, 0.85);
   color: var(--pz-muted);
   border: 1px solid var(--pz-border);
-  padding: 8px 15px;
+  padding: 7px 12px;
   border-radius: 4px;
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 700;
   cursor: pointer;
   white-space: nowrap;
@@ -161,6 +161,7 @@ body {
 .bunker-body {
   flex: 1;
   overflow-y: auto;
+  overflow-x: hidden;
   padding: 14px 16px 28px;
 }
 
@@ -216,9 +217,10 @@ body {
 /* Zone Raid Cards */
 .raid-layout {
   display: grid;
-  grid-template-columns: 1.55fr 1fr;
+  grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
   gap: 16px;
   max-width: 1240px;
+  width: 100%;
   margin: 0 auto;
 }
 
@@ -254,20 +256,22 @@ body {
   border: 1px solid var(--pz-border);
   border-radius: 6px;
   padding: 14px;
+  min-width: 0;
 }
 
 /* Inventory & Stash Grid */
 .inv-two-col {
   display: grid;
-  grid-template-columns: 1.05fr 1.2fr;
-  gap: 16px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.18fr);
+  gap: 14px;
   max-width: 1260px;
+  width: 100%;
   margin: 0 auto;
 }
 
-@media (max-width: 900px) {
+@media (max-width: 960px) {
   .inv-two-col {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -448,15 +452,16 @@ body {
 /* ================= GUNSMITH WORKBENCH (ОРУЖЕЙНАЯ) ================= */
 .gunsmith-layout {
   display: grid;
-  grid-template-columns: 320px 1fr;
-  gap: 16px;
-  max-width: 1280px;
+  grid-template-columns: minmax(250px, 300px) minmax(0, 1fr);
+  gap: 14px;
+  max-width: 1260px;
+  width: 100%;
   margin: 0 auto;
 }
 
-@media (max-width: 920px) {
+@media (max-width: 960px) {
   .gunsmith-layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -548,13 +553,13 @@ body {
 
 .mod-slots-grid {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
 }
 
-@media (max-width: 760px) {
+@media (max-width: 820px) {
   .mod-slots-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -728,6 +733,13 @@ body {
   cursor: pointer;
   min-width: 66px;
   text-align: center;
+  white-space: nowrap;
+}
+
+#r-hot-gun {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .hot-slot.active {

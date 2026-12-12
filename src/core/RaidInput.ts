@@ -152,6 +152,12 @@ export class RaidInput {
       if (e.button === 0) this.mouseDown = false;
     });
 
+    window.addEventListener('blur', () => {
+      this.keys.clear();
+      this.mouseDown = false;
+      this.touchAutoFiring = false;
+    });
+
     this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
     window.addEventListener(
