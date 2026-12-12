@@ -155,9 +155,17 @@ export class GameUI {
     grenBtn?: HTMLElement;
     touchLootBtn?: HTMLElement;
     modalHost?: HTMLElement;
+    shieldRow?: HTMLElement;
+    shieldFill?: HTMLElement;
+    shieldText?: HTMLElement;
+    eventBanner?: HTMLElement;
+    perkBarFill?: HTMLElement;
+    perkBarLabel?: HTMLElement;
+    perkStrip?: HTMLElement;
   } = {};
 
   private lastModalKey = '';
+  private perkKeyHandler: ((e: KeyboardEvent) => void) | null = null;
 
   constructor(
     root: HTMLElement,
@@ -183,6 +191,7 @@ export class GameUI {
   }
 
   public showBunker(notice?: string): void {
+    this.detachPerkKeyHandler();
     this.mode = 'bunker';
     this.canvas.classList.add('cursor-normal');
     if (notice) this.bunkerNotice = notice;
@@ -190,6 +199,7 @@ export class GameUI {
   }
 
   public showSummary(summary: RaidSummary): void {
+    this.detachPerkKeyHandler();
     this.mode = 'summary';
     this.lastSummary = summary;
     this.canvas.classList.add('cursor-normal');
@@ -320,13 +330,17 @@ export class GameUI {
     return `
       <div class="raid-layout">
         <div class="zone-cards">
+          <div class="roguelike-intro-banner">
+            <strong>🎲 肉鸽全随机超大禁区（6 大战区 · 84×84 ~ 104×104 超大地形）</strong>
+            <span>每局随机出生角 + 随机河道/断桥/街区建筑布局 + 6 种禁区随机事件 + 局内击杀/开箱充能【三选一战术突变】！</span>
+          </div>
           ${RAID_ZONES.map((z) => {
             const locked = this.save.level < z.unlockLevel;
             return `
               <div class="zone-card ${locked ? 'locked' : ''}" style="border-left-color:${z.dangerColor};">
                 <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px; flex-wrap:wrap;">
                   <div>
-                    <div style="font-size:11px; color:var(--pz-muted); font-weight:700;">${z.ruName}</div>
+                    <div style="font-size:11px; color:var(--pz-muted); font-weight:700;">${z.ruName} · 🗺️ ${z.mapSizeTiles}×${z.mapSizeTiles} · 🏠 ${z.buildingCount}栋建筑 · 🔐 ${z.safeCount}保险箱</div>
                     <div style="font-size:18px; font-weight:900; margin-top:2px;">${z.cnName}</div>
                   </div>
                   <span class="stat-chip" style="color:${z.dangerColor}; border-color:${z.dangerColor}; font-size:12px;">
@@ -336,7 +350,7 @@ export class GameUI {
                 <div style="font-size:13px; color:#c8d4cb; line-height:1.5;">${z.description}</div>
                 <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-top:4px; padding-top:8px; border-top:1px solid rgba(255,255,255,0.08);">
                   <div style="font-size:12px; color:var(--pz-muted);">
-                    推荐战备：<strong style="color:#e6efe8;">${z.recommendedGear}</strong> ｜ 大红爆率：<strong style="color:var(--pz-amber);">×${z.lootMultiplier.toFixed(1)}</strong>
+                    推荐战备：<strong style="color:#e6efe8;">${z.recommendedGear}</strong> ｜ 爆率：<strong style="color:var(--pz-amber);">×${z.lootMultiplier.toFixed(1)}</strong>
                     ${z.bossType !== 'none' ? ` ｜ 首领：<strong style="color:var(--pz-red);">${z.bossNameCn}</strong>` : ''}
                   </div>
                   <button class="pz-btn ${locked ? '' : 'pz-btn-green'}" data-deploy="${z.id}" ${locked ? 'disabled' : ''} style="padding:9px 18px; font-size:13px;">
@@ -2044,6 +2058,11 @@ export class GameUI {
               <div class="bar-track"><div class="bar-fill" id="r-arm-fill" style="width:100%; background:#4ca3eb;"></div></div>
               <span id="r-arm-txt" style="width:54px; text-align:right;">65/65</span>
             </div>
+            <div class="bar-row" id="r-shd-row" style="display:none;">
+              <span style="width:42px; color:#5cf2ff;">💠 护盾</span>
+              <div class="bar-track"><div class="bar-fill" id="r-shd-fill" style="width:0%; background:#5cf2ff;"></div></div>
+              <span id="r-shd-txt" style="width:54px; text-align:right; color:#5cf2ff;">0/0</span>
+            </div>
             <div class="bar-row">
               <span style="width:42px; color:#ffd24c;">⚡ 体力</span>
               <div class="bar-track"><div class="bar-fill" id="r-stm-fill" style="width:100%; background:#e6b83c;"></div></div>
@@ -2060,6 +2079,15 @@ export class GameUI {
 
           <div class="hud-box" id="r-ext-compass" style="font-size:12px; font-weight:800; color:#4dff88; border-color:#3a7a4e;">
             🟢 撤离点指引计算中...
+          </div>
+
+          <div class="hud-box roguelike-hud-box">
+            <div id="r-event-banner" style="font-size:11px; font-weight:800; color:#ffd24c;">🎲 随机禁区事件加载中...</div>
+            <div class="bar-row" style="margin-top:4px; margin-bottom:2px;">
+              <span id="r-perk-lbl" style="font-size:10px; color:#d0a8ff; white-space:nowrap;">🧬 突变 0/6</span>
+              <div class="bar-track" style="height:6px;"><div class="bar-fill" id="r-perk-fill" style="width:0%; background:linear-gradient(90deg, #9b6bff, #5cf2ff);"></div></div>
+            </div>
+            <div id="r-perk-strip" class="perk-badge-strip"></div>
           </div>
         </div>
 
@@ -2154,7 +2182,14 @@ export class GameUI {
       radBtn: this.root.querySelector('#r-hot-rad') as HTMLElement | undefined,
       grenBtn: this.root.querySelector('#r-hot-gren') as HTMLElement,
       touchLootBtn: this.root.querySelector('#t-btn-loot') as HTMLElement | undefined,
-      modalHost: this.root.querySelector('#r-modal-host') as HTMLElement
+      modalHost: this.root.querySelector('#r-modal-host') as HTMLElement,
+      shieldRow: this.root.querySelector('#r-shd-row') as HTMLElement | undefined,
+      shieldFill: this.root.querySelector('#r-shd-fill') as HTMLElement | undefined,
+      shieldText: this.root.querySelector('#r-shd-txt') as HTMLElement | undefined,
+      eventBanner: this.root.querySelector('#r-event-banner') as HTMLElement | undefined,
+      perkBarFill: this.root.querySelector('#r-perk-fill') as HTMLElement | undefined,
+      perkBarLabel: this.root.querySelector('#r-perk-lbl') as HTMLElement | undefined,
+      perkStrip: this.root.querySelector('#r-perk-strip') as HTMLElement | undefined
     };
 
     this.root.querySelector('#r-btn-mute')?.addEventListener('click', (e) => {
@@ -2323,7 +2358,9 @@ export class GameUI {
     if (this.mode !== 'raid') return;
     const d = this.raidDom;
 
-    const modalOpen = Boolean(h.openContainer || h.bagOpen || h.bigMapOpen);
+    const modalOpen = Boolean(
+      h.pendingPerkChoices.length > 0 || h.openContainer || h.bagOpen || h.bigMapOpen
+    );
     this.canvas.classList.toggle('cursor-normal', modalOpen || this.isTouchControlsEnabled());
 
     if (d.hpFill && d.hpText) {
@@ -2336,6 +2373,35 @@ export class GameUI {
       const ar = h.armorMax > 0 ? Math.max(0, Math.min(1, h.armorDurability / h.armorMax)) : 0;
       d.armorFill.style.width = `${ar * 100}%`;
       d.armorText.textContent = h.armorMax > 0 ? `${h.armorDurability}/${h.armorMax}` : '无护甲';
+    }
+    if (d.shieldRow && d.shieldFill && d.shieldText) {
+      if (h.shieldMax > 0) {
+        d.shieldRow.style.display = 'flex';
+        d.shieldFill.style.width = `${Math.max(0, Math.min(1, h.shieldHp / h.shieldMax)) * 100}%`;
+        d.shieldText.textContent = `${h.shieldHp}/${h.shieldMax}`;
+      } else {
+        d.shieldRow.style.display = 'none';
+      }
+    }
+    if (d.eventBanner && h.activeEvent) {
+      d.eventBanner.textContent = `${h.activeEvent.icon} ${h.activeEvent.cnName} · ${h.mapArchetype}`;
+      d.eventBanner.style.color = h.activeEvent.color;
+    }
+    if (d.perkBarFill && d.perkBarLabel) {
+      const maxed = h.perksPickedCount >= 6;
+      const ratio = maxed ? 1 : Math.min(1, h.perkCharge / Math.max(1, h.perkChargeMax));
+      d.perkBarFill.style.width = `${ratio * 100}%`;
+      d.perkBarLabel.textContent = maxed
+        ? `🧬 突变已满 (${h.perksPickedCount}/6)`
+        : `🧬 突变 ${h.perksPickedCount}/6 (${Math.floor(ratio * 100)}%)`;
+    }
+    if (d.perkStrip) {
+      d.perkStrip.innerHTML = h.activePerks
+        .map(
+          (p) =>
+            `<span class="perk-mini-badge" title="${p.def.cnName}: ${p.def.summary}">${p.def.icon}${p.stacks > 1 ? `×${p.stacks}` : ''}</span>`
+        )
+        .join('');
     }
     if (d.stamFill) d.stamFill.style.width = `${h.stamina}%`;
     if (d.radText) {
@@ -2441,9 +2507,26 @@ export class GameUI {
     this.syncRaidOverlayModals(h);
   }
 
+  private detachPerkKeyHandler(): void {
+    if (this.perkKeyHandler) {
+      window.removeEventListener('keydown', this.perkKeyHandler);
+      this.perkKeyHandler = null;
+    }
+  }
+
   private syncRaidOverlayModals(h: RaidHudState): void {
     const host = this.raidDom.modalHost;
     if (!host) return;
+
+    if (h.pendingPerkChoices.length > 0) {
+      const sig = `perk:${h.perksPickedCount}:${h.pendingPerkChoices.map((p) => p.id).join(',')}`;
+      if (sig !== this.lastModalKey) {
+        this.lastModalKey = sig;
+        this.renderRoguelikePerkModal(host, h);
+      }
+      return;
+    }
+    this.detachPerkKeyHandler();
 
     if (!h.openContainer && !h.bagOpen && !h.bigMapOpen) {
       if (this.lastModalKey !== '') {
@@ -2483,6 +2566,80 @@ export class GameUI {
         this.renderBigMapModal(host);
       }
     }
+  }
+
+  private renderRoguelikePerkModal(host: HTMLElement, h: RaidHudState): void {
+    this.detachPerkKeyHandler();
+    const choices = h.pendingPerkChoices;
+    const isOpening = h.perksPickedCount === 0;
+    const ev = h.activeEvent;
+
+    host.innerHTML = `
+      <div class="raid-overlay-modal">
+        <div class="loot-window perk-modal-window">
+          <div style="text-align:center; margin-bottom:12px;">
+            <div style="font-size:12px; font-weight:800; color:${ev?.color ?? '#ffd24c'}; letter-spacing:1px;">
+              🗺️ ${h.zoneNameCn} · ${h.mapArchetype} ${ev ? `｜ ${ev.icon} ${ev.cnName}` : ''}
+            </div>
+            <h2 style="margin:6px 0 4px; font-size:21px; color:#f2f7f3;">
+              ${isOpening ? '☢️ 禁区肉鸽开局 · 选择首项战术突变' : `🧬 突变充能就绪 (${h.perksPickedCount + 1}/6) · 战术三选一`}
+            </h2>
+            <div style="font-size:12px; color:#b2c4b6;">
+              ${ev ? `${ev.description}（战斗已安全暂停，点击卡片或按键盘 1 / 2 / 3 选择）` : '战斗已安全暂停，请选择一项本局生效的肉鸽强化！'}
+            </div>
+          </div>
+
+          <div class="perk-cards-grid">
+            ${choices
+              .map((p, idx) => {
+                const rm = RARITY_META[p.rarity];
+                const curStacks = h.activePerks.find((a) => a.def.id === p.id)?.stacks ?? 0;
+                return `
+                  <button class="perk-choice-card" data-pick-perk="${p.id}" style="border-color:${rm.border}; background:${rm.bg};">
+                    <div class="perk-card-top">
+                      <span class="perk-key-pill">[${idx + 1}]</span>
+                      <span style="font-size:11px; font-weight:800; color:${rm.color};">${rm.label}</span>
+                    </div>
+                    <div class="perk-card-icon">${p.icon}</div>
+                    <div class="perk-card-title" style="color:${rm.color};">${p.cnName}</div>
+                    <div style="font-size:12px; font-weight:800; color:#ffd97a;">${p.summary}</div>
+                    <div class="perk-card-desc">${p.detail}</div>
+                    <div class="perk-card-foot">
+                      ${curStacks > 0 ? `⬆️ 叠加强化 Lv.${curStacks} → Lv.${curStacks + 1}` : `✨ 全新天赋 (上限 ${p.maxStacks} 层)`}
+                    </div>
+                  </button>
+                `;
+              })
+              .join('')}
+          </div>
+        </div>
+      </div>
+    `;
+
+    const selectChoice = (id: string) => {
+      this.detachPerkKeyHandler();
+      this.engine.chooseRoguelikePerk(id);
+    };
+
+    host.querySelectorAll('[data-pick-perk]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        selectChoice((btn as HTMLElement).dataset.pickPerk!);
+      });
+    });
+
+    this.perkKeyHandler = (e: KeyboardEvent) => {
+      if (e.key === '1' && choices[0]) {
+        e.preventDefault();
+        selectChoice(choices[0].id);
+      } else if (e.key === '2' && choices[1]) {
+        e.preventDefault();
+        selectChoice(choices[1].id);
+      } else if (e.key === '3' && choices[2]) {
+        e.preventDefault();
+        selectChoice(choices[2].id);
+      }
+    };
+    window.addEventListener('keydown', this.perkKeyHandler);
   }
 
   private renderRaidLootModal(host: HTMLElement, h: RaidHudState): void {
@@ -2708,19 +2865,24 @@ export class GameUI {
   }
 
   private renderBigMapModal(host: HTMLElement): void {
+    const info = this.engine.getMapForBigOverlay();
+    const archTitle = info.map ? ` · ${info.map.archetypeNameCn} (${info.map.width}×${info.map.height})` : '';
+
     host.innerHTML = `
       <div class="raid-overlay-modal">
-        <div class="loot-window" style="max-width:560px; text-align:center;">
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
-            <strong style="font-size:16px; color:var(--pz-green);">📟 КПК 潜行者战术全域地图</strong>
+        <div class="loot-window" style="max-width:580px; text-align:center;">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; gap:8px; flex-wrap:wrap;">
+            <strong style="font-size:15px; color:var(--pz-green);">📟 КПК 战术全域地图${archTitle}</strong>
             <button class="pz-btn pz-btn-green" id="btn-close-map">关闭地图 (M)</button>
           </div>
-          <canvas id="big-map-canvas" width="420" height="420" style="width:min(420px, 84vw); height:min(420px, 84vw); border:2px solid var(--pz-border-bright); border-radius:4px; background:#0d1410;"></canvas>
-          <div style="display:flex; justify-content:center; gap:14px; flex-wrap:wrap; font-size:12px; margin-top:10px; color:#c8d4cb;">
+          <canvas id="big-map-canvas" width="440" height="440" style="width:min(440px, 84vw); height:min(440px, 84vw); border:2px solid var(--pz-border-bright); border-radius:4px; background:#0d1410;"></canvas>
+          <div style="display:flex; justify-content:center; gap:12px; flex-wrap:wrap; font-size:11px; margin-top:10px; color:#c8d4cb;">
             <span>🔵 你的位置</span>
-            <span style="color:#4dff88;">🟢 免费装甲车/地堡撤离点</span>
-            <span style="color:#ffd24c;">🟡 付费快反撤离点(₽3000)</span>
-            <span style="color:#5cf2ff;">⚡ 移动异象巡游区</span>
+            <span style="color:#4dff88;">🟢 免费撤离点</span>
+            <span style="color:#ffd24c;">🟡 付费撤离(₽3000)</span>
+            <span style="color:#78c8ff;">🌊 河道/沼泽</span>
+            <span style="color:#c9985c;">🪵 木桥通道</span>
+            <span style="color:#5cf2ff;">⚡ 移动异象</span>
           </div>
         </div>
       </div>
@@ -2729,7 +2891,6 @@ export class GameUI {
     host.querySelector('#btn-close-map')?.addEventListener('click', () => this.engine.closeOverlays());
 
     const cvs = host.querySelector('#big-map-canvas') as HTMLCanvasElement | null;
-    const info = this.engine.getMapForBigOverlay();
     if (cvs && info.map) {
       const g = cvs.getContext('2d')!;
       const m = info.map;
@@ -2740,7 +2901,9 @@ export class GameUI {
       for (let y = 0; y < m.height; y++) {
         for (let x = 0; x < m.width; x++) {
           const t = m.tiles[y][x];
-          if (t === 'road') g.fillStyle = '#43494d';
+          if (t === 'water') g.fillStyle = '#1e4a57';
+          else if (t === 'bridge') g.fillStyle = '#a87d4b';
+          else if (t === 'road') g.fillStyle = '#43494d';
           else if (t === 'dirt') g.fillStyle = '#473c2e';
           else if (t === 'wall_brick' || t === 'wall_concrete') g.fillStyle = '#9aa89e';
           else if (t === 'floor_wood' || t === 'floor_tile') g.fillStyle = '#2d3830';
@@ -2752,12 +2915,28 @@ export class GameUI {
       for (const r of m.rooms) {
         const lx = Math.max(46, Math.min(cvs.width - 46, (r.x + r.w * 0.5) * sc));
         const ly = (r.y + r.h * 0.5) * sc + 3;
-        g.font = 'bold 9px "Segoe UI", "PingFang SC", sans-serif';
+        g.font = 'bold 8px "Segoe UI", "PingFang SC", sans-serif';
         g.textAlign = 'center';
-        g.fillStyle = 'rgba(0, 0, 0, 0.72)';
+        g.fillStyle = 'rgba(0, 0, 0, 0.78)';
         g.fillText(r.nameCn, lx + 1, ly + 1);
         g.fillStyle = r.highValue ? '#ffd24c' : '#d8e8dc';
         g.fillText(r.nameCn, lx, ly);
+      }
+
+      // Draw Special Outdoor POI Crash Sites / Convoys!
+      for (const poi of m.poiLabels) {
+        const lx = Math.max(54, Math.min(cvs.width - 54, (poi.x / TILE_SIZE) * sc));
+        const ly = Math.max(14, Math.min(cvs.height - 10, (poi.y / TILE_SIZE) * sc));
+        g.fillStyle = '#ff9d3b';
+        g.beginPath();
+        g.arc((poi.x / TILE_SIZE) * sc, (poi.y / TILE_SIZE) * sc, 4, 0, Math.PI * 2);
+        g.fill();
+        g.font = 'bold 9px "Segoe UI", "PingFang SC", sans-serif';
+        g.textAlign = 'center';
+        g.fillStyle = 'rgba(0,0,0,0.82)';
+        g.fillText(`${poi.icon}${poi.nameCn}`, lx + 1, ly - 5);
+        g.fillStyle = '#ffbe66';
+        g.fillText(`${poi.icon}${poi.nameCn}`, lx, ly - 6);
       }
 
       for (const a of m.anomalies) {

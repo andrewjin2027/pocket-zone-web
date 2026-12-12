@@ -917,3 +917,126 @@ body {
   color: #fff6d6;
   box-shadow: 0 0 14px rgba(255, 210, 76, 0.55);
 }
+
+/* ================= ROGUELIKE PERKS & EVENT UI ================= */
+.roguelike-intro-banner {
+  background: linear-gradient(90deg, rgba(64, 38, 108, 0.42), rgba(24, 52, 42, 0.72));
+  border: 1px solid rgba(155, 107, 255, 0.55);
+  border-radius: 6px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12px;
+  color: #dbe8de;
+}
+
+.roguelike-intro-banner strong {
+  color: #e2c7ff;
+  font-size: 13px;
+}
+
+.roguelike-hud-box {
+  border-color: rgba(155, 107, 255, 0.55);
+  padding: 6px 9px;
+}
+
+.perk-badge-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.perk-mini-badge {
+  background: rgba(140, 92, 245, 0.25);
+  border: 1px solid rgba(180, 148, 255, 0.6);
+  border-radius: 4px;
+  padding: 1px 5px;
+  font-size: 11px;
+  font-weight: 800;
+  color: #f0e6ff;
+  pointer-events: auto;
+}
+
+.perk-modal-window {
+  max-width: 780px;
+  border-color: #a87aff;
+  box-shadow: 0 0 36px rgba(140, 88, 255, 0.35);
+}
+
+.perk-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+@media (max-width: 700px) {
+  .perk-cards-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.perk-choice-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 8px;
+  padding: 14px 12px;
+  border-radius: 8px;
+  border: 2px solid var(--pz-border-bright);
+  cursor: pointer;
+  color: #eef5f0;
+  transition: transform 0.14s ease, box-shadow 0.14s ease;
+  font-family: inherit;
+}
+
+.perk-choice-card:hover {
+  transform: translateY(-4px);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.55);
+}
+
+.perk-card-top {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.perk-key-pill {
+  background: rgba(0, 0, 0, 0.5);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 4px;
+  padding: 2px 6px;
+  font-size: 11px;
+  font-weight: 900;
+  color: #ffd24c;
+}
+
+.perk-card-icon {
+  font-size: 36px;
+  line-height: 1.1;
+  margin-top: 2px;
+}
+
+.perk-card-title {
+  font-size: 16px;
+  font-weight: 900;
+}
+
+.perk-card-desc {
+  font-size: 12px;
+  color: #d6e2d9;
+  line-height: 1.5;
+  flex: 1;
+}
+
+.perk-card-foot {
+  width: 100%;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  font-size: 11px;
+  font-weight: 700;
+  color: #9be8ff;
+}

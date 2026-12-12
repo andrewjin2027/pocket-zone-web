@@ -10,6 +10,8 @@ import {
   ExtractionPoint,
   ItemStack,
   LootContainer,
+  MapTheme,
+  RaidEventModifier,
   RaidZoneConfig,
   TileKind
 } from '../types/game';
@@ -20,6 +22,13 @@ export interface SpawnedEnemySeed {
   y: number;
   patrolCenterX: number;
   patrolCenterY: number;
+}
+
+export interface MapPoiLabel {
+  x: number;
+  y: number;
+  nameCn: string;
+  icon: string;
 }
 
 export interface GeneratedRaidMap {
@@ -34,6 +43,8 @@ export interface GeneratedRaidMap {
   extractions: ExtractionPoint[];
   enemySeeds: SpawnedEnemySeed[];
   playerStart: { x: number; y: number };
+  archetypeNameCn: string;
+  poiLabels: MapPoiLabel[];
 }
 
 function pickWeighted<T>(entries: Array<{ item: T; weight: number }>): T {
@@ -44,6 +55,10 @@ function pickWeighted<T>(entries: Array<{ item: T; weight: number }>): T {
     if (r <= 0) return e.item;
   }
   return entries[entries.length - 1].item;
+}
+
+function randInt(min: number, max: number): number {
+  return min + Math.floor(Math.random() * (max - min + 1));
 }
 
 export function createLootWeaponWithRandomMods(weaponId: string, modChance: number, inspected = false): ItemStack {
@@ -100,7 +115,7 @@ export function rollContainerLoot(kind: ContainerKind, mult: number): ItemStack[
         { item: 'mod_supp_alpha', weight: 2.0 * mult },
         { item: 'mod_mag_drum', weight: 2.0 * mult },
         { item: 'rsh12_revolver', weight: 1.1 * mult },
-        // Rare Mythic Red ("绝密大红") Jackpots (~4% per slot on Cordon, ~7% Depot, ~10% Lab X-4!)
+        // Rare Mythic Red ("绝密大红") Jackpots
         { item: 'gold_watch', weight: 2.8 * mult },
         { item: 'gpu_card', weight: 2.2 * mult },
         { item: 'ledx_scanner', weight: 1.5 * mult },
@@ -132,7 +147,7 @@ export function rollContainerLoot(kind: ContainerKind, mult: number): ItemStack[
         { item: 'ammo_9x39', weight: 7 * mult },
         { item: 'frag_grenade', weight: 18 },
         { item: 'scrap_bolts', weight: 14 },
-        // Firearms (rarer, rewarding finds)
+        // Firearms
         { item: 'tt33_tokarev', weight: 5 },
         { item: 'aps_stechkin', weight: 3.5 },
         { item: 'pp91_kedr', weight: 5 },
@@ -202,7 +217,7 @@ export function rollContainerLoot(kind: ContainerKind, mult: number): ItemStack[
     return out;
   }
 
-  // wood_crate or corpse_bag (common wasteland supplies, no easy free GPUs)
+  // wood_crate or corpse_bag
   const count = 1 + (Math.random() < 0.62 ? 1 : 0);
   for (let i = 0; i < count; i++) {
     const id = pickWeighted([
@@ -239,6 +254,7 @@ export function isTileWalkable(t: TileKind): boolean {
     t === 'grass' ||
     t === 'dirt' ||
     t === 'road' ||
+    t === 'bridge' ||
     t === 'floor_wood' ||
     t === 'floor_tile' ||
     t === 'door_open'
@@ -259,7 +275,174 @@ export function doesTileBlockBullets(t: TileKind): boolean {
   );
 }
 
-export function generateRaidMap(zone: RaidZoneConfig): GeneratedRaidMap {
+type TerrainArchetype = 'river_bridges' | 'ring_highway' | 'urban_grid' | 'offset_crossroads';
+
+const THEME_BUILDING_POOLS: Record<MapTheme, { core: string; names: string[] }> = {
+  grassland: {
+    core: '边境军区指挥所',
+    names: [
+      '前哨守卫木屋',
+      '公路战地医务室',
+      '废弃农机库房',
+      '北侧通讯值班室',
+      '后勤弹药仓',
+      '集体农庄宿舍',
+      '林间猎人小屋',
+      '哨卡检查站',
+      '旧粮仓仓库',
+      '废弃变电站',
+      '走私客隐蔽屋',
+      '村口急救诊所',
+      '拖拉机修理棚',
+      '边防雷达小屋'
+    ]
+  },
+  swamp: {
+    core: '水闸中央泵站库',
+    names: [
+      '渔村高脚木屋',
+      '泥潭战地医务棚',
+      '走私船坞仓库',
+      '废弃水文监测站',
+      '沼泽猎人庇护所',
+      '芦苇渡口哨所',
+      '锈蚀抽水机房',
+      '教堂废墟地下室',
+      '浮桥收费亭',
+      '防洪物资囤积屋',
+      '生态考察营房',
+      '毒雾隔离帐篷区',
+      '泥地船具修配房',
+      '沼泽黑市接头屋'
+    ]
+  },
+  industrial: {
+    core: '重工主车间保险库',
+    names: [
+      '机车检修厂房',
+      '铸造分厂车间',
+      '厂区战地急救站',
+      '苏军军械保管库',
+      '铁路调度值班楼',
+      '变配电控制室',
+      '工人集体宿舍',
+      '钢铁原料仓库',
+      '装卸货台值班房',
+      '安保装甲哨卡',
+      '油料泵房库',
+      '重型机床组装间',
+      '货运集散办公楼',
+      '工业废水处理间',
+      '废料分拣站',
+      '厂长机密档案室'
+    ]
+  },
+  urban: {
+    core: '普里皮亚季黑鸦指挥部',
+    names: [
+      '列宁大道百货楼',
+      '赫鲁晓夫居民公寓',
+      '鬼城中央医院',
+      '市公安局武器库',
+      '文化宫演出大厅',
+      '红星邮政通讯楼',
+      '中学体育馆废墟',
+      '波利西亚酒店楼',
+      '市民防空掩体口',
+      '废弃超级市场',
+      '儿童乐园售票站',
+      '公交总站调度室',
+      '市政档案馆',
+      '老城药房诊所',
+      '社区供暖锅炉房',
+      '银行金库营业厅',
+      '高层住宅值班室',
+      '军管临时指挥亭'
+    ]
+  },
+  laboratory: {
+    core: 'X-4 生物核心实验机房',
+    names: [
+      '生化样本冷库',
+      '高压配电控制厅',
+      '隔离洗消医务室',
+      '军方武装警卫室',
+      '数据磁带主机房',
+      '幽能实验观测室',
+      '危化品密封仓',
+      '科研人员宿舍区',
+      '通风过滤泵站',
+      '地下通道闸口室',
+      '基因培养档案室',
+      '放射性废物处理间',
+      '后勤装备补给库',
+      '应急发电室',
+      '安防监控中控台',
+      '特勤小队整备间'
+    ]
+  },
+  sarcophagus: {
+    core: '4号机组石棺核心控制室',
+    names: [
+      '核燃料转运厅',
+      '主循环冷却泵房',
+      '防辐射急救清洗站',
+      '石棺重甲警卫室',
+      '涡轮发电机大厅',
+      '石墨残骸封存库',
+      '应急硼酸注入室',
+      '军用外骨骼整备库',
+      '辐射监测总控台',
+      '重混凝土防爆掩体',
+      '高压输电切换站',
+      '地下电缆管廊入口',
+      '机密黑匣子档案库',
+      '核电站消防值班楼',
+      '绝密武器试验室',
+      '冷却塔检修房',
+      '特战清道夫营房',
+      '石棺外围观察哨'
+    ]
+  }
+};
+
+function pickArchetype(theme: MapTheme): { kind: TerrainArchetype; nameCn: string } {
+  const weights: Record<MapTheme, Array<{ item: { kind: TerrainArchetype; nameCn: string }; weight: number }>> = {
+    grassland: [
+      { item: { kind: 'river_bridges', nameCn: '河道断桥防线' }, weight: 38 },
+      { item: { kind: 'offset_crossroads', nameCn: '边境十字要道' }, weight: 34 },
+      { item: { kind: 'ring_highway', nameCn: '环形战备公路' }, weight: 28 }
+    ],
+    swamp: [
+      { item: { kind: 'river_bridges', nameCn: '毒沼水道迷宫' }, weight: 65 },
+      { item: { kind: 'ring_highway', nameCn: '环沼堤坝公路' }, weight: 20 },
+      { item: { kind: 'offset_crossroads', nameCn: '沼泽木桥岔路' }, weight: 15 }
+    ],
+    industrial: [
+      { item: { kind: 'ring_highway', nameCn: '环形厂区干道' }, weight: 40 },
+      { item: { kind: 'urban_grid', nameCn: '重工棋盘车间' }, weight: 35 },
+      { item: { kind: 'river_bridges', nameCn: '运河工业码头' }, weight: 25 }
+    ],
+    urban: [
+      { item: { kind: 'urban_grid', nameCn: '鬼城街区棋盘' }, weight: 58 },
+      { item: { kind: 'ring_highway', nameCn: '城市环线大道' }, weight: 24 },
+      { item: { kind: 'river_bridges', nameCn: '河滨鬼城街区' }, weight: 18 }
+    ],
+    laboratory: [
+      { item: { kind: 'urban_grid', nameCn: '地下实验区网格' }, weight: 46 },
+      { item: { kind: 'ring_highway', nameCn: '环形隔离走廊' }, weight: 38 },
+      { item: { kind: 'offset_crossroads', nameCn: '十字封锁区' }, weight: 16 }
+    ],
+    sarcophagus: [
+      { item: { kind: 'river_bridges', nameCn: '冷却水渠防线' }, weight: 40 },
+      { item: { kind: 'urban_grid', nameCn: '核电厂区网格' }, weight: 35 },
+      { item: { kind: 'ring_highway', nameCn: '石棺外环防线' }, weight: 25 }
+    ]
+  };
+  return pickWeighted(weights[theme]);
+}
+
+export function generateRaidMap(zone: RaidZoneConfig, eventMod?: RaidEventModifier): GeneratedRaidMap {
   const S = zone.mapSizeTiles;
   const tiles: TileKind[][] = [];
   const variants: number[][] = [];
@@ -287,180 +470,388 @@ export function generateRaidMap(zone: RaidZoneConfig): GeneratedRaidMap {
     }
   }
 
-  // 2. Main Soviet asphalt crossroads & dirt shoulders
-  const midX = Math.floor(S * 0.5);
-  const midY = Math.floor(S * 0.52);
-  for (let x = 2; x < S - 2; x++) {
-    for (let dy = -1; dy <= 1; dy++) {
-      tiles[midY + dy][x] = 'road';
-      variants[midY + dy][x] = dy === 0 && x % 3 === 0 ? 0 : 1;
-    }
-  }
-  for (let y = 2; y < S - 2; y++) {
-    for (let dx = -1; dx <= 1; dx++) {
-      tiles[y][midX + dx] = 'road';
-      variants[y][midX + dx] = dx === 0 && y % 3 === 0 ? 0 : 2;
-    }
-  }
+  // 2. Randomized Spawn Corner & Distant Extractions!
+  type CornerKey = 'SW' | 'SE' | 'NW' | 'NE';
+  const corners: Record<CornerKey, { tx: number; ty: number; nameCn: string; ruTag: string }> = {
+    SW: { tx: 7, ty: S - 8, nameCn: '西南哨卡撤离点', ruTag: 'ЮГО-ЗАПАД БТР' },
+    SE: { tx: S - 8, ty: S - 8, nameCn: '东南林道撤离点', ruTag: 'ЮГО-ВОСТОК ВЫХОД' },
+    NW: { tx: 7, ty: 7, nameCn: '西北地堡撤离点', ruTag: 'БУНКЕР СЕВЕР' },
+    NE: { tx: S - 8, ty: 7, nameCn: '东北装甲撤离点', ruTag: 'ЭВАКУАЦИЯ БТР-80' }
+  };
+  const oppositeMap: Record<CornerKey, { free1: CornerKey; free2: CornerKey; paid: CornerKey }> = {
+    SW: { free1: 'NE', free2: 'NW', paid: 'SE' },
+    SE: { free1: 'NW', free2: 'NE', paid: 'SW' },
+    NW: { free1: 'SE', free2: 'NE', paid: 'SW' },
+    NE: { free1: 'SW', free2: 'NW', paid: 'SE' }
+  };
+  const allCornerKeys: CornerKey[] = ['SW', 'SE', 'NW', 'NE'];
+  const spawnKey = allCornerKeys[Math.floor(Math.random() * allCornerKeys.length)];
+  const spawnC = corners[spawnKey];
+  const extPlan = oppositeMap[spawnKey];
 
-  // Diagonal dirt trail connecting SW player spawn to main road & NE extraction
-  const startTileX = 6;
-  const startTileY = S - 7;
-  for (let x = startTileX; x <= midX; x++) {
-    tiles[startTileY][x] = 'dirt';
-    tiles[startTileY - 1][x] = 'dirt';
-  }
-  for (let y = midY; y <= startTileY; y++) {
-    tiles[y][startTileX + 4] = 'dirt';
-    tiles[y][startTileX + 5] = 'dirt';
-  }
+  const startTileX = spawnC.tx;
+  const startTileY = spawnC.ty;
+  const playerStart = {
+    x: (startTileX + 0.5) * TILE_SIZE,
+    y: (startTileY + 0.5) * TILE_SIZE
+  };
 
-  // 3. Place 8 structured non-overlapping compound buildings across the 4 quadrants + Core Boss Building!
-  const rooms: BuildingRoom[] = [];
-  const doorClearTiles = new Set<string>();
-  const keyTile = (tx: number, ty: number) => `${tx},${ty}`;
+  const extFree1 = corners[extPlan.free1];
+  const extFree2 = corners[extPlan.free2];
+  const extPaid = corners[extPlan.paid];
 
-  const buildingTemplates: Array<{
-    nameCn: string;
-    qx: number;
-    qy: number;
-    w: number;
-    h: number;
-    highValue: boolean;
-    concrete: boolean;
-  }> = [
-    // Central High-Value Core Facility (right near crossroads!)
+  const extractions: ExtractionPoint[] = [
     {
-      nameCn: zone.theme === 'laboratory' ? 'X-4 核心实验机房' : '军区指挥部保险库',
-      qx: midX + 4,
-      qy: midY - 11,
-      w: 10,
-      h: 9,
-      highValue: true,
-      concrete: true
-    },
-    // SW Quadrant (Beginner friendly buildings near spawn)
-    {
-      nameCn: '前哨守卫木屋',
-      qx: 7,
-      qy: midY + 5,
-      w: 8,
-      h: 7,
-      highValue: false,
-      concrete: false
+      id: `ext_free1_${extPlan.free1}`,
+      nameCn: extFree1.nameCn,
+      ruTag: extFree1.ruTag,
+      x: (extFree1.tx + 0.5) * TILE_SIZE,
+      y: (extFree1.ty + 0.5) * TILE_SIZE,
+      radius: 76,
+      costRubles: 0
     },
     {
-      nameCn: '公路战地医务室',
-      qx: midX - 11,
-      qy: midY + 5,
-      w: 8,
-      h: 7,
-      highValue: false,
-      concrete: zone.theme !== 'grassland'
-    },
-    // NW Quadrant
-    {
-      nameCn: '废弃农机库房',
-      qx: 7,
-      qy: 7,
-      w: 9,
-      h: 8,
-      highValue: false,
-      concrete: false
+      id: `ext_free2_${extPlan.free2}`,
+      nameCn: extFree2.nameCn,
+      ruTag: extFree2.ruTag,
+      x: (extFree2.tx + 0.5) * TILE_SIZE,
+      y: (extFree2.ty + 0.5) * TILE_SIZE,
+      radius: 74,
+      costRubles: 0
     },
     {
-      nameCn: '北西通讯值班室',
-      qx: midX - 11,
-      qy: 10,
-      w: 8,
-      h: 7,
-      highValue: true,
-      concrete: true
-    },
-    // SE Quadrant
-    {
-      nameCn: '东侧后勤军火库',
-      qx: midX + 6,
-      qy: midY + 5,
-      w: 9,
-      h: 8,
-      highValue: true,
-      concrete: true
-    },
-    {
-      nameCn: '废弃集体宿舍',
-      qx: S - 15,
-      qy: midY + 7,
-      w: 8,
-      h: 8,
-      highValue: false,
-      concrete: false
-    },
-    // NE Quadrant (Near main extraction)
-    {
-      nameCn: '北东装甲哨卡站',
-      qx: S - 17,
-      qy: 13,
-      w: 9,
-      h: 7,
-      highValue: false,
-      concrete: true
+      id: `ext_paid_${extPlan.paid}`,
+      nameCn: '黑市快反车紧急撤离',
+      ruTag: 'ПЛАТНЫЙ ВЫХОД',
+      x: (extPaid.tx + 0.5) * TILE_SIZE,
+      y: (extPaid.ty + 0.5) * TILE_SIZE,
+      radius: 72,
+      costRubles: 3000
     }
   ];
 
+  const setTileSafe = (tx: number, ty: number, kind: TileKind, v?: number) => {
+    if (tx >= 2 && tx < S - 2 && ty >= 2 && ty < S - 2) {
+      tiles[ty][tx] = kind;
+      if (v !== undefined) variants[ty][tx] = v;
+    }
+  };
+
+  const carveRoadH = (y: number, x0 = 2, x1 = S - 3) => {
+    for (let x = x0; x <= x1; x++) {
+      for (let dy = -1; dy <= 1; dy++) {
+        setTileSafe(x, y + dy, 'road', dy === 0 && x % 3 === 0 ? 0 : 1);
+      }
+    }
+  };
+
+  const carveRoadV = (x: number, y0 = 2, y1 = S - 3) => {
+    for (let y = y0; y <= y1; y++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        setTileSafe(x + dx, y, 'road', dx === 0 && y % 3 === 0 ? 0 : 2);
+      }
+    }
+  };
+
+  const carveDirtLine = (x0: number, y0: number, x1: number, y1: number) => {
+    let cx = x0;
+    let cy = y0;
+    let guard = 0;
+    while ((cx !== x1 || cy !== y1) && guard++ < S * 4) {
+      for (let ox = 0; ox <= 1; ox++) {
+        for (let oy = 0; oy <= 1; oy++) {
+          const nx = cx + ox;
+          const ny = cy + oy;
+          if (nx >= 2 && nx < S - 2 && ny >= 2 && ny < S - 2) {
+            if (tiles[ny][nx] === 'water') tiles[ny][nx] = 'bridge';
+            else if (tiles[ny][nx] === 'grass') tiles[ny][nx] = 'dirt';
+          }
+        }
+      }
+      if (cx !== x1 && (cy === y1 || Math.random() < 0.55)) {
+        cx += cx < x1 ? 1 : -1;
+      } else if (cy !== y1) {
+        cy += cy < y1 ? 1 : -1;
+      }
+    }
+  };
+
+  // 3. Roll Procedural Terrain & Road Archetype!
+  const archetype = pickArchetype(zone.theme);
+  const midX = Math.floor(S * 0.5) + randInt(-6, 6);
+  const midY = Math.floor(S * 0.5) + randInt(-6, 6);
+
+  if (archetype.kind === 'ring_highway') {
+    const m = Math.floor(S * 0.23);
+    carveRoadH(m, m, S - 1 - m);
+    carveRoadH(S - 1 - m, m, S - 1 - m);
+    carveRoadV(m, m, S - 1 - m);
+    carveRoadV(S - 1 - m, m, S - 1 - m);
+    // Four radial spokes outward
+    carveRoadH(midY, 2, m);
+    carveRoadH(midY, S - 1 - m, S - 3);
+    carveRoadV(midX, 2, m);
+    carveRoadV(midX, S - 1 - m, S - 3);
+    // Dirt trails inside ring
+    carveDirtLine(m + 2, midY, S - 2 - m, midY);
+  } else if (archetype.kind === 'urban_grid') {
+    const r1 = Math.floor(S * 0.33) + randInt(-2, 2);
+    const r2 = Math.floor(S * 0.67) + randInt(-2, 2);
+    const c1 = Math.floor(S * 0.33) + randInt(-2, 2);
+    const c2 = Math.floor(S * 0.67) + randInt(-2, 2);
+    carveRoadH(r1);
+    carveRoadH(r2);
+    carveRoadV(c1);
+    carveRoadV(c2);
+  } else if (archetype.kind === 'river_bridges') {
+    const horizontalRiver = Math.random() < 0.55;
+    const riverBase = Math.floor(S * 0.5) + randInt(-5, 5);
+    const waveAmp = randInt(3, 5);
+    const waveFreq = 0.08 + Math.random() * 0.04;
+    const wavePhase = Math.random() * Math.PI * 2;
+    const riverHalfW = zone.theme === 'swamp' ? 2 : 1; // 3 to 5 tiles wide!
+
+    if (horizontalRiver) {
+      for (let x = 2; x < S - 2; x++) {
+        const cy = Math.round(riverBase + Math.sin(x * waveFreq + wavePhase) * waveAmp);
+        for (let dy = -riverHalfW; dy <= riverHalfW + 1; dy++) {
+          setTileSafe(x, cy + dy, 'water');
+        }
+      }
+      // 3-4 sturdy timber bridges spanning the river + vertical connecting roads!
+      const bridgeXs = [
+        Math.floor(S * 0.2),
+        Math.floor(S * 0.44),
+        Math.floor(S * 0.66),
+        Math.floor(S * 0.84)
+      ];
+      for (const bx of bridgeXs) {
+        const cy = Math.round(riverBase + Math.sin(bx * waveFreq + wavePhase) * waveAmp);
+        for (let y = cy - riverHalfW - 3; y <= cy + riverHalfW + 4; y++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            const tx = bx + dx;
+            if (tx >= 2 && tx < S - 2 && y >= 2 && y < S - 2) {
+              tiles[y][tx] = tiles[y][tx] === 'water' ? 'bridge' : 'dirt';
+            }
+          }
+        }
+      }
+      carveRoadH(Math.floor(S * 0.22));
+      carveRoadH(Math.floor(S * 0.78));
+    } else {
+      for (let y = 2; y < S - 2; y++) {
+        const cx = Math.round(riverBase + Math.sin(y * waveFreq + wavePhase) * waveAmp);
+        for (let dx = -riverHalfW; dx <= riverHalfW + 1; dx++) {
+          setTileSafe(cx + dx, y, 'water');
+        }
+      }
+      const bridgeYs = [
+        Math.floor(S * 0.2),
+        Math.floor(S * 0.44),
+        Math.floor(S * 0.66),
+        Math.floor(S * 0.84)
+      ];
+      for (const by of bridgeYs) {
+        const cx = Math.round(riverBase + Math.sin(by * waveFreq + wavePhase) * waveAmp);
+        for (let x = cx - riverHalfW - 3; x <= cx + riverHalfW + 4; x++) {
+          for (let dy = -1; dy <= 1; dy++) {
+            const ty = by + dy;
+            if (x >= 2 && x < S - 2 && ty >= 2 && ty < S - 2) {
+              tiles[ty][x] = tiles[ty][x] === 'water' ? 'bridge' : 'dirt';
+            }
+          }
+        }
+      }
+      carveRoadV(Math.floor(S * 0.22));
+      carveRoadV(Math.floor(S * 0.78));
+    }
+  } else {
+    // offset_crossroads
+    carveRoadH(midY);
+    carveRoadV(midX);
+    carveDirtLine(startTileX, startTileY, midX, midY);
+    carveDirtLine(midX, midY, extFree1.tx, extFree1.ty);
+  }
+
+  // Extra scenic marsh ponds for Swamp (or 1-2 ponds for Grassland / Sarcophagus cooling pools)
+  const pondCount = zone.theme === 'swamp' ? 7 : zone.theme === 'grassland' || zone.theme === 'sarcophagus' ? 2 : 0;
+  for (let p = 0; p < pondCount; p++) {
+    const px = randInt(12, S - 13);
+    const py = randInt(12, S - 13);
+    if (Math.hypot(px - startTileX, py - startTileY) < 12) continue;
+    if (extractions.some((e) => Math.hypot(px - e.x / TILE_SIZE, py - e.y / TILE_SIZE) < 12)) continue;
+    const rad = randInt(2, 4);
+    for (let dy = -rad; dy <= rad; dy++) {
+      for (let dx = -rad; dx <= rad; dx++) {
+        if (dx * dx + dy * dy <= rad * rad + (Math.random() < 0.35 ? 1 : -1)) {
+          const tx = px + dx;
+          const ty = py + dy;
+          if (tx >= 4 && tx < S - 4 && ty >= 4 && ty < S - 4 && tiles[ty][tx] === 'grass') {
+            tiles[ty][tx] = 'water';
+          }
+        }
+      }
+    }
+  }
+
+  // Connect spawn & extractions cleanly to dirt shoulders
+  const clearPad = (cx: number, cy: number, r: number) => {
+    for (let dy = -r; dy <= r; dy++) {
+      for (let dx = -r; dx <= r; dx++) {
+        setTileSafe(cx + dx, cy + dy, 'dirt');
+      }
+    }
+  };
+  clearPad(startTileX, startTileY, 3);
+  for (const ext of extractions) {
+    clearPad(Math.floor(ext.x / TILE_SIZE), Math.floor(ext.y / TILE_SIZE), 3);
+  }
+
+  // 4. Dynamic Procedural Building Placement (11 to 18 buildings, with multi-room interiors!)
+  const rooms: BuildingRoom[] = [];
   const containers: LootContainer[] = [];
+  const poiLabels: MapPoiLabel[] = [];
+  const doorClearTiles = new Set<string>();
+  const buildingDoorCoords: Array<{ x: number; y: number }> = [];
+  const keyTile = (tx: number, ty: number) => `${tx},${ty}`;
   let containerSeq = 1;
-  const maxSafes = zone.id === 'cordon' ? 1 : zone.id === 'depot' ? 2 : 3;
+
+  const pool = THEME_BUILDING_POOLS[zone.theme];
+  const shuffledNames = [...pool.names].sort(() => Math.random() - 0.5);
+  const totalLootMult = zone.lootMultiplier * (eventMod?.lootMultBonus ?? 1);
+  const targetSafes = zone.safeCount + (eventMod?.extraSafes ?? 0);
   let placedSafes = 0;
 
-  for (const tpl of buildingTemplates) {
-    const bx = Math.max(4, Math.min(S - tpl.w - 5, tpl.qx));
-    const by = Math.max(4, Math.min(S - tpl.h - 5, tpl.qy));
-    // Verify no overlap with existing rooms (+2 tile margin) or central roads
-    const overlapsExisting = rooms.some(
-      (r) =>
-        bx < r.x + r.w + 3 &&
-        bx + tpl.w + 3 > r.x &&
-        by < r.y + r.h + 3 &&
-        by + tpl.h + 3 > r.y
-    );
-    if (overlapsExisting) continue;
+  const canPlaceBuildingRect = (bx: number, by: number, bw: number, bh: number): boolean => {
+    if (bx < 4 || by < 4 || bx + bw > S - 5 || by + bh > S - 5) return false;
+    // Stay away from spawn & extraction pads
+    const cx = bx + bw * 0.5;
+    const cy = by + bh * 0.5;
+    if (Math.hypot(cx - startTileX, cy - startTileY) < 10) return false;
+    if (extractions.some((e) => Math.hypot(cx - e.x / TILE_SIZE, cy - e.y / TILE_SIZE) < 10)) return false;
 
+    // Never overlap existing buildings (+3 tile street alley margin)
+    for (const r of rooms) {
+      if (bx < r.x + r.w + 3 && bx + bw + 3 > r.x && by < r.y + r.h + 3 && by + bh + 3 > r.y) {
+        return false;
+      }
+    }
+
+    // Never overwrite water, bridges, or main asphalt roads (allow dirt/grass only)
+    for (let ty = by - 1; ty <= by + bh; ty++) {
+      for (let tx = bx - 1; tx <= bx + bw; tx++) {
+        const t = tiles[ty]?.[tx];
+        if (!t || t === 'water' || t === 'bridge' || t === 'road' || t === 'wall_concrete' || t === 'fence') {
+          return false;
+        }
+      }
+    }
+    return true;
+  };
+
+  const buildRoomAt = (
+    bx: number,
+    by: number,
+    bw: number,
+    bh: number,
+    nameCn: string,
+    highValue: boolean,
+    concrete: boolean
+  ) => {
     const roomId = rooms.length;
-    const wallKind: TileKind = tpl.concrete || zone.theme === 'laboratory' ? 'wall_concrete' : 'wall_brick';
-    const floorKind: TileKind = tpl.concrete || zone.theme === 'laboratory' ? 'floor_tile' : 'floor_wood';
+    const wallKind: TileKind = concrete || zone.theme === 'laboratory' || zone.theme === 'sarcophagus'
+      ? 'wall_concrete'
+      : 'wall_brick';
+    const floorKind: TileKind = concrete || zone.theme === 'laboratory' || zone.theme === 'sarcophagus'
+      ? 'floor_tile'
+      : 'floor_wood';
 
     const room: BuildingRoom = {
       id: roomId,
-      nameCn: tpl.nameCn,
+      nameCn,
       x: bx,
       y: by,
-      w: tpl.w,
-      h: tpl.h,
-      roofColor: tpl.highValue ? '#3a2c2b' : tpl.concrete ? '#363d42' : '#45352a',
-      highValue: tpl.highValue
+      w: bw,
+      h: bh,
+      roofColor: highValue
+        ? '#3d2a2b'
+        : zone.theme === 'sarcophagus'
+          ? '#323036'
+          : zone.theme === 'swamp'
+            ? '#383d30'
+            : concrete
+              ? '#363d42'
+              : '#45352a',
+      highValue
     };
     rooms.push(room);
 
-    for (let ty = by; ty < by + tpl.h; ty++) {
-      for (let tx = bx; tx < bx + tpl.w; tx++) {
+    for (let ty = by; ty < by + bh; ty++) {
+      for (let tx = bx; tx < bx + bw; tx++) {
         roomIds[ty][tx] = roomId;
-        const isBorder = tx === bx || tx === bx + tpl.w - 1 || ty === by || ty === by + tpl.h - 1;
+        const isBorder = tx === bx || tx === bx + bw - 1 || ty === by || ty === by + bh - 1;
         tiles[ty][tx] = isBorder ? wallKind : floorKind;
       }
     }
 
-    // Carve 2 doors on opposite walls facing roads (South/North & West/East)
-    const door1X = bx + Math.floor(tpl.w / 2);
-    const door1Y = by < midY ? by + tpl.h - 1 : by;
-    const door2X = bx < midX ? bx + tpl.w - 1 : bx;
-    const door2Y = by + Math.floor(tpl.h / 2);
+    // Optional interior partition wall with doorway for large buildings (true multi-room exploration!)
+    let splitAxis: 'none' | 'v' | 'h' = 'none';
+    let splitPos = -1;
+    if (bw >= 11 && Math.random() < 0.72) {
+      splitAxis = 'v';
+      splitPos = bx + Math.floor(bw * 0.5);
+      const innerDoorY = by + randInt(2, bh - 3);
+      for (let ty = by + 1; ty < by + bh - 1; ty++) {
+        tiles[ty][splitPos] = ty === innerDoorY ? 'door_closed' : wallKind;
+      }
+      for (let oy = -1; oy <= 1; oy++) {
+        for (let ox = -1; ox <= 1; ox++) {
+          doorClearTiles.add(keyTile(splitPos + ox, innerDoorY + oy));
+        }
+      }
+    } else if (bh >= 9 && Math.random() < 0.65) {
+      splitAxis = 'h';
+      splitPos = by + Math.floor(bh * 0.5);
+      const innerDoorX = bx + randInt(2, bw - 3);
+      for (let tx = bx + 1; tx < bx + bw - 1; tx++) {
+        tiles[splitPos][tx] = tx === innerDoorX ? 'door_closed' : wallKind;
+      }
+      for (let oy = -1; oy <= 1; oy++) {
+        for (let ox = -1; ox <= 1; ox++) {
+          doorClearTiles.add(keyTile(innerDoorX + ox, splitPos + oy));
+        }
+      }
+    }
 
-    for (const [dx, dy] of [
-      [door1X, door1Y],
-      [door2X, door2Y]
-    ]) {
+    // Carve 2 exterior doors (3 for big Core Facility) avoiding interior partition wall ends!
+    const pickClearDoorX = () => {
+      for (let t = 0; t < 10; t++) {
+        const cand = bx + randInt(2, bw - 3);
+        if (splitAxis === 'v' && Math.abs(cand - splitPos) <= 1) continue;
+        return cand;
+      }
+      return bx + 2;
+    };
+    const pickClearDoorY = () => {
+      for (let t = 0; t < 10; t++) {
+        const cand = by + randInt(2, bh - 3);
+        if (splitAxis === 'h' && Math.abs(cand - splitPos) <= 1) continue;
+        return cand;
+      }
+      return by + 2;
+    };
+
+    const doorList: Array<[number, number]> = [
+      [pickClearDoorX(), by + bh - 1], // South door
+      [Math.random() < 0.5 ? bx : bx + bw - 1, pickClearDoorY()] // West or East door
+    ];
+    if (highValue || Math.random() < 0.45) {
+      doorList.push([pickClearDoorX(), by]); // North door
+    }
+
+    for (const [dx, dy] of doorList) {
       tiles[dy][dx] = 'door_closed';
+      buildingDoorCoords.push({ x: dx, y: dy });
       for (let oy = -2; oy <= 2; oy++) {
         for (let ox = -2; ox <= 2; ox++) {
           doorClearTiles.add(keyTile(dx + ox, dy + oy));
@@ -468,156 +859,388 @@ export function generateRaidMap(zone: RaidZoneConfig): GeneratedRaidMap {
       }
     }
 
-    // Place 1-2 indoor furniture tables along inner corners (never blocking doors!)
-    for (const [fx, fy] of [
+    // Place 1-2 indoor furniture tables along inner corners (never blocking doors or walls)
+    const furnCandidates: Array<[number, number]> = [
       [bx + 1, by + 1],
-      [bx + tpl.w - 2, by + tpl.h - 2]
-    ]) {
-      if (!doorClearTiles.has(keyTile(fx, fy))) {
+      [bx + bw - 2, by + bh - 2],
+      [bx + bw - 2, by + 1]
+    ];
+    let placedFurn = 0;
+    for (const [fx, fy] of furnCandidates) {
+      if (placedFurn >= 2) break;
+      if (tiles[fy][fx] === floorKind && !doorClearTiles.has(keyTile(fx, fy))) {
         tiles[fy][fx] = 'furniture';
+        placedFurn++;
       }
     }
 
-    // Place 2-3 high-reward Loot Containers inside each building!
-    const candSpots: Array<[number, number]> = [
-      [bx + 2, by + 2],
-      [bx + tpl.w - 3, by + 2],
-      [bx + 2, by + tpl.h - 3],
-      [bx + tpl.w - 3, by + tpl.h - 3]
-    ];
+    // Collect valid floor tiles inside the room for Loot Containers!
+    const validFloorSpots: Array<[number, number]> = [];
+    for (let ty = by + 1; ty < by + bh - 1; ty++) {
+      for (let tx = bx + 1; tx < bx + bw - 1; tx++) {
+        if (tiles[ty][tx] === floorKind && !doorClearTiles.has(keyTile(tx, ty))) {
+          validFloorSpots.push([tx, ty]);
+        }
+      }
+    }
+    if (validFloorSpots.length === 0) {
+      validFloorSpots.push([bx + 2, by + 2]);
+    }
+    validFloorSpots.sort(() => Math.random() - 0.5);
 
-    const canHaveSafe = tpl.highValue && placedSafes < maxSafes;
+    const canHaveSafe = highValue && placedSafes < targetSafes;
     if (canHaveSafe) placedSafes += 1;
+
     const boxKinds: ContainerKind[] = canHaveSafe
       ? ['iron_safe', 'military_box', 'med_cabinet']
-      : tpl.highValue
-        ? ['military_box', 'wood_crate']
-        : tpl.nameCn.includes('医')
+      : highValue
+        ? ['military_box', 'military_box', 'wood_crate']
+        : nameCn.includes('医') || nameCn.includes('急救') || nameCn.includes('药')
           ? ['med_cabinet', 'wood_crate']
-          : ['military_box', 'wood_crate'];
+          : Math.random() < 0.55
+            ? ['military_box', 'wood_crate']
+            : ['wood_crate', 'wood_crate'];
 
-    boxKinds.forEach((cKind, idx) => {
-      const spot = candSpots[idx % candSpots.length];
-      const cx = (spot[0] + 0.5) * TILE_SIZE;
-      const cy = (spot[1] + 0.5) * TILE_SIZE;
-      const nameMap: Record<ContainerKind, string> = {
-        iron_safe: '机密铁皮保险箱',
-        military_box: '苏军制式军火箱',
-        med_cabinet: '战地医疗急救柜',
-        wood_crate: '废土物资木箱',
-        corpse_bag: '潜行者遗落背包',
-        artifact_pod: '禁区异象神器核'
-      };
+    const nameMap: Record<ContainerKind, string> = {
+      iron_safe: '机密铁皮保险箱',
+      military_box: '苏军制式军火箱',
+      med_cabinet: '战地医疗急救柜',
+      wood_crate: '废土物资木箱',
+      corpse_bag: '潜行者遗落背包',
+      artifact_pod: '禁区异象神器核'
+    };
+
+    const usedSpots: Array<[number, number]> = [];
+    boxKinds.forEach((cKind) => {
+      const spot =
+        validFloorSpots.find(
+          (cand) => !usedSpots.some((u) => Math.hypot(u[0] - cand[0], u[1] - cand[1]) < 2.2)
+        ) || validFloorSpots[0];
+      usedSpots.push(spot);
       containers.push({
         id: `cnt_${containerSeq++}`,
         kind: cKind,
         nameCn: nameMap[cKind],
-        x: cx,
-        y: cy,
-        items: rollContainerLoot(cKind, zone.lootMultiplier * (tpl.highValue ? 1.35 : 1.0)),
+        x: (spot[0] + 0.5) * TILE_SIZE,
+        y: (spot[1] + 0.5) * TILE_SIZE,
+        items: rollContainerLoot(cKind, totalLootMult * (highValue ? 1.3 : 1.0)),
         openedOnce: false
       });
     });
-  }
-
-  // 4. Add tactical sandbag cover clusters along crossroads & outdoor supply crates
-  for (const [sx, sy] of [
-    [midX - 4, midY - 3],
-    [midX + 3, midY + 3],
-    [midX - 14, midY - 2],
-    [midX + 14, midY + 2]
-  ]) {
-    if (sx > 4 && sx < S - 5 && sy > 4 && sy < S - 5 && roomIds[sy][sx] === -1 && !doorClearTiles.has(keyTile(sx, sy))) {
-      tiles[sy][sx] = 'sandbag';
-      if (roomIds[sy][sx + 1] === -1 && !doorClearTiles.has(keyTile(sx + 1, sy))) {
-        tiles[sy][sx + 1] = 'sandbag';
-      }
-      const crateTy = sy + (sy < midY ? -1 : 1);
-      if (isTileWalkable(tiles[crateTy]?.[sx]) && roomIds[crateTy]?.[sx] === -1) {
-        containers.push({
-          id: `cnt_${containerSeq++}`,
-          kind: Math.random() < 0.5 ? 'military_box' : 'wood_crate',
-          nameCn: '哨卡掩体补给箱',
-          x: (sx + 0.5) * TILE_SIZE,
-          y: (crateTy + 0.5) * TILE_SIZE,
-          items: rollContainerLoot('military_box', zone.lootMultiplier),
-          openedOnce: false
-        });
-      }
-    }
-  }
-
-  const playerStart = {
-    x: (startTileX + 0.5) * TILE_SIZE,
-    y: (startTileY + 0.5) * TILE_SIZE
   };
 
-  // 5. Extraction Points (2 Free Far Diagonal Extracts + 1 Mid-Map Paid Fast Extract!)
-  const extractions: ExtractionPoint[] = [
-    {
-      id: 'ext_btr_ne',
-      nameCn: '北东装甲车撤离点',
-      ruTag: 'ЭВАКУАЦИЯ БТР-80',
-      x: (S - 6.5) * TILE_SIZE,
-      y: 6.5 * TILE_SIZE,
-      radius: 76,
-      costRubles: 0
-    },
-    {
-      id: 'ext_bunker_nw',
-      nameCn: '北西林间地堡撤离点',
-      ruTag: 'БУНКЕР СЕВЕР',
-      x: 6.5 * TILE_SIZE,
-      y: 5.5 * TILE_SIZE,
-      radius: 74,
-      costRubles: 0
-    },
-    {
-      id: 'ext_paid_se',
-      nameCn: '黑市快反车紧急撤离',
-      ruTag: 'ПЛАТНЫЙ ВЫХОД',
-      x: (S - 6.5) * TILE_SIZE,
-      y: (midY + 1.5) * TILE_SIZE,
-      radius: 72,
-      costRubles: 3000
+  // 4A. Place Core High-Value Boss/Vault Facility near central zone!
+  let corePlaced = false;
+  for (let tries = 0; tries < 220 && !corePlaced; tries++) {
+    const bw = randInt(11, 13);
+    const bh = randInt(9, 10);
+    const bx = Math.floor(S * 0.5) + randInt(-16, 16) - Math.floor(bw * 0.5);
+    const by = Math.floor(S * 0.5) + randInt(-16, 16) - Math.floor(bh * 0.5);
+    if (Math.hypot(bx + bw * 0.5 - startTileX, by + bh * 0.5 - startTileY) < 20) continue;
+    if (canPlaceBuildingRect(bx, by, bw, bh)) {
+      buildRoomAt(bx, by, bw, bh, pool.core, true, true);
+      corePlaced = true;
     }
-  ];
+  }
+  // Fallback core placement anywhere valid if central band was full of river/roads
+  if (!corePlaced) {
+    for (let tries = 0; tries < 300 && !corePlaced; tries++) {
+      const bw = 10;
+      const bh = 8;
+      const bx = randInt(8, S - bw - 8);
+      const by = randInt(8, S - bh - 8);
+      if (canPlaceBuildingRect(bx, by, bw, bh)) {
+        buildRoomAt(bx, by, bw, bh, pool.core, true, true);
+        corePlaced = true;
+      }
+    }
+  }
 
-  // Clear tiles inside extraction zones so BTR is always cleanly accessible!
-  for (const ext of extractions) {
-    const etx = Math.floor(ext.x / TILE_SIZE);
-    const ety = Math.floor(ext.y / TILE_SIZE);
-    for (let dy = -2; dy <= 2; dy++) {
-      for (let dx = -2; dx <= 2; dx++) {
-        const tx = etx + dx;
-        const ty = ety + dy;
-        if (tx >= 2 && tx < S - 2 && ty >= 2 && ty < S - 2 && roomIds[ty][tx] === -1) {
-          tiles[ty][tx] = 'dirt';
+  // 4B. Place Remaining Dynamic Procedural Buildings across the map!
+  const targetBldgs = zone.buildingCount;
+  let nameCursor = 0;
+  for (let tries = 0; tries < 1400 && rooms.length < targetBldgs; tries++) {
+    const isHigh = rooms.length <= targetSafes + 1 || (rooms.length % 4 === 0);
+    const bw = isHigh ? randInt(9, 12) : randInt(7, 10);
+    const bh = isHigh ? randInt(8, 10) : randInt(6, 9);
+    const bx = randInt(5, S - bw - 6);
+    const by = randInt(5, S - bh - 6);
+
+    if (!canPlaceBuildingRect(bx, by, bw, bh)) continue;
+
+    const bName = shuffledNames[nameCursor % shuffledNames.length];
+    nameCursor++;
+    const concrete =
+      isHigh ||
+      zone.theme === 'urban' ||
+      zone.theme === 'industrial' ||
+      zone.theme === 'laboratory' ||
+      zone.theme === 'sarcophagus' ||
+      Math.random() < 0.35;
+
+    buildRoomAt(bx, by, bw, bh, bName, isHigh, concrete);
+  }
+
+  // Guarantee minimum Safe count even if lucky RNG placed fewer highValue buildings
+  if (placedSafes < targetSafes && rooms.length > 0) {
+    for (const r of rooms) {
+      if (placedSafes >= targetSafes) break;
+      const alreadyHasSafe = containers.some(
+        (c) =>
+          c.kind === 'iron_safe' &&
+          c.x >= r.x * TILE_SIZE &&
+          c.x <= (r.x + r.w) * TILE_SIZE &&
+          c.y >= r.y * TILE_SIZE &&
+          c.y <= (r.y + r.h) * TILE_SIZE
+      );
+      if (alreadyHasSafe) continue;
+      // Find a walkable floor spot inside room
+      for (let ty = r.y + 1; ty < r.y + r.h - 1; ty++) {
+        let placedHere = false;
+        for (let tx = r.x + 1; tx < r.x + r.w - 1; tx++) {
+          if (
+            (tiles[ty][tx] === 'floor_tile' || tiles[ty][tx] === 'floor_wood') &&
+            !doorClearTiles.has(keyTile(tx, ty))
+          ) {
+            containers.push({
+              id: `cnt_${containerSeq++}`,
+              kind: 'iron_safe',
+              nameCn: '机密铁皮保险箱',
+              x: (tx + 0.5) * TILE_SIZE,
+              y: (ty + 0.5) * TILE_SIZE,
+              items: rollContainerLoot('iron_safe', totalLootMult * 1.25),
+              openedOnce: false
+            });
+            r.highValue = true;
+            placedSafes++;
+            placedHere = true;
+            break;
+          }
+        }
+        if (placedHere) break;
+      }
+    }
+  }
+
+  // 5. Random Special Outdoor Roguelike POI Landmarks (Crashed Mi-8 / Military Convoy / Stalker Camp!)
+  const poiDefs = [
+    { nameCn: '坠毁米-8 直升机残骸', icon: '🚁', kind1: 'military_box' as ContainerKind, kind2: 'med_cabinet' as ContainerKind },
+    { nameCn: '翻覆军火运输车队', icon: '🚚', kind1: 'military_box' as ContainerKind, kind2: 'military_box' as ContainerKind },
+    { nameCn: '潜行者荒野秘密营地', icon: '⛺', kind1: 'wood_crate' as ContainerKind, kind2: 'med_cabinet' as ContainerKind },
+    { nameCn: '废弃信号塔空投点', icon: '📡', kind1: 'military_box' as ContainerKind, kind2: 'wood_crate' as ContainerKind }
+  ].sort(() => Math.random() - 0.5);
+
+  const poiCount = eventMod?.id === 'ev_convoy_wreck' ? 3 : 2;
+  const poiGuardCenters: Array<{ x: number; y: number }> = [];
+
+  for (let p = 0; p < poiCount; p++) {
+    const def = poiDefs[p % poiDefs.length];
+    for (let tries = 0; tries < 180; tries++) {
+      const px = randInt(9, S - 10);
+      const py = randInt(9, S - 10);
+      if (Math.hypot(px - startTileX, py - startTileY) < 16) continue;
+      if (extractions.some((e) => Math.hypot(px - e.x / TILE_SIZE, py - e.y / TILE_SIZE) < 12)) continue;
+      if (poiLabels.some((l) => Math.hypot(px - l.x / TILE_SIZE, py - l.y / TILE_SIZE) < 18)) continue;
+
+      let areaClear = true;
+      for (let dy = -3; dy <= 3 && areaClear; dy++) {
+        for (let dx = -3; dx <= 3 && areaClear; dx++) {
+          const t = tiles[py + dy]?.[px + dx];
+          if (
+            roomIds[py + dy]?.[px + dx] !== -1 ||
+            (t !== 'grass' && t !== 'dirt' && t !== 'road') ||
+            doorClearTiles.has(keyTile(px + dx, py + dy))
+          ) {
+            areaClear = false;
+          }
+        }
+      }
+      if (!areaClear) continue;
+
+      // Carve dirt clearing + sandbag barricade + 2-3 high-value crates!
+      for (let dy = -2; dy <= 2; dy++) {
+        for (let dx = -2; dx <= 2; dx++) {
+          if (tiles[py + dy][px + dx] === 'grass') tiles[py + dy][px + dx] = 'dirt';
+        }
+      }
+      tiles[py - 2][px - 1] = 'sandbag';
+      tiles[py - 2][px] = 'sandbag';
+      tiles[py + 2][px] = 'sandbag';
+      tiles[py + 2][px + 1] = 'sandbag';
+
+      containers.push({
+        id: `cnt_${containerSeq++}`,
+        kind: def.kind1,
+        nameCn: `${def.icon} ${def.nameCn}补给箱`,
+        x: (px - 0.5) * TILE_SIZE,
+        y: (py + 0.5) * TILE_SIZE,
+        items: rollContainerLoot(def.kind1, totalLootMult * 1.35),
+        openedOnce: false
+      });
+      containers.push({
+        id: `cnt_${containerSeq++}`,
+        kind: eventMod?.id === 'ev_convoy_wreck' && p === 0 ? 'iron_safe' : def.kind2,
+        nameCn:
+          eventMod?.id === 'ev_convoy_wreck' && p === 0
+            ? '🚚 车队军用保险箱'
+            : `${def.icon} 遗落战术补给`,
+        x: (px + 1.5) * TILE_SIZE,
+        y: (py + 0.5) * TILE_SIZE,
+        items: rollContainerLoot(
+          eventMod?.id === 'ev_convoy_wreck' && p === 0 ? 'iron_safe' : def.kind2,
+          totalLootMult * 1.3
+        ),
+        openedOnce: false
+      });
+
+      const wx = (px + 0.5) * TILE_SIZE;
+      const wy = (py + 0.5) * TILE_SIZE;
+      poiLabels.push({ x: wx, y: wy, nameCn: def.nameCn, icon: def.icon });
+      poiGuardCenters.push({ x: wx, y: wy });
+      break;
+    }
+  }
+
+  // 6. Scatter Tactical Outdoor Sandbag Bunkers along roadsides (5 clusters)
+  let sandbagClusters = 0;
+  for (let tries = 0; tries < 200 && sandbagClusters < 5; tries++) {
+    const sx = randInt(8, S - 9);
+    const sy = randInt(8, S - 9);
+    if (roomIds[sy][sx] !== -1 || roomIds[sy][sx + 1] !== -1) continue;
+    if (tiles[sy][sx] !== 'grass' && tiles[sy][sx] !== 'dirt') continue;
+    if (tiles[sy][sx + 1] !== 'grass' && tiles[sy][sx + 1] !== 'dirt') continue;
+    if (doorClearTiles.has(keyTile(sx, sy)) || doorClearTiles.has(keyTile(sx + 1, sy))) continue;
+    if (Math.hypot(sx - startTileX, sy - startTileY) < 10) continue;
+
+    tiles[sy][sx] = 'sandbag';
+    tiles[sy][sx + 1] = 'sandbag';
+    if (isTileWalkable(tiles[sy + 1]?.[sx]) && roomIds[sy + 1]?.[sx] === -1) {
+      containers.push({
+        id: `cnt_${containerSeq++}`,
+        kind: Math.random() < 0.5 ? 'military_box' : 'wood_crate',
+        nameCn: '哨卡掩体补给箱',
+        x: (sx + 0.5) * TILE_SIZE,
+        y: (sy + 1.5) * TILE_SIZE,
+        items: rollContainerLoot('military_box', totalLootMult),
+        openedOnce: false
+      });
+    }
+    sandbagClusters++;
+  }
+
+  // 7. BFS Flood-Fill Connectivity Guarantee!
+  // Guarantees 100% reachability from playerStart to every Extraction Point AND every Building Entrance!
+  const isPassableForBfs = (tx: number, ty: number): boolean => {
+    if (tx < 2 || ty < 2 || tx >= S - 2 || ty >= S - 2) return false;
+    const t = tiles[ty][tx];
+    return isTileWalkable(t) || t === 'door_closed';
+  };
+
+  const runBfs = (): Set<number> => {
+    const visited = new Set<number>();
+    const queue: Array<[number, number]> = [[startTileX, startTileY]];
+    visited.add(startTileY * S + startTileX);
+    let head = 0;
+    const dirs = [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1]
+    ];
+    while (head < queue.length) {
+      const [cx, cy] = queue[head++];
+      for (const [dx, dy] of dirs) {
+        const nx = cx + dx;
+        const ny = cy + dy;
+        const idx = ny * S + nx;
+        if (!visited.has(idx) && isPassableForBfs(nx, ny)) {
+          visited.add(idx);
+          queue.push([nx, ny]);
         }
       }
     }
+    return visited;
+  };
+
+  let reachable = runBfs();
+  const mustReachTargets: Array<{ x: number; y: number }> = [
+    ...extractions.map((e) => ({ x: Math.floor(e.x / TILE_SIZE), y: Math.floor(e.y / TILE_SIZE) })),
+    ...buildingDoorCoords
+  ];
+
+  const carveBridgeOrPathToVisited = (tx0: number, ty0: number, visited: Set<number>) => {
+    // Find nearest visited tile to (tx0, ty0)
+    let bestX = startTileX;
+    let bestY = startTileY;
+    let bestDist = Infinity;
+    for (const idx of visited) {
+      const vx = idx % S;
+      const vy = Math.floor(idx / S);
+      const d = Math.abs(vx - tx0) + Math.abs(vy - ty0);
+      if (d < bestDist) {
+        bestDist = d;
+        bestX = vx;
+        bestY = vy;
+      }
+    }
+    let cx = tx0;
+    let cy = ty0;
+    let guard = 0;
+    while ((cx !== bestX || cy !== bestY) && guard++ < S * 3) {
+      for (const [ox, oy] of [
+        [0, 0],
+        [1, 0],
+        [0, 1]
+      ]) {
+        const nx = cx + ox;
+        const ny = cy + oy;
+        if (nx >= 2 && nx < S - 2 && ny >= 2 && ny < S - 2 && roomIds[ny][nx] === -1) {
+          if (tiles[ny][nx] === 'water') {
+            tiles[ny][nx] = 'bridge';
+          } else if (!isPassableForBfs(nx, ny)) {
+            tiles[ny][nx] = 'dirt';
+          }
+        }
+      }
+      if (cx !== bestX) cx += cx < bestX ? 1 : -1;
+      else if (cy !== bestY) cy += cy < bestY ? 1 : -1;
+    }
+  };
+
+  let carvedAny = false;
+  for (const tgt of mustReachTargets) {
+    if (!reachable.has(tgt.y * S + tgt.x)) {
+      carveBridgeOrPathToVisited(tgt.x, tgt.y, reachable);
+      reachable = runBfs();
+      carvedAny = true;
+    }
+  }
+  if (carvedAny) {
+    reachable = runBfs();
   }
 
-  // 6. Place Rare Roaming/Moving S.T.A.L.K.E.R. Anomalies + Glowing Artifact Pods!
+  // 8. Place Roaming S.T.A.L.K.E.R. Anomalies + Glowing Artifact Pods!
   const anomalies: AnomalyZone[] = [];
   const anomalyKinds: AnomalyKind[] = ['electro', 'acid', 'vortex'];
+  const targetAnomalies = Math.max(2, zone.anomalyCount + (eventMod?.extraAnomalies ?? 0));
   let placedAnom = 0;
-  for (let tries = 0; tries < 300 && placedAnom < zone.anomalyCount; tries++) {
-    const tx = 6 + Math.floor(Math.random() * (S - 12));
-    const ty = 6 + Math.floor(Math.random() * (S - 12));
+  for (let tries = 0; tries < 450 && placedAnom < targetAnomalies; tries++) {
+    const tx = randInt(6, S - 7);
+    const ty = randInt(6, S - 7);
+    if (!reachable.has(ty * S + tx)) continue;
     if (roomIds[ty][tx] !== -1) continue;
     if (tiles[ty][tx] !== 'grass' && tiles[ty][tx] !== 'dirt') continue;
     if (doorClearTiles.has(keyTile(tx, ty))) continue;
 
     const wx = (tx + 0.5) * TILE_SIZE;
     const wy = (ty + 0.5) * TILE_SIZE;
-    if (Math.hypot(wx - playerStart.x, wy - playerStart.y) < 460) continue;
+    if (Math.hypot(wx - playerStart.x, wy - playerStart.y) < 480) continue;
     if (extractions.some((e) => Math.hypot(wx - e.x, wy - e.y) < 280)) continue;
-    if (anomalies.some((a) => Math.hypot(wx - a.x, wy - a.y) < 360)) continue;
+    if (anomalies.some((a) => Math.hypot(wx - a.x, wy - a.y) < 340)) continue;
 
     const kind = anomalyKinds[placedAnom % anomalyKinds.length];
     const dirAng = Math.random() * Math.PI * 2;
-    const speed = 38 + Math.random() * 12;
+    const speed = 38 + Math.random() * 14;
     anomalies.push({
       id: `anom_${placedAnom}`,
       kind,
@@ -627,7 +1250,7 @@ export function generateRaidMap(zone: RaidZoneConfig): GeneratedRaidMap {
       originY: wy,
       vx: Math.cos(dirAng) * speed,
       vy: Math.sin(dirAng) * speed,
-      roamRadius: 165 + Math.random() * 45,
+      roamRadius: 175 + Math.random() * 55,
       speed,
       radius: 38,
       disabledTimer: 0,
@@ -642,53 +1265,80 @@ export function generateRaidMap(zone: RaidZoneConfig): GeneratedRaidMap {
       nameCn: '异象神器结晶核',
       x: wx,
       y: wy,
-      items: rollContainerLoot('artifact_pod', zone.lootMultiplier),
+      items: rollContainerLoot('artifact_pod', totalLootMult),
       openedOnce: false
     });
     placedAnom += 1;
   }
 
-  // 7. Spawn Zombies, Mutant Blind-Hounds, Armed Scav Bandits & Core Zone Boss!
+  // 9. Spawn Zombies, Mutant Blind-Hounds, Armed Scav Bandits & Zone Boss!
   const enemySeeds: SpawnedEnemySeed[] = [];
   const findEnemySpot = (minDistFromStart: number, preferIndoors = false): { x: number; y: number } => {
-    for (let attempt = 0; attempt < 150; attempt++) {
-      const tx = 4 + Math.floor(Math.random() * (S - 8));
-      const ty = 4 + Math.floor(Math.random() * (S - 8));
-      if (!isTileWalkable(tiles[ty][tx])) continue;
-      if (preferIndoors && roomIds[ty][tx] === -1 && attempt < 90) continue;
-      if (!preferIndoors && roomIds[ty][tx] !== -1 && attempt < 70) continue;
+    for (let attempt = 0; attempt < 220; attempt++) {
+      const tx = randInt(4, S - 5);
+      const ty = randInt(4, S - 5);
+      if (!reachable.has(ty * S + tx)) continue;
+      if (!isTileWalkable(tiles[ty][tx]) || tiles[ty][tx] === 'bridge') continue;
+      if (preferIndoors && roomIds[ty][tx] === -1 && attempt < 120) continue;
+      if (!preferIndoors && roomIds[ty][tx] !== -1 && attempt < 90) continue;
       const wx = (tx + 0.5) * TILE_SIZE;
       const wy = (ty + 0.5) * TILE_SIZE;
       if (Math.hypot(wx - playerStart.x, wy - playerStart.y) < minDistFromStart) continue;
-      if (anomalies.some((a) => Math.hypot(wx - a.x, wy - a.y) < a.radius + 25)) continue;
+      if (anomalies.some((a) => Math.hypot(wx - a.x, wy - a.y) < a.radius + 32)) continue;
       return { x: wx, y: wy };
     }
-    return { x: midX * TILE_SIZE, y: midY * TILE_SIZE };
+    return { x: (S * 0.5) * TILE_SIZE, y: (S * 0.5) * TILE_SIZE };
   };
 
   for (let i = 0; i < zone.zombieCount; i++) {
-    const pt = findEnemySpot(380, i % 4 === 0);
+    const pt = findEnemySpot(400, i % 3 === 0);
     const kind: EnemyKind =
       zone.id !== 'cordon' && i % 4 === 0 ? 'armored_zombie' : 'zombie';
     enemySeeds.push({ kind, x: pt.x, y: pt.y, patrolCenterX: pt.x, patrolCenterY: pt.y });
   }
 
-  for (let i = 0; i < zone.houndCount; i++) {
+  const totalHounds = zone.houndCount + (eventMod?.extraHounds ?? 0);
+  for (let i = 0; i < totalHounds; i++) {
     const pt = findEnemySpot(440, false);
     enemySeeds.push({ kind: 'fast_hound', x: pt.x, y: pt.y, patrolCenterX: pt.x, patrolCenterY: pt.y });
   }
 
-  for (let i = 0; i < zone.banditCount; i++) {
+  const totalBandits = zone.banditCount + (eventMod?.extraBandits ?? 0);
+  for (let i = 0; i < totalBandits; i++) {
     const pt = findEnemySpot(500, i % 2 === 0);
     enemySeeds.push({ kind: 'bandit', x: pt.x, y: pt.y, patrolCenterX: pt.x, patrolCenterY: pt.y });
   }
 
+  // Add 1-2 POI Guards around special outdoor crash sites/convoys!
+  for (const center of poiGuardCenters) {
+    const gKind: EnemyKind = Math.random() < 0.65 ? 'bandit' : 'armored_zombie';
+    enemySeeds.push({
+      kind: gKind,
+      x: center.x + 48,
+      y: center.y - 32,
+      patrolCenterX: center.x,
+      patrolCenterY: center.y
+    });
+  }
+
+  // Zone Boss inside Core Facility (rooms[0]) on a verified walkable floor tile!
   if (zone.bossType !== 'none' && rooms.length > 0) {
     const coreRoom = rooms[0];
-    const bx = (coreRoom.x + coreRoom.w * 0.5) * TILE_SIZE;
-    const by = (coreRoom.y + coreRoom.h * 0.5) * TILE_SIZE;
+    let bx = (coreRoom.x + coreRoom.w * 0.5) * TILE_SIZE;
+    let by = (coreRoom.y + coreRoom.h * 0.5) * TILE_SIZE;
+    // Ensure boss doesn't spawn inside an interior partition wall or furniture!
+    outer: for (let ty = coreRoom.y + 2; ty < coreRoom.y + coreRoom.h - 2; ty++) {
+      for (let tx = coreRoom.x + 2; tx < coreRoom.x + coreRoom.w - 2; tx++) {
+        if (tiles[ty][tx] === 'floor_tile' || tiles[ty][tx] === 'floor_wood') {
+          bx = (tx + 0.5) * TILE_SIZE;
+          by = (ty + 0.5) * TILE_SIZE;
+          break outer;
+        }
+      }
+    }
+    const bossKind: EnemyKind = zone.bossType === 'warlord' ? 'boss_warlord' : 'boss_butcher';
     enemySeeds.push({
-      kind: 'boss_butcher',
+      kind: bossKind,
       x: bx,
       y: by,
       patrolCenterX: bx,
@@ -707,6 +1357,8 @@ export function generateRaidMap(zone: RaidZoneConfig): GeneratedRaidMap {
     anomalies,
     extractions,
     enemySeeds,
-    playerStart
+    playerStart,
+    archetypeNameCn: archetype.nameCn,
+    poiLabels
   };
 }

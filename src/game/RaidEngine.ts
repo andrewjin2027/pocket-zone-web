@@ -27,6 +27,7 @@ import {
   tryStoreInList
 } from '../core/SaveManager';
 import { ITEMS, QUESTS, RARITY_META } from '../data/items';
+import { RAID_EVENT_MODIFIERS, ROGUELIKE_PERKS, rollRoguelikePerkChoices } from '../data/roguelike';
 import {
   GeneratedRaidMap,
   createLootWeaponWithRandomMods,
@@ -43,8 +44,10 @@ import {
   ItemStack,
   LootContainer,
   PlayerSave,
+  RaidEventModifier,
   RaidSummary,
-  RaidZoneConfig
+  RaidZoneConfig,
+  RoguelikePerkDef
 } from '../types/game';
 
 interface ActiveEnemy {
@@ -72,6 +75,8 @@ interface ActiveEnemy {
   patrolX: number;
   patrolY: number;
   groanTimer: number;
+  slowTimer: number;
+  burstLeft: number;
 }
 
 interface Bullet {
@@ -183,6 +188,16 @@ export interface RaidHudState {
   bigMapOpen: boolean;
   toasts: string[];
   nearestExtractInfo: { name: string; distMeters: number; angle: number } | null;
+  zoneNameCn: string;
+  mapArchetype: string;
+  activeEvent: RaidEventModifier | null;
+  activePerks: Array<{ def: RoguelikePerkDef; stacks: number }>;
+  perkCharge: number;
+  perkChargeMax: number;
+  perksPickedCount: number;
+  pendingPerkChoices: RoguelikePerkDef[];
+  shieldHp: number;
+  shieldMax: number;
 }
 
 export class RaidEngine {
@@ -252,6 +267,17 @@ export class RaidEngine {
   private bagOpen = false;
   private bigMapOpen = false;
 
+  // Roguelike per-raid state
+  private activeEvent: RaidEventModifier | null = null;
+  private perkStacks: Record<string, number> = {};
+  private perkCharge = 0;
+  private perkChargeMax = 100;
+  private perksPickedCount = 0;
+  private readonly MAX_RAID_PERKS = 6;
+  private pendingPerkChoices: RoguelikePerkDef[] = [];
+  private shieldHp = 0;
+  private shieldRegenTimer = 0;
+
   // Extraction state
   private activeExtract: ExtractionPoint | null = null;
   private extractTimer = 0;
@@ -302,9 +328,20 @@ export class RaidEngine {
 
   public startRaid(zone: RaidZoneConfig): void {
     this.zone = zone;
-    this.map = generateRaidMap(zone);
+    this.activeEvent =
+      RAID_EVENT_MODIFIERS[Math.floor(Math.random() * RAID_EVENT_MODIFIERS.length)];
+    this.map = generateRaidMap(zone, this.activeEvent);
     this.exploredTiles = new Uint8Array(this.map.width * this.map.height);
     this.roomRoofAlpha = this.map.rooms.map(() => 1.0);
+
+    // Reset Roguelike run state & roll opening 3-choose-1 perk!
+    this.perkStacks = {};
+    this.perkCharge = 0;
+    this.perkChargeMax = 100;
+    this.perksPickedCount = 0;
+    this.shieldHp = 0;
+    this.shieldRegenTimer = 0;
+    this.pendingPerkChoices = rollRoguelikePerkChoices(this.perkStacks, 3);
 
     this.px = this.map.playerStart.x;
     this.py = this.map.playerStart.y;
@@ -356,7 +393,9 @@ export class RaidEngine {
     this.save.raidsPlayed += 1;
     persistSave(this.save);
 
-    this.pushToast(`📡 进入禁区：${zone.cnName} — 搜刮高价值物资并前往撤离点！`);
+    this.pushToast(
+      `📡 进入【${zone.cnName} · ${this.map.archetypeNameCn}】| ${this.activeEvent.icon} ${this.activeEvent.cnName}`
+    );
     this.sound.startAmbient();
     this.running = true;
     this.input.setActive(true);
@@ -592,17 +631,81 @@ export class RaidEngine {
     });
   }
 
+  public chooseRoguelikePerk(perkId: string): void {
+    const picked = this.pendingPerkChoices.find((p) => p.id === perkId);
+    if (!picked) return;
+    this.perkStacks[perkId] = (this.perkStacks[perkId] ?? 0) + 1;
+    this.perksPickedCount += 1;
+    this.pendingPerkChoices = [];
+    this.sound.playQuestComplete();
+
+    // Instant on-pick triggers
+    if (perkId === 'perk_reactive_shield') {
+      this.shieldHp = this.getShieldMax();
+      this.shieldRegenTimer = 0;
+    } else if (perkId === 'perk_anomaly_attune') {
+      this.radiation = Math.max(0, this.radiation - 35);
+    } else if (perkId === 'perk_demo_expert') {
+      const nadeStack = createItemStack('frag_grenade', 2, true);
+      if (!tryStoreInList(this.save.pocketSlots, 4, nadeStack)) {
+        tryStoreInList(this.save.backpackItems, getBackpackSlotCapacity(this.save), nadeStack);
+      }
+    } else if (perkId === 'perk_golden_eye' && this.map && this.zone) {
+      const bonusMult = this.zone.lootMultiplier * (this.activeEvent?.lootMultBonus ?? 1) * 1.15;
+      for (const c of this.map.containers) {
+        if (!c.openedOnce && (c.kind === 'iron_safe' || c.kind === 'military_box')) {
+          const extra = rollContainerLoot(c.kind, bonusMult);
+          if (extra.length > 0) c.items.push(extra[0]);
+        }
+      }
+    }
+
+    this.pushToast(`⚡ 激活肉鸽天赋：【${picked.icon} ${picked.cnName}】(${picked.summary})`);
+  }
+
+  private perkCount(id: string): number {
+    return this.perkStacks[id] ?? 0;
+  }
+
+  private getShieldMax(): number {
+    return this.perkCount('perk_reactive_shield') * 28;
+  }
+
+  private addPerkCharge(amount: number): void {
+    if (this.perksPickedCount >= this.MAX_RAID_PERKS) return;
+    if (this.pendingPerkChoices.length > 0) return;
+    this.perkCharge += amount;
+    if (this.perkCharge >= this.perkChargeMax) {
+      this.perkCharge = 0;
+      this.perkChargeMax += 45;
+      this.pendingPerkChoices = rollRoguelikePerkChoices(this.perkStacks, 3);
+      if (this.pendingPerkChoices.length > 0) {
+        this.openContainer = null;
+        this.bagOpen = false;
+        this.bigMapOpen = false;
+        this.sound.playQuestComplete();
+        this.pushToast('☢️ 肉鸽突变充能已满！请选择 1 项局内战术强化！');
+      }
+    }
+  }
+
   private spawnInitialEnemies(): void {
-    if (!this.map) return;
+    if (!this.map || !this.zone) return;
+    const isCnpp = this.zone.id === 'cnpp';
+    const isLab = this.zone.id === 'lab_x4';
+    const spdMult = this.activeEvent?.id === 'ev_blood_moon' ? 1.1 : 1.0;
+    const dmgMult = this.activeEvent?.id === 'ev_blood_moon' ? 1.15 : 1.0;
+
     const statsTable: Record<
       EnemyKind,
       { hp: number; speed: number; dmg: number; range: number }
     > = {
       zombie: { hp: 68, speed: 66, dmg: 16, range: 28 },
-      armored_zombie: { hp: 125, speed: 58, dmg: 22, range: 29 },
+      armored_zombie: { hp: 128, speed: 58, dmg: 22, range: 29 },
       fast_hound: { hp: 52, speed: 128, dmg: 14, range: 26 },
-      bandit: { hp: 95, speed: 82, dmg: 14, range: 290 },
-      boss_butcher: { hp: 520, speed: 78, dmg: 34, range: 38 }
+      bandit: { hp: 96, speed: 82, dmg: 14, range: 290 },
+      boss_butcher: { hp: isLab ? 620 : 520, speed: 78, dmg: 34, range: 38 },
+      boss_warlord: { hp: isCnpp ? 780 : 640, speed: 86, dmg: isCnpp ? 20 : 17, range: 325 }
     };
 
     for (const seed of this.map.enemySeeds) {
@@ -617,8 +720,8 @@ export class RaidEngine {
         angle: Math.random() * Math.PI * 2,
         hp: st.hp,
         maxHp: st.hp,
-        speed: st.speed,
-        damage: st.dmg,
+        speed: Math.round(st.speed * spdMult),
+        damage: Math.round(st.dmg * dmgMult),
         attackRange: st.range,
         attackCooldown: 0.55 + Math.random() * 0.6,
         aimWindupTimer: 0,
@@ -631,7 +734,9 @@ export class RaidEngine {
         targetY: seed.y,
         patrolX: seed.patrolCenterX,
         patrolY: seed.patrolCenterY,
-        groanTimer: 2 + Math.random() * 5
+        groanTimer: 2 + Math.random() * 5,
+        slowTimer: 0,
+        burstLeft: 0
       });
     }
   }
@@ -656,12 +761,29 @@ export class RaidEngine {
     if (!this.map || !this.zone) return;
     const inp = this.input.poll();
 
+    // Pause combat & raid timer safely while the player picks a Roguelike 3-Choose-1 Perk!
+    if (this.pendingPerkChoices.length > 0) {
+      this.emitHudSnapshot(null, -1, 0);
+      return;
+    }
+
     this.elapsed += dt;
     this.raidTimeLeft -= dt;
     if (this.raidTimeLeft <= 0) {
       this.raidTimeLeft = 0;
       this.handlePlayerDeath('禁区风暴降临，超出撤离时限（MIA）');
       return;
+    }
+
+    // Reactive Kinetic Shield regen (Roguelike Perk)
+    const maxShield = this.getShieldMax();
+    if (maxShield > 0 && this.shieldHp < maxShield) {
+      this.shieldRegenTimer += dt;
+      if (this.shieldRegenTimer >= 13) {
+        this.shieldHp = maxShield;
+        this.shieldRegenTimer = 0;
+        this.spawnFloatingPopup(this.px, this.py - 24, `🛡️ 护盾充能 +${maxShield}`, '#5cf2ff');
+      }
     }
 
     for (let i = this.toasts.length - 1; i >= 0; i--) {
@@ -716,7 +838,10 @@ export class RaidEngine {
         if (searchingIdx !== -1) {
           const targetStack = this.openContainer.items[searchingIdx];
           const def = ITEMS[targetStack.itemId];
-          const needSec = def ? def.searchSec : 0.4;
+          const searchSpeedMult =
+            Math.pow(0.72, this.perkCount('perk_fast_hands')) *
+            Math.pow(0.65, this.perkCount('perk_golden_eye'));
+          const needSec = Math.max(0.08, (def ? def.searchSec : 0.4) * searchSpeedMult);
           const prevTick = Math.floor(this.searchProgressTimer * 4);
           this.searchProgressTimer += dt;
           if (Math.floor(this.searchProgressTimer * 4) !== prevTick) {
@@ -746,8 +871,10 @@ export class RaidEngine {
     }
     this.radiation = Math.max(0, Math.min(100, this.radiation + artBonuses.radPerSec * dt));
 
-    // Ambient radiation in Lab X-4 or right at the edge of active anomalies (no wide invisible rad aura!)
-    let envRadRate = this.zone.id === 'lab_x4' ? 0.48 : 0;
+    // Ambient radiation in high-tier zones, Rad Fog event, or right at the edge of active anomalies
+    let envRadRate =
+      (this.zone.id === 'cnpp' ? 0.55 : this.zone.id === 'lab_x4' ? 0.45 : this.zone.id === 'swamp' ? 0.14 : 0) +
+      (this.activeEvent?.ambientRadBonus ?? 0);
     for (const anom of this.map.anomalies) {
       if (anom.disabledTimer > 0) continue;
       const d = Math.hypot(anom.x - this.px, anom.y - this.py);
@@ -758,7 +885,8 @@ export class RaidEngine {
     if (envRadRate > 0) {
       const armorDef = this.save.loadout.armor ? ITEMS[this.save.loadout.armor.itemId]?.armor : undefined;
       const radProt = armorDef ? armorDef.radProtection : 0;
-      this.radiation = Math.min(100, this.radiation + envRadRate * (1 - radProt) * dt);
+      const perkRadMult = Math.pow(0.55, this.perkCount('perk_anomaly_attune'));
+      this.radiation = Math.min(100, this.radiation + envRadRate * (1 - radProt) * perkRadMult * dt);
       this.geigerTimer -= dt * (1 + envRadRate * 0.8);
       if (this.geigerTimer <= 0) {
         this.sound.playGeigerClick();
@@ -851,15 +979,18 @@ export class RaidEngine {
       curWeight > maxWeight ? Math.max(0.52, 1 - (curWeight - maxWeight) * 0.03) : 1.0;
 
     const isMoving = Math.hypot(inp.moveX, inp.moveY) > 0.05;
+    const ghostStacks = this.perkCount('perk_ghost_step');
     const wantsSprint = inp.sprint && isMoving && this.stamina > 6 && this.medTimer <= 0;
     if (wantsSprint) {
-      this.stamina = Math.max(0, this.stamina - 22 * dt);
+      const drainRate = 22 * Math.pow(0.65, ghostStacks);
+      this.stamina = Math.max(0, this.stamina - drainRate * dt);
     } else {
       this.stamina = Math.min(100, this.stamina + 18 * dt);
     }
 
     const weaponMobility = activeEff ? activeEff.moveSpeedMult : 1.0;
-    const baseSpeed = 148 * weaponMobility * (1 + artBonuses.speedBonus) * overWeightPenalty;
+    const baseSpeed =
+      148 * weaponMobility * (1 + artBonuses.speedBonus + ghostStacks * 0.12) * overWeightPenalty;
     const moveSpeed = (wantsSprint ? baseSpeed * 1.38 : this.medTimer > 0 ? baseSpeed * 0.65 : baseSpeed);
 
     if (isMoving) {
@@ -894,12 +1025,16 @@ export class RaidEngine {
       } else if (nearbyAction?.type === 'door') {
         this.toggleDoorTile(nearbyAction.tx, nearbyAction.ty);
       } else if (nearbyAction?.type === 'container') {
+        const wasFresh = !nearbyAction.container.openedOnce;
         this.openContainer = nearbyAction.container;
         this.openContainer.openedOnce = true;
         this.searchProgressTimer = 0;
         this.bagOpen = false;
         this.bigMapOpen = false;
         this.sound.playUiClick();
+        if (wasFresh && nearbyAction.container.items.length > 0) {
+          this.addPerkCharge(nearbyAction.container.kind === 'iron_safe' ? 28 : 14);
+        }
       }
     }
 
@@ -956,8 +1091,10 @@ export class RaidEngine {
       this.pushToast(`⚠️ 没有剩余的 ${eff.caliber} 弹药了！`);
       return;
     }
-    this.reloadDuration = eff.reloadTime;
-    this.reloadTimer = eff.reloadTime;
+    const fastHands = this.perkCount('perk_fast_hands');
+    const adjReload = Math.max(0.45, eff.reloadTime * Math.pow(0.76, fastHands));
+    this.reloadDuration = adjReload;
+    this.reloadTimer = adjReload;
     this.sound.playReload(eff.soundKind);
   }
 
@@ -972,8 +1109,22 @@ export class RaidEngine {
       return;
     }
 
-    st.mag = curMag - 1;
-    this.fireCooldown = eff.fireRate;
+    const saverStacks = this.perkCount('perk_ammo_saver');
+    const freeShotChance = saverStacks >= 2 ? 0.44 : saverStacks === 1 ? 0.25 : 0;
+    if (Math.random() >= freeShotChance) {
+      st.mag = curMag - 1;
+    }
+
+    const rapidStacks = this.perkCount('perk_rapid_fire');
+    const hollowStacks = this.perkCount('perk_hollow_point');
+    const apStacks = this.perkCount('perk_ap_rounds');
+    const berserkStacks = this.perkCount('perk_berserker');
+    const missingHpRatio = Math.max(0, 1 - this.hp / Math.max(1, this.maxHp));
+    const dmgMult = (1 + hollowStacks * 0.16) * (1 + berserkStacks * 0.45 * missingHpRatio);
+    const effRange = eff.rangePx * (1 + apStacks * 0.18);
+    const effSpread = eff.spreadDeg * Math.pow(0.88, rapidStacks);
+
+    this.fireCooldown = Math.max(0.055, eff.fireRate * Math.pow(0.86, rapidStacks));
     this.muzzleFlashTimer = 0.055;
     this.camShake = Math.min(
       7.5,
@@ -997,8 +1148,10 @@ export class RaidEngine {
       maxLife: 0.45
     });
 
+    const frostActive = this.perkCount('perk_frost_ammo') > 0;
+    const expActive = this.perkCount('perk_explosive_tip') > 0;
     for (let p = 0; p < eff.pellets; p++) {
-      const spreadRad = ((Math.random() - 0.5) * eff.spreadDeg * Math.PI) / 180;
+      const spreadRad = ((Math.random() - 0.5) * effSpread * Math.PI) / 180;
       const ang = this.aimAngle + spreadRad;
       this.bullets.push({
         fromPlayer: true,
@@ -1009,12 +1162,12 @@ export class RaidEngine {
         startY: muzzleY,
         vx: Math.cos(ang) * eff.projectileSpeed,
         vy: Math.sin(ang) * eff.projectileSpeed,
-        damage: eff.damage,
-        effectiveRangePx: eff.rangePx,
+        damage: Math.round(eff.damage * dmgMult),
+        effectiveRangePx: effRange,
         falloffMinRatio: eff.falloffMinRatio,
-        armorPen: eff.armorPen,
-        life: (eff.rangePx * 1.35) / eff.projectileSpeed,
-        color: eff.silenced ? '#9ef5ff' : '#ffe27a'
+        armorPen: eff.armorPen + apStacks,
+        life: (effRange * 1.35) / eff.projectileSpeed,
+        color: frostActive ? '#7cf7ff' : expActive ? '#ff9838' : eff.silenced ? '#9ef5ff' : '#ffe27a'
       });
     }
 
@@ -1587,8 +1740,11 @@ export class RaidEngine {
         const label = a.kind === 'electro' ? '⚡移动电弧异象' : a.kind === 'acid' ? '☣️移动强酸异象' : '🌀移动引力异象';
         this.spawnBurst(a.x, a.y, fxColor, 18);
         this.pushToast(`⚠️ 触碰【${label}】！观察轨迹绕行，或按 [B] 扔螺母定住它 7 秒！`);
+        const anomDmg = Math.round(
+          (a.kind === 'electro' ? 24 : 20) * (this.perkCount('perk_anomaly_attune') > 0 ? 0.5 : 1)
+        );
         this.applyPlayerDamage(
-          a.kind === 'electro' ? 24 : 20,
+          anomDmg,
           a.kind === 'vortex',
           `误触【${label}】（可按 [B/螺母] 冻结排雷！）`,
           label,
@@ -1600,7 +1756,7 @@ export class RaidEngine {
       // Only zap enemies when the player actively lures an alerted enemy into the anomaly in view (never off-screen!)
       for (let i = this.enemies.length - 1; i >= 0; i--) {
         const e = this.enemies[i];
-        if (e.kind === 'boss_butcher') continue;
+        if (e.kind === 'boss_butcher' || e.kind === 'boss_warlord') continue;
         if (
           e.alertTimer > 0 &&
           Math.hypot(e.x - this.px, e.y - this.py) < 330 &&
@@ -1663,11 +1819,13 @@ export class RaidEngine {
         this.spawnBurst(obj.x, obj.y, '#ff8c2e', 32);
         this.spawnBurst(obj.x, obj.y, '#ffe66d', 16);
         this.alertEnemiesBySound(obj.x, obj.y, 520);
-        const blastR = 145;
+        const demoStacks = this.perkCount('perk_demo_expert');
+        const blastR = 145 * (1 + demoStacks * 0.3);
+        const blastDmg = 210 * (1 + demoStacks * 0.4);
         for (const e of [...this.enemies]) {
           const d = Math.hypot(e.x - obj.x, e.y - obj.y);
           if (d < blastR) {
-            this.damageEnemy(e, Math.round(210 * (1 - d / (blastR + 25))), true);
+            this.damageEnemy(e, Math.round(blastDmg * (1 - d / (blastR + 25))), true);
           }
         }
         const pd = Math.hypot(this.px - obj.x, this.py - obj.y);
@@ -1712,8 +1870,8 @@ export class RaidEngine {
 
       if (b.fromPlayer) {
         let hit = false;
-        for (const e of this.enemies) {
-          const hitR = e.kind === 'boss_butcher' ? 21 : 14;
+        for (const e of [...this.enemies]) {
+          const hitR = e.kind === 'boss_butcher' || e.kind === 'boss_warlord' ? 21 : 14;
           if (Math.hypot(e.x - b.x, e.y - b.y) <= hitR) {
             // 1. Realistic Distance Damage Falloff past effective range
             const distTraveled = Math.hypot(b.x - b.startX, b.y - b.startY);
@@ -1728,7 +1886,7 @@ export class RaidEngine {
 
             // 2. Armor Penetration vs Target Armor Class (Lv.1..5)
             const targetArmor =
-              e.kind === 'boss_butcher'
+              e.kind === 'boss_butcher' || e.kind === 'boss_warlord'
                 ? 5
                 : e.kind === 'armored_zombie'
                   ? 4
@@ -1743,12 +1901,41 @@ export class RaidEngine {
               penMult = 1.08;
             }
 
-            const finalDmg = Math.max(2, Math.round(b.damage * distMult * penMult));
+            // 3. Roguelike Crit (Hollow Point), Frost Slow & Explosive Tip AoE!
+            const critChance = this.perkCount('perk_hollow_point') * 0.12;
+            const isCrit = critChance > 0 && Math.random() < critChance;
+            const finalDmg = Math.max(
+              2,
+              Math.round(b.damage * distMult * penMult * (isCrit ? 1.65 : 1.0))
+            );
+            if (this.perkCount('perk_frost_ammo') > 0) {
+              e.slowTimer = Math.max(e.slowTimer, 2.4);
+            }
+
+            const expStacks = this.perkCount('perk_explosive_tip');
+            const expChance = expStacks >= 2 ? 0.42 : expStacks === 1 ? 0.24 : 0;
+            if (expChance > 0 && Math.random() < expChance) {
+              this.spawnBurst(b.x, b.y, '#ff9c38', 11);
+              const splashDmg = Math.max(6, Math.round(finalDmg * 0.48));
+              for (const other of [...this.enemies]) {
+                if (other.id !== e.id && Math.hypot(other.x - b.x, other.y - b.y) <= 78) {
+                  this.damageEnemy(other, splashDmg, true);
+                  this.spawnFloatingPopup(other.x, other.y - 14, `-${splashDmg} 💥`, '#ff9c38');
+                }
+              }
+            }
+
             this.damageEnemy(e, finalDmg, true);
-            const popColor = penMult < 0.95 ? '#b8c4cc' : penMult > 1.02 ? '#ffd24c' : '#ffffff';
-            const popSuffix = penMult < 0.85 ? '🛡️' : '';
+            const popColor = isCrit
+              ? '#ffe14d'
+              : penMult < 0.95
+                ? '#b8c4cc'
+                : penMult > 1.02
+                  ? '#ffd24c'
+                  : '#ffffff';
+            const popSuffix = isCrit ? '💥暴击' : penMult < 0.85 ? '🛡️' : '';
             this.spawnFloatingPopup(e.x, e.y - 16, `-${finalDmg}${popSuffix}`, popColor);
-            this.spawnBurst(b.x, b.y, '#b81822', 6);
+            this.spawnBurst(b.x, b.y, this.perkCount('perk_frost_ammo') > 0 ? '#7cf7ff' : '#b81822', 6);
             hit = true;
             break;
           }
@@ -1805,33 +1992,53 @@ export class RaidEngine {
     if (idx === -1) return;
     this.enemies.splice(idx, 1);
 
+    const isBoss = e.kind === 'boss_butcher' || e.kind === 'boss_warlord';
     this.decals.push({
       x: e.x,
       y: e.y,
-      r: e.kind === 'boss_butcher' ? 20 : 12,
+      r: isBoss ? 20 : 12,
       color: 'rgba(115, 14, 20, 0.72)'
     });
     this.spawnBurst(e.x, e.y, '#9e141c', 12);
 
     if (byPlayer) {
       this.save.totalKills += 1;
+      const vampStacks = this.perkCount('perk_vampire');
+      if (vampStacks > 0) {
+        const healAmt = vampStacks * 8;
+        this.hp = Math.min(this.maxHp, this.hp + healAmt);
+        this.spawnFloatingPopup(this.px, this.py - 26, `+${healAmt} 🩸吸血`, '#6bff95');
+        if (this.bleeding && Math.random() < 0.5) {
+          this.bleeding = false;
+          this.pushToast('🩸 噬血细胞生效：已自动凝血止血！');
+        }
+      }
+
       if (e.kind === 'bandit') {
         this.killsBandits += 1;
         this.incrementQuestProgress('kill_bandits', 1);
-      } else if (e.kind === 'boss_butcher') {
+        this.addPerkCharge(28);
+      } else if (isBoss) {
         this.killsBoss += 1;
-        this.killsZombies += 1;
-        this.incrementQuestProgress('kill_zombies', 1);
-        this.pushToast(`🏆 击毙禁区首领【${this.zone?.bossNameCn}】！快搜刮首领遗物箱（必出大红）！`);
+        if (e.kind === 'boss_warlord') {
+          this.killsBandits += 1;
+          this.incrementQuestProgress('kill_bandits', 1);
+        } else {
+          this.killsZombies += 1;
+          this.incrementQuestProgress('kill_zombies', 1);
+        }
+        this.addPerkCharge(100);
+        this.pushToast(`🏆 击毙禁区首领【${this.zone?.bossNameCn}】！快搜刮首领遗物箱！`);
       } else {
         this.killsZombies += 1;
         this.incrementQuestProgress('kill_zombies', 1);
+        this.addPerkCharge(e.kind === 'armored_zombie' ? 24 : 18);
       }
     }
 
-    // Drop lootable Corpse Backpack for Bandits, Bosses & Armored Zombies (35% for normal zombies)
+    // Drop lootable Corpse Backpack for Bandits, Bosses & Armored Zombies
     if (!this.map || !this.zone) return;
-    if (e.kind === 'boss_butcher') {
+    if (isBoss) {
       const bossGunPool = ['groza_14', 'rpk74m', 'svd_dragunov', 'as_val', 'vss_vintorez', 'pkm_machinegun'];
       const pickedBossGun = bossGunPool[Math.floor(Math.random() * bossGunPool.length)];
       const epicPool = ['military_radio', 'intel_usb', 'mod_supp_alpha', 'mod_mag_drum'];
@@ -1839,12 +2046,19 @@ export class RaidEngine {
         createItemStack(epicPool[Math.floor(Math.random() * epicPool.length)], 1, false),
         createItemStack('army_medkit', 2, false)
       ];
-      const redChance = this.zone.id === 'lab_x4' ? 0.55 : 0.3;
+      const redChance =
+        this.zone.id === 'cnpp'
+          ? 0.72
+          : this.zone.id === 'lab_x4'
+            ? 0.56
+            : this.zone.id === 'pripyat'
+              ? 0.45
+              : 0.32;
       if (Math.random() < redChance) {
         const reds = ['gold_watch', 'gpu_card', 'ledx_scanner', 'nuclear_blackbox', 'mod_optic_thermal'];
         bossDrops.unshift(createItemStack(reds[Math.floor(Math.random() * reds.length)], 1, false));
       }
-      if (Math.random() < 0.45) {
+      if (Math.random() < 0.48) {
         bossDrops.push(createLootWeaponWithRandomMods(pickedBossGun, 0.55, false));
       }
       this.map.containers.push({
@@ -1922,13 +2136,17 @@ export class RaidEngine {
       if (e.firingRevealTimer > 0) e.firingRevealTimer -= dt;
       if (e.attackCooldown > 0) e.attackCooldown -= dt;
       if (e.alertTimer > 0) e.alertTimer -= dt;
+      if (e.slowTimer > 0) e.slowTimer = Math.max(0, e.slowTimer - dt);
+
+      const slowMult = e.slowTimer > 0 ? 0.58 : 1.0;
+      const isRangedEnemy = e.kind === 'bandit' || e.kind === 'boss_warlord';
 
       const distToPlayer = Math.hypot(this.px - e.x, e.y - this.py);
       const angFromPlayer = Math.abs(
         this.normalizeAngle(Math.atan2(e.y - this.py, e.x - this.px) - this.aimAngle)
       );
-      // Bandits outside the player's vision cone have shorter awareness (235px vs 340px) so they don't snipe from deep off-cone fog!
-      const sightLimit = e.kind === 'bandit' && angFromPlayer >= 1.15 ? 235 : 345;
+      // Ranged enemies outside player's vision cone have shorter awareness so they don't snipe from deep off-cone fog!
+      const sightLimit = isRangedEnemy && angFromPlayer >= 1.15 ? 245 : 355;
       const seesPlayer = distToPlayer < sightLimit && this.hasLineOfSight(e.x, e.y, this.px, this.py);
 
       // Enemies focus strictly on the Player (no off-screen AI-vs-AI skirmishes leaving mysterious half-HP enemies!)
@@ -1984,69 +2202,84 @@ export class RaidEngine {
       const d = Math.hypot(dx, dy) || 1;
       e.angle = Math.atan2(dy, dx);
 
-      if (e.kind === 'bandit' && seesPlayer) {
-        // Bandit ranged gunfight AI: strafe/hold at medium range, show 0.42s red aim laser telegraph, then fire visible tracer!
-        if (d > 170 && e.aimWindupTimer <= 0) {
-          const spd = e.speed * dt;
+      if (isRangedEnemy && seesPlayer) {
+        // Bandit & Exo-Warlord Boss ranged gunfight AI with visible red aiming telegraph!
+        if (d > (e.kind === 'boss_warlord' ? 195 : 170) && e.aimWindupTimer <= 0 && e.burstLeft <= 0) {
+          const spd = e.speed * slowMult * dt;
           const res = this.moveEntityWithSlide(e.x, e.y, (dx / d) * spd, (dy / d) * spd, 11, false);
           e.x = res.x;
           e.y = res.y;
-          e.walkPhase += dt * 8;
+          e.walkPhase += dt * 8 * slowMult;
         }
-        if (e.aimWindupTimer > 0) {
+        const fireEnemyShot = () => {
+          e.muzzleTimer = 0.14;
+          e.firingRevealTimer = 1.2;
+          if (distToPlayer < 600) {
+            this.sound.playGunshot(
+              e.kind === 'boss_warlord' ? 'heavy' : 'rifle',
+              false,
+              Math.max(0.24, 1 - distToPlayer / 640)
+            );
+            this.addSoundBlip(e.x, e.y, '#ff5e36');
+          }
+          const spread = (Math.random() - 0.5) * (e.kind === 'boss_warlord' ? 0.16 : 0.13);
+          const shotAng = e.angle + spread;
+          const bx = e.x + Math.cos(shotAng) * (e.kind === 'boss_warlord' ? 24 : 18);
+          const by = e.y + Math.sin(shotAng) * (e.kind === 'boss_warlord' ? 24 : 18);
+          const bSpd = e.kind === 'boss_warlord' ? 470 : 430;
+          this.bullets.push({
+            fromPlayer: false,
+            fromBandit: true,
+            x: bx,
+            y: by,
+            startX: bx,
+            startY: by,
+            vx: Math.cos(shotAng) * bSpd,
+            vy: Math.sin(shotAng) * bSpd,
+            damage: e.damage,
+            effectiveRangePx: e.kind === 'boss_warlord' ? 350 : 320,
+            falloffMinRatio: 0.75,
+            armorPen: e.kind === 'boss_warlord' ? 3 : 2,
+            life: 0.82,
+            color: e.kind === 'boss_warlord' ? '#ff2a38' : '#ff5238'
+          });
+          this.bulletWakes.push({
+            x0: bx,
+            y0: by,
+            x1: bx + Math.cos(shotAng) * Math.min(distToPlayer, 120),
+            y1: by + Math.sin(shotAng) * Math.min(distToPlayer, 120),
+            color: 'rgba(255, 165, 90, 0.55)',
+            life: 0.28,
+            maxLife: 0.28
+          });
+        };
+
+        if (e.burstLeft > 0 && e.attackCooldown <= 0) {
+          fireEnemyShot();
+          e.burstLeft -= 1;
+          e.attackCooldown = e.burstLeft > 0 ? 0.14 : 1.05 + Math.random() * 0.4;
+        } else if (e.aimWindupTimer > 0) {
           e.aimWindupTimer -= dt;
           e.firingRevealTimer = Math.max(e.firingRevealTimer, 0.55);
           if (e.aimWindupTimer <= 0) {
-            // Fire clearly visible 430 px/s tracer round + lingering muzzle wake!
-            e.attackCooldown = 0.85 + Math.random() * 0.45;
-            e.muzzleTimer = 0.14;
-            e.firingRevealTimer = 1.15;
-            if (distToPlayer < 560) {
-              this.sound.playGunshot('rifle', false, Math.max(0.22, 1 - distToPlayer / 600));
-              this.addSoundBlip(e.x, e.y, '#ff5e36');
+            fireEnemyShot();
+            if (e.kind === 'boss_warlord') {
+              e.burstLeft = 2; // 3-round LMG burst!
+              e.attackCooldown = 0.14;
+            } else {
+              e.attackCooldown = 0.85 + Math.random() * 0.45;
             }
-            const spread = (Math.random() - 0.5) * 0.13;
-            const shotAng = e.angle + spread;
-            const bx = e.x + Math.cos(shotAng) * 18;
-            const by = e.y + Math.sin(shotAng) * 18;
-            const bSpd = 430;
-            this.bullets.push({
-              fromPlayer: false,
-              fromBandit: true,
-              x: bx,
-              y: by,
-              startX: bx,
-              startY: by,
-              vx: Math.cos(shotAng) * bSpd,
-              vy: Math.sin(shotAng) * bSpd,
-              damage: e.damage,
-              effectiveRangePx: 320,
-              falloffMinRatio: 0.75,
-              armorPen: 2,
-              life: 0.78,
-              color: '#ff5238'
-            });
-            // Initial muzzle-smoke tracer wake segment
-            this.bulletWakes.push({
-              x0: bx,
-              y0: by,
-              x1: bx + Math.cos(shotAng) * Math.min(distToPlayer, 110),
-              y1: by + Math.sin(shotAng) * Math.min(distToPlayer, 110),
-              color: 'rgba(255, 165, 90, 0.55)',
-              life: 0.28,
-              maxLife: 0.28
-            });
           }
         } else if (d < e.attackRange && e.attackCooldown <= 0) {
-          // Start 0.42s visible aiming windup + directional alert blip BEFORE pulling the trigger!
-          e.aimWindupTimer = 0.42;
-          e.firingRevealTimer = 0.85;
+          e.aimWindupTimer = e.kind === 'boss_warlord' ? 0.48 : 0.42;
+          e.firingRevealTimer = 0.9;
           this.addSoundBlip(e.x, e.y, '#ffae38');
         }
       } else {
         e.aimWindupTimer = 0;
+        e.burstLeft = 0;
         // Melee chase (Zombies, Mutant Hounds, Boss Butcher) or advancing toward last heard gunshot
-        const activeSpd = hasActiveTarget ? e.speed : e.speed * 0.38;
+        const activeSpd = (hasActiveTarget ? e.speed : e.speed * 0.38) * slowMult;
         if (d > e.attackRange * 0.8) {
           const step = activeSpd * dt;
           const prevX = e.x;
@@ -2131,13 +2364,30 @@ export class RaidEngine {
     reduction = Math.min(0.78, reduction);
 
     const finalDmg = Math.max(3, Math.round(rawDmg * (1 - reduction)));
-    this.hp -= finalDmg;
+    let hpDmg = finalDmg;
+    if (this.shieldHp > 0) {
+      const absorbed = Math.min(this.shieldHp, hpDmg);
+      this.shieldHp -= absorbed;
+      this.shieldRegenTimer = 0;
+      hpDmg -= absorbed;
+      this.spawnFloatingPopup(this.px, this.py - 30, `-${absorbed} 🛡️护盾吸收`, '#5cf2ff');
+      if (hpDmg <= 0) {
+        this.camShake = Math.max(this.camShake, 4);
+        this.sound.playUiClick();
+        if (sourceX !== undefined && sourceY !== undefined) {
+          this.addSoundBlip(sourceX, sourceY, '#5cf2ff');
+        }
+        return;
+      }
+    }
+
+    this.hp -= hpDmg;
     this.hurtFlashTimer = 0.22;
     this.camShake = Math.max(this.camShake, 7);
     this.sound.playPlayerHurt();
 
     // Always show floating cause & damage number + directional threat indicator so no hit is ever mysterious!
-    this.spawnFloatingPopup(this.px, this.py - 22, `-${finalDmg} ${sourceLabel}`, '#ff5c66');
+    this.spawnFloatingPopup(this.px, this.py - 22, `-${hpDmg} ${sourceLabel}`, '#ff5c66');
     if (sourceX !== undefined && sourceY !== undefined) {
       this.addSoundBlip(sourceX, sourceY, '#ff2e3d');
     }
@@ -2211,17 +2461,26 @@ export class RaidEngine {
     this.incrementQuestProgress('extract_zone', 1);
 
     const endValue = this.computeCarriedLootValue();
-    const netLootedValue = Math.max(0, endValue - this.startLootValue);
+    let netLootedValue = Math.max(0, endValue - this.startLootValue);
+    const bountyStacks = this.perkCount('perk_smuggler_bounty');
+    if (bountyStacks > 0 && netLootedValue > 0) {
+      const bonusRubles = Math.round(netLootedValue * 0.25 * bountyStacks);
+      this.save.rubles += bonusRubles;
+      netLootedValue += bonusRubles;
+    }
     if (netLootedValue > this.save.bestRaidValue) {
       this.save.bestRaidValue = netLootedValue;
     }
 
-    const xpEarned =
-      45 +
-      this.killsZombies * 9 +
-      this.killsBandits * 18 +
-      this.killsBoss * 95 +
-      Math.min(120, Math.round(netLootedValue / 2500));
+    const xpMult = this.activeEvent?.xpMultBonus ?? 1.0;
+    const xpEarned = Math.round(
+      (45 +
+        this.killsZombies * 9 +
+        this.killsBandits * 18 +
+        this.killsBoss * 95 +
+        Math.min(120, Math.round(netLootedValue / 2500))) *
+        xpMult
+    );
     addPlayerXp(this.save, xpEarned);
     persistSave(this.save);
 
@@ -2435,7 +2694,23 @@ export class RaidEngine {
       bagOpen: this.bagOpen,
       bigMapOpen: this.bigMapOpen,
       toasts: this.toasts.map((t) => t.text),
-      nearestExtractInfo: nearestExt
+      nearestExtractInfo: nearestExt,
+      zoneNameCn: this.zone?.cnName ?? '',
+      mapArchetype: this.map?.archetypeNameCn ?? '',
+      activeEvent: this.activeEvent,
+      activePerks: Object.entries(this.perkStacks)
+        .filter(([, stacks]) => stacks > 0)
+        .map(([id, stacks]) => ({
+          def: ROGUELIKE_PERKS.find((p) => p.id === id)!,
+          stacks
+        }))
+        .filter((x) => Boolean(x.def)),
+      perkCharge: this.perkCharge,
+      perkChargeMax: this.perkChargeMax,
+      perksPickedCount: this.perksPickedCount,
+      pendingPerkChoices: this.pendingPerkChoices,
+      shieldHp: Math.ceil(this.shieldHp),
+      shieldMax: this.getShieldMax()
     });
   }
 
@@ -2510,11 +2785,14 @@ export class RaidEngine {
       drawPixelContainer(ctx, c.kind, c.x, c.y, hasUninspected, isHi, this.elapsed);
     }
 
-    // Active weapon tactical attachment effects (Vision Range Bonus, Green Laser Sight, Thermal Scope)
+    // Active weapon tactical attachment effects + Roguelike Eagle Eye & Raid Event Fog!
     const wStack = this.getActiveWeaponStack();
     const activeEff = wStack ? computeWeaponStats(wStack) : null;
-    const visionBonus = activeEff?.visionBonusPx ?? 0;
-    const coneMaxDist = 490 + visionBonus;
+    const eagleStacks = this.perkCount('perk_eagle_eye');
+    const eventVisionDelta = this.activeEvent?.visionDeltaPx ?? 0;
+    const visionBonus = (activeEff?.visionBonusPx ?? 0) + eagleStacks * 110 + eventVisionDelta;
+    const coneMaxDist = Math.max(300, Math.round(490 + visionBonus));
+    const closeSenseDist = 135 + eagleStacks * 35;
 
     // 6. Enemies (visible inside vision cone / close sense, OR when actively aiming/firing gunfire at the player!)
     for (const e of this.enemies) {
@@ -2522,9 +2800,9 @@ export class RaidEngine {
       const d = Math.hypot(e.x - this.px, e.y - this.py);
       if (d > coneMaxDist + 40) continue;
       const angDiff = Math.abs(this.normalizeAngle(Math.atan2(e.y - this.py, e.x - this.px) - this.aimAngle));
-      const inCloseSense = d < 135;
+      const inCloseSense = d < closeSenseDist;
       const inCone = angDiff < 1.15 && d < coneMaxDist;
-      const revealedByGunfire = e.firingRevealTimer > 0 && d < 350;
+      const revealedByGunfire = e.firingRevealTimer > 0 && d < 370;
       if ((inCloseSense || inCone || revealedByGunfire) && this.hasLineOfSight(this.px, this.py, e.x, e.y)) {
         drawPixelEnemy(
           ctx,
@@ -2535,12 +2813,13 @@ export class RaidEngine {
           e.walkPhase,
           e.hitFlash > 0,
           Math.max(0, e.hp / e.maxHp),
-          e.muzzleTimer > 0
+          e.muzzleTimer > 0,
+          e.slowTimer > 0
         );
 
         // T-12W Thermal Imaging Scope Overlay: glowing FLIR heat-signature target brackets!
         if (activeEff?.hasThermal) {
-          const br = e.kind === 'boss_butcher' ? 22 : 15;
+          const br = e.kind === 'boss_butcher' || e.kind === 'boss_warlord' ? 22 : 15;
           const pulse = 0.72 + 0.28 * Math.sin(this.elapsed * 8);
           ctx.save();
           ctx.strokeStyle = `rgba(255, 94, 54, ${pulse})`;
@@ -2617,6 +2896,17 @@ export class RaidEngine {
       }
     );
 
+    // Reactive Kinetic Shield visual ring around player!
+    if (this.shieldHp > 0) {
+      ctx.save();
+      ctx.strokeStyle = `rgba(92, 242, 255, ${0.5 + 0.25 * Math.sin(this.elapsed * 6)})`;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.arc(this.px, this.py, 19, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
     // 9. Particles (drawn above characters so hit sparks & blood splashes are crisp!)
     for (const p of this.particles) {
       ctx.globalAlpha = Math.max(0, p.life / p.maxLife);
@@ -2660,7 +2950,15 @@ export class RaidEngine {
     }
 
     // 11. Tactical Raycast Flashlight Cone & Fog-of-War Shroud
-    this.renderTacticalVisionOverlay(ctx, viewLeft, viewTop, W, H, 470 + visionBonus, Boolean(activeEff?.hasThermal));
+    this.renderTacticalVisionOverlay(
+      ctx,
+      viewLeft,
+      viewTop,
+      W,
+      H,
+      Math.max(280, Math.round(470 + visionBonus)),
+      Boolean(activeEff?.hasThermal)
+    );
 
     // 11.5 Self-Illuminating Roaming Anomaly Glow (never invisible in peripheral darkness!)
     for (const a of this.map.anomalies) {
@@ -2692,7 +2990,11 @@ export class RaidEngine {
 
     // 11.6 Enemy Aiming Telegraph Sightlines, High-Visibility Incoming Tracers & Lingering Ballistic Trails!
     for (const e of this.enemies) {
-      if (e.kind === 'bandit' && e.aimWindupTimer > 0 && this.hasLineOfSight(e.x, e.y, this.px, this.py)) {
+      if (
+        (e.kind === 'bandit' || e.kind === 'boss_warlord') &&
+        e.aimWindupTimer > 0 &&
+        this.hasLineOfSight(e.x, e.y, this.px, this.py)
+      ) {
         ctx.save();
         const ux = Math.cos(e.angle);
         const uy = Math.sin(e.angle);
@@ -2776,14 +3078,15 @@ export class RaidEngine {
       ctx.restore();
     }
 
-    // 13. Scanner Lv.2 (Artifact pulse) / Lv.3+ (Iron Safe pulse)
-    if (this.save.hideout.scannerLv >= 2) {
+    // 13. Scanner Lv.2 (Artifact pulse) / Lv.3+ (Iron Safe pulse) OR Roguelike Eagle Eye!
+    const effectiveScanLv = Math.max(this.save.hideout.scannerLv, eagleStacks > 0 ? 3 : 0);
+    if (effectiveScanLv >= 2) {
       for (const c of this.map.containers) {
-        const showArt = c.kind === 'artifact_pod' && this.save.hideout.scannerLv >= 2;
-        const showSafe = c.kind === 'iron_safe' && this.save.hideout.scannerLv >= 3;
+        const showArt = c.kind === 'artifact_pod' && effectiveScanLv >= 2;
+        const showSafe = c.kind === 'iron_safe' && effectiveScanLv >= 3;
         if ((showArt || showSafe) && c.items.length > 0) {
           const d = Math.hypot(c.x - this.px, c.y - this.py);
-          if (d < 420 && d > 55) {
+          if (d < 460 && d > 55) {
             const ang = Math.atan2(c.y - this.py, c.x - this.px);
             ctx.save();
             ctx.translate(this.px + Math.cos(ang) * 34, this.py + Math.sin(ang) * 34);
@@ -2803,15 +3106,27 @@ export class RaidEngine {
     this.renderMinimap(ctx, W);
 
     // 15. PC Tactical Crosshair (when not on touch or modal)
-    if (!this.openContainer && !this.bagOpen && !this.bigMapOpen && !this.input.touchAimActive) {
+    if (
+      !this.openContainer &&
+      !this.bagOpen &&
+      !this.bigMapOpen &&
+      this.pendingPerkChoices.length === 0 &&
+      !this.input.touchAimActive
+    ) {
       this.renderCrosshair(ctx);
     }
 
-    // 16. Hurt / Radiation Screen Vignette
-    if (this.hurtFlashTimer > 0 || this.bleeding || this.radiation > 45) {
+    // 16. Hurt / Blood Moon / Radiation Screen Vignette
+    if (
+      this.hurtFlashTimer > 0 ||
+      this.bleeding ||
+      this.radiation > 45 ||
+      this.activeEvent?.id === 'ev_blood_moon'
+    ) {
       const alpha = Math.max(
         this.hurtFlashTimer * 1.4,
-        this.bleeding ? 0.14 + Math.sin(this.elapsed * 6) * 0.06 : 0
+        this.bleeding ? 0.14 + Math.sin(this.elapsed * 6) * 0.06 : 0,
+        this.activeEvent?.id === 'ev_blood_moon' ? 0.14 : 0
       );
       if (alpha > 0) {
         const grad = ctx.createRadialGradient(W * 0.5, H * 0.5, W * 0.25, W * 0.5, H * 0.5, W * 0.65);
@@ -2952,7 +3267,7 @@ export class RaidEngine {
       }
       let hitEnemy = false;
       for (const e of this.enemies) {
-        const hr = e.kind === 'boss_butcher' ? 20 : 13;
+        const hr = e.kind === 'boss_butcher' || e.kind === 'boss_warlord' ? 20 : 13;
         if (Math.hypot(e.x - rx, e.y - ry) <= hr) {
           endX = rx;
           endY = ry;
@@ -3048,12 +3363,18 @@ export class RaidEngine {
     ctx.fillRect(mx, my, size, size);
     ctx.strokeRect(mx, my, size, size);
 
-    // Draw explored buildings & roads
+    // Draw explored buildings, roads, rivers/swamp water & bridges!
     for (let y = 0; y < this.map.height; y++) {
       for (let x = 0; x < this.map.width; x++) {
         const explored = this.exploredTiles[y * this.map.width + x] === 1;
         const t = this.map.tiles[y][x];
-        if (t === 'road') {
+        if (t === 'water') {
+          ctx.fillStyle = explored ? '#1e4a57' : '#122a33';
+          ctx.fillRect(mx + x * scale, my + y * scale, Math.ceil(scale), Math.ceil(scale));
+        } else if (t === 'bridge') {
+          ctx.fillStyle = explored ? '#a87f4f' : '#57432a';
+          ctx.fillRect(mx + x * scale, my + y * scale, Math.ceil(scale), Math.ceil(scale));
+        } else if (t === 'road') {
           ctx.fillStyle = explored ? '#52585c' : '#292e30';
           ctx.fillRect(mx + x * scale, my + y * scale, Math.ceil(scale), Math.ceil(scale));
         } else if (t === 'wall_brick' || t === 'wall_concrete') {
@@ -3089,8 +3410,8 @@ export class RaidEngine {
       }
     }
 
-    // Scanner Lv.4 shows unopened Iron Safes on PDA minimap!
-    if (this.save.hideout.scannerLv >= 4) {
+    // Scanner Lv.4 OR Roguelike Eagle Eye shows unopened Iron Safes on PDA minimap!
+    if (this.save.hideout.scannerLv >= 4 || this.perkCount('perk_eagle_eye') > 0) {
       for (const c of this.map.containers) {
         if (c.kind === 'iron_safe' && c.items.length > 0) {
           ctx.fillStyle = '#ff5c66';

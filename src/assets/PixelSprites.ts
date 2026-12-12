@@ -1,4 +1,4 @@
-import { ContainerKind, EnemyKind, TileKind } from '../types/game';
+import { ContainerKind, EnemyKind, MapTheme, TileKind } from '../types/game';
 
 export const TILE_SIZE = 40; // 20x20 pixel art grid scaled 2x crisp!
 const ART_GRID = 20;
@@ -17,7 +17,7 @@ function makeArtCanvas(drawFn: (g: CanvasRenderingContext2D) => void): HTMLCanva
 
 export function getTileSprite(
   kind: TileKind,
-  theme: 'grassland' | 'industrial' | 'laboratory',
+  theme: MapTheme,
   variant: number
 ): HTMLCanvasElement {
   const v = variant & 3;
@@ -27,24 +27,15 @@ export function getTileSprite(
 
   const sprite = makeArtCanvas((g) => {
     if (kind === 'grass') {
-      const base =
-        theme === 'grassland'
-          ? '#353d29'
-          : theme === 'industrial'
-            ? '#333630'
-            : '#252a2e';
-      const fleck1 =
-        theme === 'grassland'
-          ? '#434d33'
-          : theme === 'industrial'
-            ? '#3e423b'
-            : '#2e353a';
-      const fleck2 =
-        theme === 'grassland'
-          ? '#2a3020'
-          : theme === 'industrial'
-            ? '#282b26'
-            : '#1d2226';
+      const palette: Record<MapTheme, [string, string, string]> = {
+        grassland: ['#353d29', '#434d33', '#2a3020'],
+        swamp: ['#283629', '#344732', '#1e291f'],
+        industrial: ['#333630', '#3e423b', '#282b26'],
+        urban: ['#363834', '#434540', '#2b2d29'],
+        laboratory: ['#252a2e', '#2e353a', '#1d2226'],
+        sarcophagus: ['#2b2829', '#383335', '#211e20']
+      };
+      const [base, fleck1, fleck2] = palette[theme];
       g.fillStyle = base;
       g.fillRect(0, 0, 20, 20);
       g.fillStyle = fleck1;
@@ -53,29 +44,60 @@ export function getTileSprite(
       if (theme === 'grassland') {
         g.fillStyle = '#575938'; // dry autumn Chernobyl stalk grass
         g.fillRect((v * 7 + 4) % 16, (v * 5 + 8) % 16, 1, 2);
+      } else if (theme === 'swamp') {
+        g.fillStyle = '#4f6b3d'; // marsh reeds & moss
+        g.fillRect((v * 5 + 3) % 16, (v * 7 + 4) % 16, 1, 3);
+        g.fillRect((v * 7 + 11) % 16, (v * 3 + 12) % 16, 2, 1);
+      } else if (theme === 'urban') {
+        g.fillStyle = '#4d504a'; // cracked concrete pavement weed
+        g.fillRect((v * 5 + 1) % 17, (v * 9 + 2) % 17, 3, 1);
+      } else if (theme === 'sarcophagus') {
+        g.fillStyle = '#4d3a32'; // scorched graphite/ash debris
+        g.fillRect((v * 7 + 2) % 16, (v * 5 + 6) % 16, 2, 2);
       }
       g.fillStyle = fleck2;
       g.fillRect((v * 11 + 1) % 18, (v * 5 + 14) % 18, 2, 2);
     } else if (kind === 'dirt') {
-      g.fillStyle = '#473c2e';
+      const dirtBase = theme === 'swamp' ? '#3d3629' : theme === 'sarcophagus' ? '#3b3330' : '#473c2e';
+      const dirtHi = theme === 'swamp' ? '#4a4232' : theme === 'sarcophagus' ? '#4a403c' : '#544737';
+      g.fillStyle = dirtBase;
       g.fillRect(0, 0, 20, 20);
-      g.fillStyle = '#544737';
+      g.fillStyle = dirtHi;
       g.fillRect(2 + v * 2, 4, 4, 2);
       g.fillRect(10, 12 + v, 5, 2);
-      g.fillStyle = '#382f24';
+      g.fillStyle = '#302820';
       g.fillRect(6, 8 + v, 3, 2);
     } else if (kind === 'road') {
-      g.fillStyle = '#2d3033';
+      g.fillStyle = theme === 'urban' ? '#32363a' : theme === 'sarcophagus' ? '#2a2b30' : '#2d3033';
       g.fillRect(0, 0, 20, 20);
-      g.fillStyle = '#363a3e';
+      g.fillStyle = '#3a3f44';
       g.fillRect(1, 3 + v * 3, 3, 2);
       g.fillRect(13, 11 + v * 2, 4, 2);
       g.fillStyle = '#222528';
       g.fillRect(7 + v, 6, 1, 4); // asphalt crack
       if (v === 0) {
-        g.fillStyle = '#8c7e4a'; // faded road stripe
+        g.fillStyle = theme === 'sarcophagus' ? '#b86e3b' : '#8c7e4a'; // faded road stripe
         g.fillRect(9, 4, 2, 11);
       }
+    } else if (kind === 'bridge') {
+      // Walkable timber/steel pontoon bridge planks over river/swamp water!
+      g.fillStyle = '#5c422a';
+      g.fillRect(0, 0, 20, 20);
+      g.fillStyle = '#735336';
+      for (let y = 1; y < 19; y += 4) {
+        g.fillRect(2, y, 16, 3);
+      }
+      g.fillStyle = '#3b2919';
+      for (let y = 4; y < 20; y += 4) {
+        g.fillRect(0, y, 20, 1);
+      }
+      // Side guard rails & rusted bolts
+      g.fillStyle = '#47321f';
+      g.fillRect(0, 0, 2, 20);
+      g.fillRect(18, 0, 2, 20);
+      g.fillStyle = '#9aa3a8';
+      g.fillRect(2, 2 + v * 4, 1, 1);
+      g.fillRect(17, 2 + ((v + 1) & 3) * 4, 1, 1);
     } else if (kind === 'floor_wood') {
       g.fillStyle = '#5c4632';
       g.fillRect(0, 0, 20, 20);
@@ -171,22 +193,41 @@ export function getTileSprite(
       g.fillRect(1, 8, 18, 1);
       g.fillRect(4, 14, 11, 1);
     } else if (kind === 'furniture') {
-      g.fillStyle = theme === 'laboratory' ? '#3c4547' : '#4f3d2b';
+      const isTech = theme === 'laboratory' || theme === 'sarcophagus';
+      g.fillStyle = isTech ? '#3c4547' : '#4f3d2b';
       g.fillRect(0, 0, 20, 20);
-      g.fillStyle = theme === 'laboratory' ? '#5e7378' : '#735438';
+      g.fillStyle = isTech ? '#5e7378' : '#735438';
       g.fillRect(2, 3, 16, 14);
-      g.fillStyle = theme === 'laboratory' ? '#3bf0ff' : '#3d2b1c';
+      g.fillStyle = isTech ? (theme === 'sarcophagus' ? '#ff9c3b' : '#3bf0ff') : '#3d2b1c';
       g.fillRect(4, 5, 5, 4);
       g.fillStyle = '#29221c';
       g.fillRect(2, 15, 16, 2);
     } else if (kind === 'water') {
-      g.fillStyle = '#21382e';
-      g.fillRect(0, 0, 20, 20);
-      g.fillStyle = '#325944';
-      g.fillRect(3, 5 + v, 6, 2);
-      g.fillRect(10, 13 - v, 6, 2);
-      g.fillStyle = '#59a86a'; // radioactive marsh bubble
-      g.fillRect(7 + v * 2, 9, 2, 2);
+      if (theme === 'swamp') {
+        g.fillStyle = '#1e3326';
+        g.fillRect(0, 0, 20, 20);
+        g.fillStyle = '#2e523a';
+        g.fillRect(3, 5 + v, 6, 2);
+        g.fillRect(10, 13 - v, 6, 2);
+        g.fillStyle = '#6ec45e'; // radioactive marsh bubble
+        g.fillRect(7 + v * 2, 9, 2, 2);
+      } else if (theme === 'sarcophagus') {
+        g.fillStyle = '#182b3b';
+        g.fillRect(0, 0, 20, 20);
+        g.fillStyle = '#24455e';
+        g.fillRect(2, 4 + v, 7, 2);
+        g.fillRect(9, 13 - v, 7, 2);
+        g.fillStyle = '#5cf2ff'; // Cherenkov cooling canal shimmer
+        g.fillRect(6 + v * 2, 9, 2, 2);
+      } else {
+        g.fillStyle = '#1c323b';
+        g.fillRect(0, 0, 20, 20);
+        g.fillStyle = '#294b57';
+        g.fillRect(3, 5 + v, 7, 2);
+        g.fillRect(9, 13 - v, 7, 2);
+        g.fillStyle = '#4d7c8a'; // river ripple
+        g.fillRect(6 + v * 2, 8, 3, 1);
+      }
     }
   });
 
@@ -397,18 +438,27 @@ export function drawPixelEnemy(
   walkPhase: number,
   hitFlash: boolean,
   hpRatio: number,
-  muzzleFlash = false
+  muzzleFlash = false,
+  isFrosted = false
 ): void {
   ctx.save();
   ctx.translate(Math.round(x), Math.round(y));
 
-  const isBoss = kind === 'boss_butcher';
-  const scale = isBoss ? 1.48 : 1.0;
+  const isBoss = kind === 'boss_butcher' || kind === 'boss_warlord';
+  const scale = kind === 'boss_butcher' ? 1.48 : kind === 'boss_warlord' ? 1.42 : 1.0;
 
   ctx.fillStyle = 'rgba(0, 0, 0, 0.36)';
   ctx.beginPath();
   ctx.arc(0, 3, (kind === 'fast_hound' ? 11 : 13) * scale, 0, Math.PI * 2);
   ctx.fill();
+
+  if (isFrosted) {
+    ctx.strokeStyle = 'rgba(110, 232, 255, 0.78)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(0, 0, 15 * scale, 0, Math.PI * 2);
+    ctx.stroke();
+  }
 
   ctx.save();
   ctx.scale(scale, scale);
@@ -418,7 +468,7 @@ export function drawPixelEnemy(
 
   if (kind === 'fast_hound') {
     // Mutated Chernobyl Pseudodog / Blind-Hound
-    ctx.fillStyle = hitFlash ? '#ff5c66' : '#5e3d33';
+    ctx.fillStyle = hitFlash ? '#ff5c66' : isFrosted ? '#4d7c8a' : '#5e3d33';
     // Hind & front legs
     ctx.fillRect(-10 + swing, -8, 5, 3);
     ctx.fillRect(-10 - swing, 5, 5, 3);
@@ -434,6 +484,37 @@ export function drawPixelEnemy(
     ctx.fillStyle = '#f2e8dc';
     ctx.fillRect(13, -4, 2, 2);
     ctx.fillRect(13, 2, 2, 2);
+  } else if (kind === 'boss_warlord') {
+    // Heavy Armored Exo-Warlord Boss with LMG & Crimson Visor!
+    ctx.fillStyle = '#181a1f';
+    ctx.fillRect(swing - 4, -10, 7, 5);
+    ctx.fillRect(-swing - 4, 5, 7, 5);
+
+    // Exo-frame dorsal power pack
+    ctx.fillStyle = '#2d323a';
+    ctx.fillRect(-13, -9, 6, 18);
+    ctx.fillStyle = '#ff9d2e';
+    ctx.fillRect(-12, -4, 3, 8);
+
+    // Heavy titanium chestplate + gold/red pauldrons
+    ctx.fillStyle = hitFlash ? '#ff5c66' : isFrosted ? '#4d788f' : '#2a2f38';
+    ctx.fillRect(-9, -12, 16, 24);
+    ctx.fillStyle = '#9e2a2b';
+    ctx.fillRect(-6, -12, 9, 4);
+    ctx.fillRect(-6, 8, 9, 4);
+    ctx.fillStyle = '#d4af37';
+    ctx.fillRect(-4, -11, 5, 2);
+    ctx.fillRect(-4, 9, 5, 2);
+
+    drawHeldWeaponPixel(ctx, 'lmg', muzzleFlash, { optic: true, drum: true });
+
+    // Heavy Altyn-style armored helmet + glowing red visor
+    ctx.fillStyle = '#1f2329';
+    ctx.fillRect(-5, -7, 12, 14);
+    ctx.fillStyle = '#3b424d';
+    ctx.fillRect(-3, -5, 8, 10);
+    ctx.fillStyle = '#ff2a38';
+    ctx.fillRect(5, -4, 3, 8);
   } else if (kind === 'bandit') {
     // Armed Wasteland Scav Bandit with Balaclava & AK!
     ctx.fillStyle = '#1c1c1e';

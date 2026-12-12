@@ -175,7 +175,9 @@ export interface PlayerSave {
   touchMode: 'auto' | 'on' | 'off';
 }
 
-export type ZoneId = 'cordon' | 'depot' | 'lab_x4';
+export type ZoneId = 'cordon' | 'swamp' | 'depot' | 'pripyat' | 'lab_x4' | 'cnpp';
+
+export type MapTheme = 'grassland' | 'swamp' | 'industrial' | 'urban' | 'laboratory' | 'sarcophagus';
 
 export interface RaidZoneConfig {
   id: ZoneId;
@@ -188,14 +190,16 @@ export interface RaidZoneConfig {
   entryFee: number;
   raidDurationSec: number;
   mapSizeTiles: number;
+  buildingCount: number;
+  safeCount: number;
   zombieCount: number;
   houndCount: number;
   banditCount: number;
-  bossType: 'none' | 'butcher' | 'chimera';
+  bossType: 'none' | 'butcher' | 'warlord' | 'chimera';
   bossNameCn: string;
   anomalyCount: number;
   lootMultiplier: number;
-  theme: 'grassland' | 'industrial' | 'laboratory';
+  theme: MapTheme;
   description: string;
 }
 
@@ -203,6 +207,7 @@ export type TileKind =
   | 'grass'
   | 'dirt'
   | 'road'
+  | 'bridge'
   | 'floor_wood'
   | 'floor_tile'
   | 'wall_brick'
@@ -267,7 +272,34 @@ export interface ExtractionPoint {
   costRubles: number;
 }
 
-export type EnemyKind = 'zombie' | 'fast_hound' | 'armored_zombie' | 'bandit' | 'boss_butcher';
+export type EnemyKind = 'zombie' | 'fast_hound' | 'armored_zombie' | 'bandit' | 'boss_butcher' | 'boss_warlord';
+
+export interface RoguelikePerkDef {
+  id: string;
+  cnName: string;
+  icon: string;
+  rarity: Rarity;
+  maxStacks: number;
+  summary: string;
+  detail: string;
+}
+
+export interface RaidEventModifier {
+  id: string;
+  cnName: string;
+  icon: string;
+  color: string;
+  description: string;
+  lootMultBonus: number;
+  xpMultBonus: number;
+  visionDeltaPx: number;
+  extraSafes: number;
+  extraMilBoxes: number;
+  extraAnomalies: number;
+  extraHounds: number;
+  extraBandits: number;
+  ambientRadBonus: number;
+}
 
 export interface RaidSummary {
   extracted: boolean;
