@@ -1040,3 +1040,206 @@ body {
   font-weight: 700;
   color: #9be8ff;
 }
+
+/* ================= 2D SPATIAL GRID INVENTORY (TARKOV / POCKET ZONE TETRIS) ================= */
+:root {
+  --sp-cell-size: 54px;
+}
+
+@media (max-width: 720px) {
+  :root {
+    --sp-cell-size: 44px;
+  }
+}
+
+.grid-size-pill {
+  display: inline-block;
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: rgba(0, 0, 0, 0.48);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #c2d4c7;
+  font-size: 9px;
+  font-weight: 800;
+  font-family: monospace;
+  white-space: nowrap;
+}
+
+.spatial-toolbar-hint {
+  background: rgba(16, 26, 20, 0.85);
+  border: 1px dashed rgba(108, 152, 122, 0.55);
+  border-radius: 5px;
+  padding: 7px 10px;
+  font-size: 11px;
+  color: #bfd1c4;
+  line-height: 1.45;
+}
+
+.spatial-toolbar-active {
+  background: linear-gradient(90deg, rgba(66, 52, 18, 0.82), rgba(20, 34, 28, 0.92));
+  border: 1px solid #ffd24c;
+  border-radius: 6px;
+  padding: 7px 10px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  box-shadow: 0 0 12px rgba(255, 210, 76, 0.2);
+}
+
+.sp-section {
+  background: rgba(9, 14, 11, 0.78);
+  border: 1px solid rgba(76, 108, 84, 0.6);
+  border-radius: 6px;
+  padding: 9px;
+  overflow-x: auto;
+}
+
+.sp-section-safe {
+  border-color: rgba(92, 242, 255, 0.55);
+  background: linear-gradient(180deg, rgba(12, 28, 32, 0.85), rgba(8, 16, 19, 0.9));
+}
+
+.sp-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.sp-grid {
+  display: grid;
+  gap: 2px;
+  width: max-content;
+  background: rgba(4, 7, 6, 0.92);
+  padding: 3px;
+  border-radius: 4px;
+  border: 1px solid rgba(86, 118, 94, 0.5);
+  user-select: none;
+}
+
+.sp-grid-safe {
+  border-color: rgba(92, 242, 255, 0.45);
+  box-shadow: inset 0 0 14px rgba(59, 240, 255, 0.12);
+}
+
+.sp-cell {
+  width: var(--sp-cell-size);
+  height: var(--sp-cell-size);
+  background: rgba(24, 34, 28, 0.58);
+  border: 1px solid rgba(72, 98, 79, 0.45);
+  border-radius: 2px;
+  transition: background 0.1s ease, border-color 0.1s ease;
+}
+
+.sp-grid-safe .sp-cell {
+  background: rgba(18, 38, 44, 0.52);
+  border-color: rgba(74, 146, 162, 0.4);
+}
+
+.sp-cell-target {
+  cursor: crosshair;
+}
+
+.sp-cell-target:hover,
+.sp-cell-dragover {
+  background: rgba(77, 255, 136, 0.34) !important;
+  border-color: #4dff88 !important;
+  box-shadow: inset 0 0 8px rgba(77, 255, 136, 0.55);
+}
+
+.sp-item {
+  position: relative;
+  z-index: 2;
+  border: 2px solid var(--pz-border-bright);
+  border-radius: 4px;
+  padding: 3px 4px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  cursor: grab;
+  overflow: hidden;
+  transition: transform 0.1s ease, box-shadow 0.12s ease;
+}
+
+.sp-item:active {
+  cursor: grabbing;
+}
+
+.sp-item:hover {
+  filter: brightness(1.12);
+  z-index: 3;
+}
+
+.sp-item.sp-selected {
+  box-shadow: 0 0 0 2px #ffe266, 0 0 14px rgba(255, 226, 102, 0.65);
+  z-index: 4;
+}
+
+.sp-item-dim {
+  position: absolute;
+  top: 2px;
+  right: 3px;
+  font-size: 9px;
+  font-weight: 800;
+  font-family: monospace;
+  color: rgba(230, 245, 235, 0.78);
+  background: rgba(0, 0, 0, 0.5);
+  padding: 0 3px;
+  border-radius: 2px;
+  line-height: 1.3;
+}
+
+.sp-item-icon {
+  font-size: 18px;
+  line-height: 1.1;
+}
+
+.sp-item-name {
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1.15;
+  margin-top: 2px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sp-item-val {
+  font-size: 9px;
+  font-weight: 700;
+  color: var(--pz-amber);
+  margin-top: 1px;
+}
+
+.sp-item-qty {
+  position: absolute;
+  bottom: 2px;
+  right: 3px;
+  font-size: 10px;
+  font-weight: 900;
+  color: #ffffff;
+  background: rgba(0, 0, 0, 0.62);
+  padding: 0 3px;
+  border-radius: 2px;
+  line-height: 1.25;
+}
+
+.raid-bag-grids {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
+  gap: 14px;
+  margin-top: 10px;
+}
+
+@media (max-width: 780px) {
+  .raid-bag-grids {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

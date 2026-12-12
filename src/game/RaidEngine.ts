@@ -12,19 +12,26 @@ import {
   EffectiveWeaponStats,
   addPlayerXp,
   applyRaidDeathPenalty,
+  autoPackSpatialGrid,
+  canPlaceInGrid,
   computeWeaponStats,
   consumeReserveAmmo,
   countReserveAmmo,
   createItemStack,
-  getBackpackSlotCapacity,
+  ensureGridLayout,
+  getBackpackGridDims,
   getCombinedArtifactBonuses,
   getCurrentCarryWeightKg,
+  getItemGridSize,
   getMaxCarryWeightKg,
   getMaxPlayerHp,
-  getSafeBoxCapacity,
+  getSafeBoxGridDims,
   getStackValueRubles,
+  moveItemInSpatialGrid,
   persistSave,
-  tryStoreInList
+  rotateItemInSpatialGrid,
+  tryStoreInList,
+  tryStoreInSpatialGrid
 } from '../core/SaveManager';
 import { ITEMS, QUESTS, RARITY_META } from '../data/items';
 import { RAID_EVENT_MODIFIERS, ROGUELIKE_PERKS, rollRoguelikePerkChoices } from '../data/roguelike';
@@ -458,22 +465,20 @@ export class RaidEngine {
     const def = ITEMS[stack.itemId];
     if (!def) return;
 
-    // 1. Try Safe Box first if requested OR if it's a Mythic Red Item and Safe Box has room!
-    const safeCap = getSafeBoxCapacity(this.save);
-    if (
-      (preferSafeBox || def.rarity === 'mythic') &&
-      def.category !== 'weapon' &&
-      def.category !== 'armor' &&
-      def.category !== 'backpack'
-    ) {
-      if (tryStoreInList(this.save.safeBoxItems, safeCap, stack)) {
+    const safeD = getSafeBoxGridDims(this.save);
+    const bpD = getBackpackGridDims(this.save);
+
+    // 1. Try Safe Box first if requested OR if it's a Mythic Red Item and Safe Box has spatial room!
+    if ((preferSafeBox || def.rarity === 'mythic') && def.category !== 'backpack') {
+      if (tryStoreInSpatialGrid(this.save.safeBoxItems, safeD.cols, safeD.rows, stack)) {
         this.openContainer.items.splice(idx, 1);
         this.sound.playPickup(false);
-        this.pushToast(`🔒 已锁入安全箱（阵亡不掉）：${def.cnName}`);
+        this.pushToast(`🔒 已放入安全箱格子（阵亡不掉）：${def.cnName}`);
         return;
       } else if (preferSafeBox) {
         this.sound.playError();
-        this.pushToast('⚠️ 安全箱已满！可在基地升级安全箱容量');
+        this.pushToast('⚠️ 安全箱空间不足！可旋转或调整安全箱格子腾出空位');
+        return;
       }
     }
 
@@ -508,8 +513,7 @@ export class RaidEngine {
       return;
     }
 
-    // 3. Meds & Throwables prefer Tactical Pockets (4 slots), then Backpack
-    const bpCap = getBackpackSlotCapacity(this.save);
+    // 3. Meds & Throwables prefer Tactical Pockets (4 slots), then Spatial Backpack Grid
     if (def.category === 'med' || def.category === 'throwable') {
       if (tryStoreInList(this.save.pocketSlots, 4, stack)) {
         this.openContainer.items.splice(idx, 1);
@@ -518,7 +522,7 @@ export class RaidEngine {
       }
     }
 
-    if (tryStoreInList(this.save.backpackItems, bpCap, stack)) {
+    if (tryStoreInSpatialGrid(this.save.backpackItems, bpD.cols, bpD.rows, stack)) {
       this.openContainer.items.splice(idx, 1);
       this.sound.playPickup(def.category === 'ammo');
       return;
@@ -531,23 +535,139 @@ export class RaidEngine {
     }
 
     this.sound.playError();
-    this.pushToast('⚠️ 背包与口袋格子已满！可点击低价值物品丢弃腾位');
+    this.pushToast('⚠️ 背包格子空间不足！可手动旋转/调整格子或丢弃低价物品腾位');
   }
 
   /**
-   * Moves an item between Backpack <-> Safe Box during a raid!
+   * Manually drops a looted container item onto an exact (gx, gy) cell inside SafeBox or Backpack!
+   */
+  public lootContainerItemToCell(
+    itemUid: string,
+    target: 'safebox' | 'backpack',
+    gx: number,
+    gy: number,
+    rotated = false
+  ): boolean {
+    if (!this.openContainer) return false;
+    const idx = this.openContainer.items.findIndex((i) => i.uid === itemUid);
+    if (idx === -1) return false;
+    const stack = this.openContainer.items[idx];
+    if (!stack.inspected) {
+      this.sound.playError();
+      return false;
+    }
+    const def = ITEMS[stack.itemId];
+    if (!def) return false;
+    if (target === 'safebox' && def.category === 'backpack') {
+      this.sound.playError();
+      this.pushToast('⚠️ 背囊无法套娃放进安全箱');
+      return false;
+    }
+
+    const list = target === 'safebox' ? this.save.safeBoxItems : this.save.backpackItems;
+    const dims = target === 'safebox' ? getSafeBoxGridDims(this.save) : getBackpackGridDims(this.save);
+    if (tryStoreInSpatialGrid(list, dims.cols, dims.rows, stack, gx, gy, rotated)) {
+      this.openContainer.items.splice(idx, 1);
+      this.sound.playPickup(false);
+      return true;
+    }
+    this.sound.playError();
+    this.pushToast('⚠️ 该网格位置放不下此物品（可按 R 旋转方向或换空位）');
+    return false;
+  }
+
+  /**
+   * Moves an item within or across SafeBox <-> Backpack spatial 2D grids at exact (gx, gy)!
+   */
+  public moveGridItem(
+    from: 'safebox' | 'backpack',
+    uid: string,
+    to: 'safebox' | 'backpack',
+    gx: number,
+    gy: number,
+    rotated?: boolean
+  ): boolean {
+    const srcList = from === 'safebox' ? this.save.safeBoxItems : this.save.backpackItems;
+    const dstList = to === 'safebox' ? this.save.safeBoxItems : this.save.backpackItems;
+    const dstDims = to === 'safebox' ? getSafeBoxGridDims(this.save) : getBackpackGridDims(this.save);
+    ensureGridLayout(dstList, dstDims.cols, dstDims.rows);
+
+    if (from === to) {
+      const ok = moveItemInSpatialGrid(srcList, dstDims.cols, dstDims.rows, uid, gx, gy, rotated);
+      if (ok) {
+        this.sound.playUiClick();
+      } else {
+        this.sound.playError();
+        this.pushToast('⚠️ 该格子位置冲突，试试按 [R] 旋转物品方向！');
+      }
+      return ok;
+    }
+
+    const idx = srcList.findIndex((i) => i.uid === uid);
+    if (idx === -1) return false;
+    const item = srcList[idx];
+    const def = ITEMS[item.itemId];
+    if (!def) return false;
+    if (to === 'safebox' && def.category === 'backpack') {
+      this.sound.playError();
+      this.pushToast('⚠️ 背囊无法放入安全箱');
+      return false;
+    }
+
+    const rot = rotated ?? Boolean(item.rotated);
+    const { w, h } = getItemGridSize(item.itemId, rot);
+    if (!canPlaceInGrid(dstList, dstDims.cols, dstDims.rows, gx, gy, w, h)) {
+      this.sound.playError();
+      this.pushToast('⚠️ 目标格子放不下该物品，可先旋转或挪动其他物品腾位！');
+      return false;
+    }
+    srcList.splice(idx, 1);
+    item.gridX = gx;
+    item.gridY = gy;
+    item.rotated = rot;
+    dstList.push(item);
+    this.sound.playPickup(false);
+    return true;
+  }
+
+  public rotateGridItem(zone: 'safebox' | 'backpack', uid: string): boolean {
+    const list = zone === 'safebox' ? this.save.safeBoxItems : this.save.backpackItems;
+    const dims = zone === 'safebox' ? getSafeBoxGridDims(this.save) : getBackpackGridDims(this.save);
+    const ok = rotateItemInSpatialGrid(list, dims.cols, dims.rows, uid);
+    if (ok) {
+      this.sound.playUiClick();
+    } else {
+      this.sound.playError();
+      this.pushToast('⚠️ 当前周围格子受阻无法原地旋转，请先挪到空旷格子再旋转！');
+    }
+    return ok;
+  }
+
+  public autoPackGrid(zone: 'safebox' | 'backpack'): void {
+    const list = zone === 'safebox' ? this.save.safeBoxItems : this.save.backpackItems;
+    const dims = zone === 'safebox' ? getSafeBoxGridDims(this.save) : getBackpackGridDims(this.save);
+    autoPackSpatialGrid(list, dims.cols, dims.rows);
+    this.sound.playPickup(false);
+    this.pushToast(zone === 'safebox' ? '🧩 安全箱已紧缩整理排列！' : '🧩 随身背包已紧缩整理排列！');
+  }
+
+  /**
+   * Quick-transfers an item between Backpack/Pockets <-> Safe Box (auto-finding a valid spatial grid slot)!
    */
   public moveCarryItemToSafeBox(uid: string, from: 'backpack' | 'pockets' | 'safebox'): void {
+    const safeD = getSafeBoxGridDims(this.save);
+    const bpD = getBackpackGridDims(this.save);
+
     if (from === 'safebox') {
       const idx = this.save.safeBoxItems.findIndex((i) => i.uid === uid);
       if (idx === -1) return;
       const item = this.save.safeBoxItems[idx];
-      if (tryStoreInList(this.save.backpackItems, getBackpackSlotCapacity(this.save), item)) {
+      if (tryStoreInSpatialGrid(this.save.backpackItems, bpD.cols, bpD.rows, { ...item })) {
         this.save.safeBoxItems.splice(idx, 1);
         this.sound.playUiClick();
       } else {
         this.sound.playError();
-        this.pushToast('⚠️ 背包已满，无法取出');
+        this.pushToast('⚠️ 背包没有足够的连续空位，请先整理背包格子');
       }
       return;
     }
@@ -557,18 +677,18 @@ export class RaidEngine {
     if (idx === -1) return;
     const item = srcList[idx];
     const def = ITEMS[item.itemId];
-    if (!def || def.category === 'weapon' || def.category === 'armor' || def.category === 'backpack') {
+    if (!def || def.category === 'backpack') {
       this.sound.playError();
-      this.pushToast('⚠️ 大件武器护甲无法塞入小型安全箱');
+      this.pushToast('⚠️ 背囊无法放入安全箱');
       return;
     }
-    if (tryStoreInList(this.save.safeBoxItems, getSafeBoxCapacity(this.save), item)) {
+    if (tryStoreInSpatialGrid(this.save.safeBoxItems, safeD.cols, safeD.rows, { ...item })) {
       srcList.splice(idx, 1);
       this.sound.playPickup(false);
-      this.pushToast(`🔒 已移入安全箱：${def.cnName}`);
+      this.pushToast(`🔒 已锁入安全箱格子：${def.cnName}`);
     } else {
       this.sound.playError();
-      this.pushToast('⚠️ 安全箱空间不足！');
+      this.pushToast('⚠️ 安全箱没有足够的连续格子！试试手动旋转/挪动安全箱里的物品腾空位！');
     }
   }
 
@@ -648,7 +768,8 @@ export class RaidEngine {
     } else if (perkId === 'perk_demo_expert') {
       const nadeStack = createItemStack('frag_grenade', 2, true);
       if (!tryStoreInList(this.save.pocketSlots, 4, nadeStack)) {
-        tryStoreInList(this.save.backpackItems, getBackpackSlotCapacity(this.save), nadeStack);
+        const bpD = getBackpackGridDims(this.save);
+        tryStoreInSpatialGrid(this.save.backpackItems, bpD.cols, bpD.rows, nadeStack);
       }
     } else if (perkId === 'perk_golden_eye' && this.map && this.zone) {
       const bonusMult = this.zone.lootMultiplier * (this.activeEvent?.lootMultBonus ?? 1) * 1.15;
@@ -957,7 +1078,14 @@ export class RaidEngine {
           activeWeaponStack.mag = currentMag + loaded;
         }
       }
-    } else if (inp.reloadJustPressed && activeWeaponStack && activeEff) {
+    } else if (
+      inp.reloadJustPressed &&
+      !this.openContainer &&
+      !this.bagOpen &&
+      !this.bigMapOpen &&
+      activeWeaponStack &&
+      activeEff
+    ) {
       this.startReload();
     }
 

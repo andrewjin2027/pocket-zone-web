@@ -123,6 +123,9 @@ export interface ItemStack {
   mag?: number; // Loaded ammo inside weapon
   mods?: Partial<Record<ModSlot, string>>; // Installed attachment itemIds!
   inspected?: boolean; // False when unrevealed inside raid loot containers!
+  gridX?: number; // 2D spatial grid column
+  gridY?: number; // 2D spatial grid row
+  rotated?: boolean; // True when rotated 90 degrees (w <-> h)
 }
 
 export interface PlayerLoadout {

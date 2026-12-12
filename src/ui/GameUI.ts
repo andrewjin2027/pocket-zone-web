@@ -4,23 +4,32 @@ import { RaidInput } from '../core/RaidInput';
 import {
   CLASS_CN_MAP,
   addPlayerXp,
+  autoPackSpatialGrid,
   canAttachMod,
+  canPlaceInGrid,
   computeWeaponStats,
+  countOccupiedGridCells,
   createItemStack,
-  getBackpackSlotCapacity,
+  ensureGridLayout,
+  getBackpackGridDims,
   getCombinedArtifactBonuses,
   getCurrentCarryWeightKg,
+  getItemBaseGridSize,
+  getItemGridSize,
   getMaxCarryWeightKg,
   getMaxPlayerHp,
-  getSafeBoxCapacity,
+  getSafeBoxGridDims,
   getStackSellRubles,
   getStackValueRubles,
   getStackWeightKg,
   getStashCapacity,
   getXpForNextLevel,
+  moveItemInSpatialGrid,
   persistSave,
   resetPlayerSave,
-  tryStoreInList
+  rotateItemInSpatialGrid,
+  tryStoreInList,
+  tryStoreInSpatialGrid
 } from '../core/SaveManager';
 import { ITEMS, QUESTS, RAID_ZONES, RARITY_META } from '../data/items';
 import { RaidEngine, RaidHudState } from '../game/RaidEngine';
@@ -166,6 +175,9 @@ export class GameUI {
 
   private lastModalKey = '';
   private perkKeyHandler: ((e: KeyboardEvent) => void) | null = null;
+  private selectedGridItem: { zone: 'safebox' | 'backpack'; uid: string } | null = null;
+  private dragGridItem: { from: 'safebox' | 'backpack' | 'loot'; uid: string; rotated: boolean } | null = null;
+  private gridVersion = 0;
 
   constructor(
     root: HTMLElement,
@@ -181,8 +193,36 @@ export class GameUI {
     this.engine = engine;
     this.input = input;
     this.sound = sound;
+    window.addEventListener('keydown', this.handleGridHotkey);
     this.showBunker();
   }
+
+  private handleGridHotkey = (e: KeyboardEvent): void => {
+    if (e.code !== 'KeyR') return;
+    if (!this.selectedGridItem) return;
+    const inBunkerGrid = this.mode === 'bunker' && this.bunkerTab === 'stash';
+    const inRaidGrid = this.mode === 'raid' && (this.lastModalKey.startsWith('loot:') || this.lastModalKey.startsWith('bag:'));
+    if (!inBunkerGrid && !inRaidGrid) return;
+
+    e.preventDefault();
+    e.stopPropagation();
+    const { zone, uid } = this.selectedGridItem;
+    if (inRaidGrid) {
+      this.engine.rotateGridItem(zone, uid);
+      this.gridVersion++;
+    } else {
+      const list = zone === 'safebox' ? this.save.safeBoxItems : this.save.backpackItems;
+      const dims = zone === 'safebox' ? getSafeBoxGridDims(this.save) : getBackpackGridDims(this.save);
+      if (rotateItemInSpatialGrid(list, dims.cols, dims.rows, uid)) {
+        persistSave(this.save);
+        this.sound.playUiClick();
+        this.renderBunker();
+      } else {
+        this.sound.playError();
+        this.showBunker('⚠️ 周围格子受阻无法原地旋转，请先挪到空位再按 [R] 旋转！');
+      }
+    }
+  };
 
   private isTouchControlsEnabled(): boolean {
     if (this.save.touchMode === 'on') return true;
@@ -315,7 +355,10 @@ export class GameUI {
     const sEff = sStack ? computeWeaponStats(sStack) : null;
     const armor = this.save.loadout.armor ? ITEMS[this.save.loadout.armor.itemId] : null;
     const pack = this.save.loadout.backpack ? ITEMS[this.save.loadout.backpack.itemId] : null;
-    const safeCap = getSafeBoxCapacity(this.save);
+    const safeD = getSafeBoxGridDims(this.save);
+    const safeUsed = countOccupiedGridCells(this.save.safeBoxItems);
+    const bpD = getBackpackGridDims(this.save);
+    const bpUsed = countOccupiedGridCells(this.save.backpackItems);
     const art = getCombinedArtifactBonuses(this.save);
 
     const fmtEquipGunLine = (def: typeof pGun, eff: typeof pEff) => {
@@ -375,8 +418,8 @@ export class GameUI {
               <div>主武器：${fmtEquipGunLine(pGun, pEff)}</div>
               <div>副武器：${fmtEquipGunLine(sGun, sEff)}</div>
               <div>护甲防护：<strong>${armor ? `${armor.icon} ${armor.cnName}` : '<span style="color:#ff7b82;">无护甲 (易受伤!)</span>'}</strong></div>
-              <div>战术背包：<strong>${pack ? `${pack.icon} ${pack.cnName}` : '基础口袋 (8格)'}</strong>（当前带入 ${this.save.backpackItems.length} 组物资）</div>
-              <div>🔒 保险安全箱：<strong style="color:var(--pz-cyan);">${this.save.safeBoxItems.length} / ${safeCap} 格</strong>（阵亡 100% 保留！）</div>
+              <div>战术背包：<strong>${pack ? `${pack.icon} ${pack.cnName}` : '基础行囊'}</strong>（${bpD.cols}×${bpD.rows} 网格 · 已占 ${bpUsed}/${bpD.cols * bpD.rows} 格）</div>
+              <div>🔒 保险安全箱：<strong style="color:var(--pz-cyan);">${safeD.cols}×${safeD.rows} 网格 (已占 ${safeUsed}/${safeD.cols * safeD.rows} 格)</strong>（手动拼图摆放 · 阵亡不掉！）</div>
               ${
                 art.hpRegenPerSec > 0 || art.speedBonus > 0 || art.damageReductionBonus > 0
                   ? `<div style="color:var(--pz-green); font-size:12px;">✨ 神器加成：回血 +${art.hpRegenPerSec.toFixed(1)}/s ｜ 移速 +${Math.round(art.speedBonus * 100)}% ｜ 减伤 +${Math.round(art.damageReductionBonus * 100)}%</div>`
@@ -458,6 +501,10 @@ export class GameUI {
         <div>
           <div class="item-head">
             <span style="color:${rm.color};">${def.icon} ${def.cnName}</span>
+            <span class="grid-size-pill">${(() => {
+              const sz = getItemBaseGridSize(st.itemId);
+              return `${sz.w}×${sz.h}`;
+            })()}</span>
           </div>
           <div style="font-size:10px; color:#b6c2b9; margin-top:2px;">${subTag} · ${totalW.toFixed(1)}kg</div>
           ${weaponSpecsHtml}
@@ -473,9 +520,404 @@ export class GameUI {
     `;
   }
 
+  private renderSelectedGridToolbarHtml(context: 'bunker' | 'raid'): string {
+    if (!this.selectedGridItem) {
+      return `
+        <div class="spatial-toolbar-hint">
+          🧩 <strong>网格拼图操作</strong>：点击物品选中 → 点击任意空格挪位 / 拖拽移动 / 按 <strong>R</strong> 或点旋转键调整方向（支持安全箱 ↔ 背包跨格摆放）
+        </div>
+      `;
+    }
+    const { zone, uid } = this.selectedGridItem;
+    const list = zone === 'safebox' ? this.save.safeBoxItems : this.save.backpackItems;
+    const st = list.find((i) => i.uid === uid);
+    if (!st) {
+      this.selectedGridItem = null;
+      return '';
+    }
+    const def = ITEMS[st.itemId];
+    if (!def) return '';
+    const sz = getItemGridSize(st.itemId, st.rotated);
+    const baseSz = getItemBaseGridSize(st.itemId);
+    const canRotate = baseSz.w !== baseSz.h;
+    const isMed = Boolean(def.med);
+    const rm = RARITY_META[def.rarity];
+
+    return `
+      <div class="spatial-toolbar-active">
+        <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+          <span style="color:${rm.color}; font-weight:900;">${def.icon} ${def.cnName}</span>
+          <span class="grid-size-pill">${sz.w}×${sz.h}${st.rotated ? ' ↻' : ''}</span>
+          <span style="font-size:11px; color:#b7c9bb;">点击目标空格放置</span>
+        </div>
+        <div style="display:flex; gap:5px; flex-wrap:wrap;">
+          ${
+            canRotate
+              ? `<button class="pz-btn pz-btn-amber" data-grid-act="rotate" style="padding:4px 9px; font-size:11px;">🔄 旋转90° [R]</button>`
+              : ''
+          }
+          ${
+            zone === 'backpack'
+              ? `<button class="pz-btn" data-grid-act="to_safe" style="padding:4px 9px; font-size:11px; border-color:var(--pz-cyan); color:var(--pz-cyan);">🔒 放安全箱</button>`
+              : `<button class="pz-btn" data-grid-act="to_bag" style="padding:4px 9px; font-size:11px;">🎒 移回背包</button>`
+          }
+          ${
+            context === 'bunker'
+              ? `<button class="pz-btn pz-btn-green" data-grid-act="to_stash" style="padding:4px 9px; font-size:11px;">📦 存入仓库</button>`
+              : `${isMed ? `<button class="pz-btn pz-btn-green" data-grid-act="use_med" style="padding:4px 9px; font-size:11px;">💊 使用</button>` : ''}${
+                  zone === 'backpack'
+                    ? `<button class="pz-btn pz-btn-red" data-grid-act="drop" style="padding:4px 9px; font-size:11px;">🗑️ 丢弃</button>`
+                    : ''
+                }`
+          }
+          <button class="pz-btn" data-grid-act="deselect" style="padding:4px 8px; font-size:11px;">✕</button>
+        </div>
+      </div>
+    `;
+  }
+
+  private renderSpatialGridSectionHtml(
+    zone: 'safebox' | 'backpack',
+    context: 'bunker' | 'raid'
+  ): string {
+    const list = zone === 'safebox' ? this.save.safeBoxItems : this.save.backpackItems;
+    const dims = zone === 'safebox' ? getSafeBoxGridDims(this.save) : getBackpackGridDims(this.save);
+    ensureGridLayout(list, dims.cols, dims.rows);
+
+    const usedCells = countOccupiedGridCells(list);
+    const totalCells = dims.cols * dims.rows;
+    const isSafe = zone === 'safebox';
+    const hasSelection = Boolean(this.selectedGridItem);
+
+    // Background clickable/droppable cells
+    let cellsHtml = '';
+    for (let y = 0; y < dims.rows; y++) {
+      for (let x = 0; x < dims.cols; x++) {
+        cellsHtml += `<div class="sp-cell ${hasSelection ? 'sp-cell-target' : ''}" data-grid-cell="${zone}:${x}:${y}" style="grid-column:${x + 1}; grid-row:${y + 1};"></div>`;
+      }
+    }
+
+    // Placed multi-cell item blocks
+    const itemsHtml = list
+      .map((st) => {
+        const def = ITEMS[st.itemId];
+        if (!def) return '';
+        const rm = RARITY_META[def.rarity];
+        const gx = st.gridX ?? 0;
+        const gy = st.gridY ?? 0;
+        const { w, h } = getItemGridSize(st.itemId, st.rotated);
+        const isSel = this.selectedGridItem?.zone === zone && this.selectedGridItem.uid === st.uid;
+        const val = getStackValueRubles(st);
+        const compact = w === 1 && h === 1;
+        return `
+          <div class="sp-item ${isSel ? 'sp-selected' : ''} ${def.rarity === 'mythic' ? 'mythic-pulse' : ''}"
+            draggable="true"
+            data-grid-item="${zone}:${st.uid}"
+            title="${def.cnName} (${w}×${h}) · 估值 ₽${val.toLocaleString()} · 点击选中/拖拽摆放/按R旋转"
+            style="grid-column:${gx + 1} / span ${w}; grid-row:${gy + 1} / span ${h}; background:${rm.bg}; border-color:${isSel ? '#ffe266' : rm.border};">
+            <span class="sp-item-dim">${w}×${h}${st.rotated ? '↻' : ''}</span>
+            <div class="sp-item-icon">${def.icon}</div>
+            <div class="sp-item-name" style="color:${rm.color};">${compact ? def.cnName.slice(0, 4) : def.cnName}</div>
+            ${!compact ? `<div class="sp-item-val">₽${val >= 1000 ? `${(val / 1000).toFixed(val >= 10000 ? 0 : 1)}k` : val}</div>` : ''}
+            ${st.count > 1 ? `<span class="sp-item-qty">×${st.count}</span>` : ''}
+          </div>
+        `;
+      })
+      .join('');
+
+    return `
+      <div class="sp-section ${isSafe ? 'sp-section-safe' : ''}">
+        <div class="sp-header">
+          <div style="font-size:12px; font-weight:800; color:${isSafe ? 'var(--pz-cyan)' : '#dce6de'};">
+            ${
+              isSafe
+                ? `🔒 钛合金安全箱 · ${dims.cols}×${dims.rows} 网格 (${usedCells}/${totalCells}格 · 阵亡不掉!)`
+                : `🎒 随身战术背包 · ${dims.cols}×${dims.rows} 网格 (${usedCells}/${totalCells}格)`
+            }
+          </div>
+          <button class="pz-btn" data-grid-pack="${zone}" style="padding:2px 8px; font-size:10px;" title="自动按大小紧缩排列格子">🧩 紧缩整理</button>
+        </div>
+        <div class="sp-grid ${isSafe ? 'sp-grid-safe' : ''}" data-grid-zone="${zone}" data-grid-ctx="${context}"
+          style="grid-template-columns:repeat(${dims.cols}, var(--sp-cell-size)); grid-template-rows:repeat(${dims.rows}, var(--sp-cell-size));">
+          ${cellsHtml}
+          ${itemsHtml}
+        </div>
+      </div>
+    `;
+  }
+
+  private bindSpatialGridEvents(scope: HTMLElement, context: 'bunker' | 'raid'): void {
+    const refresh = () => {
+      if (context === 'bunker') {
+        persistSave(this.save);
+        this.renderBunker();
+      } else {
+        this.gridVersion++;
+      }
+    };
+
+    const performMoveToCell = (
+      from: 'safebox' | 'backpack' | 'loot',
+      uid: string,
+      to: 'safebox' | 'backpack',
+      gx: number,
+      gy: number,
+      rotated?: boolean
+    ) => {
+      if (from === 'loot' && context === 'raid') {
+        if (this.engine.lootContainerItemToCell(uid, to, gx, gy, Boolean(rotated))) {
+          this.selectedGridItem = null;
+          refresh();
+        }
+        return;
+      }
+      if (from === 'loot') return;
+
+      if (context === 'raid') {
+        if (this.engine.moveGridItem(from, uid, to, gx, gy, rotated)) {
+          this.selectedGridItem = { zone: to, uid };
+          refresh();
+        }
+        return;
+      }
+
+      // Bunker spatial grid move (same-grid or safebox <-> backpack!)
+      const srcList = from === 'safebox' ? this.save.safeBoxItems : this.save.backpackItems;
+      const dstList = to === 'safebox' ? this.save.safeBoxItems : this.save.backpackItems;
+      const dstDims = to === 'safebox' ? getSafeBoxGridDims(this.save) : getBackpackGridDims(this.save);
+      ensureGridLayout(dstList, dstDims.cols, dstDims.rows);
+
+      if (from === to) {
+        if (moveItemInSpatialGrid(srcList, dstDims.cols, dstDims.rows, uid, gx, gy, rotated)) {
+          this.sound.playUiClick();
+          this.selectedGridItem = { zone: to, uid };
+          refresh();
+        } else {
+          this.sound.playError();
+          this.showBunker('⚠️ 该网格位置空间不足或被占用，试试按 [R] 旋转方向或换空位！');
+        }
+      } else {
+        const idx = srcList.findIndex((i) => i.uid === uid);
+        if (idx === -1) return;
+        const item = srcList[idx];
+        const def = ITEMS[item.itemId];
+        if (to === 'safebox' && def?.category === 'backpack') {
+          this.sound.playError();
+          this.showBunker('⚠️ 战术背囊无法套娃放进安全箱！');
+          return;
+        }
+        const rot = rotated ?? Boolean(item.rotated);
+        const { w, h } = getItemGridSize(item.itemId, rot);
+        if (!canPlaceInGrid(dstList, dstDims.cols, dstDims.rows, gx, gy, w, h)) {
+          this.sound.playError();
+          this.showBunker('⚠️ 目标网格位置放不下此物品，可先按 [R] 旋转或挪动其他物品腾空位！');
+          return;
+        }
+        srcList.splice(idx, 1);
+        item.gridX = gx;
+        item.gridY = gy;
+        item.rotated = rot;
+        dstList.push(item);
+        this.sound.playPickup(false);
+        this.selectedGridItem = { zone: to, uid };
+        refresh();
+      }
+    };
+
+    // Auto-pack buttons
+    scope.querySelectorAll('[data-grid-pack]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const zone = (btn as HTMLElement).dataset.gridPack as 'safebox' | 'backpack';
+        if (context === 'raid') {
+          this.engine.autoPackGrid(zone);
+        } else {
+          const list = zone === 'safebox' ? this.save.safeBoxItems : this.save.backpackItems;
+          const dims = zone === 'safebox' ? getSafeBoxGridDims(this.save) : getBackpackGridDims(this.save);
+          autoPackSpatialGrid(list, dims.cols, dims.rows);
+          this.sound.playPickup(false);
+        }
+        this.selectedGridItem = null;
+        refresh();
+      });
+    });
+
+    // Click/Select & Drag-Start on placed grid items
+    scope.querySelectorAll('[data-grid-item]').forEach((el) => {
+      const [zone, uid] = ((el as HTMLElement).dataset.gridItem ?? '').split(':') as ['safebox' | 'backpack', string];
+
+      el.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (this.selectedGridItem?.zone === zone && this.selectedGridItem.uid === uid) {
+          this.selectedGridItem = null;
+        } else {
+          this.selectedGridItem = { zone, uid };
+          this.sound.playUiClick();
+        }
+        refresh();
+      });
+
+      // Double-click quick-rotates an item in place!
+      el.addEventListener('dblclick', (e) => {
+        e.stopPropagation();
+        if (context === 'raid') {
+          this.engine.rotateGridItem(zone, uid);
+        } else {
+          const list = zone === 'safebox' ? this.save.safeBoxItems : this.save.backpackItems;
+          const dims = zone === 'safebox' ? getSafeBoxGridDims(this.save) : getBackpackGridDims(this.save);
+          if (rotateItemInSpatialGrid(list, dims.cols, dims.rows, uid)) {
+            this.sound.playUiClick();
+          } else {
+            this.sound.playError();
+          }
+        }
+        this.selectedGridItem = { zone, uid };
+        refresh();
+      });
+
+      el.addEventListener('dragstart', (e) => {
+        const list = zone === 'safebox' ? this.save.safeBoxItems : this.save.backpackItems;
+        const st = list.find((i) => i.uid === uid);
+        this.dragGridItem = { from: zone, uid, rotated: Boolean(st?.rotated) };
+        this.selectedGridItem = { zone, uid };
+        (e as DragEvent).dataTransfer?.setData('text/plain', `${zone}:${uid}`);
+      });
+
+      el.addEventListener('dragend', () => {
+        this.dragGridItem = null;
+      });
+    });
+
+    // Click-to-place & Drag-Over / Drop on every grid cell
+    scope.querySelectorAll('[data-grid-cell]').forEach((cell) => {
+      const [zone, xStr, yStr] = ((cell as HTMLElement).dataset.gridCell ?? '').split(':');
+      const targetZone = zone as 'safebox' | 'backpack';
+      const gx = Number(xStr);
+      const gy = Number(yStr);
+
+      cell.addEventListener('click', () => {
+        if (!this.selectedGridItem) return;
+        const srcList =
+          this.selectedGridItem.zone === 'safebox' ? this.save.safeBoxItems : this.save.backpackItems;
+        const st = srcList.find((i) => i.uid === this.selectedGridItem!.uid);
+        performMoveToCell(this.selectedGridItem.zone, this.selectedGridItem.uid, targetZone, gx, gy, st?.rotated);
+      });
+
+      cell.addEventListener('dragover', (e) => {
+        if (!this.dragGridItem) return;
+        e.preventDefault();
+        (cell as HTMLElement).classList.add('sp-cell-dragover');
+      });
+
+      cell.addEventListener('dragleave', () => {
+        (cell as HTMLElement).classList.remove('sp-cell-dragover');
+      });
+
+      cell.addEventListener('drop', (e) => {
+        e.preventDefault();
+        (cell as HTMLElement).classList.remove('sp-cell-dragover');
+        if (!this.dragGridItem) return;
+        const { from, uid, rotated } = this.dragGridItem;
+        this.dragGridItem = null;
+        performMoveToCell(from, uid, targetZone, gx, gy, rotated);
+      });
+    });
+
+    // Selected-item action toolbar buttons
+    scope.querySelectorAll('[data-grid-act]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const act = (btn as HTMLElement).dataset.gridAct;
+        if (!this.selectedGridItem) return;
+        const { zone, uid } = this.selectedGridItem;
+
+        if (act === 'deselect') {
+          this.selectedGridItem = null;
+          refresh();
+          return;
+        }
+        if (act === 'rotate') {
+          if (context === 'raid') {
+            this.engine.rotateGridItem(zone, uid);
+            refresh();
+          } else {
+            const list = zone === 'safebox' ? this.save.safeBoxItems : this.save.backpackItems;
+            const dims = zone === 'safebox' ? getSafeBoxGridDims(this.save) : getBackpackGridDims(this.save);
+            if (rotateItemInSpatialGrid(list, dims.cols, dims.rows, uid)) {
+              this.sound.playUiClick();
+              refresh();
+            } else {
+              this.sound.playError();
+              this.showBunker('⚠️ 周围格子受阻无法原地旋转，请先挪到空位再旋转！');
+            }
+          }
+          return;
+        }
+        if (act === 'to_safe' || act === 'to_bag') {
+          if (context === 'raid') {
+            this.engine.moveCarryItemToSafeBox(uid, zone);
+            this.selectedGridItem = null;
+            refresh();
+          } else {
+            const srcList = zone === 'safebox' ? this.save.safeBoxItems : this.save.backpackItems;
+            const dstZone = act === 'to_safe' ? 'safebox' : 'backpack';
+            const dstList = dstZone === 'safebox' ? this.save.safeBoxItems : this.save.backpackItems;
+            const dstDims = dstZone === 'safebox' ? getSafeBoxGridDims(this.save) : getBackpackGridDims(this.save);
+            const idx = srcList.findIndex((i) => i.uid === uid);
+            if (idx === -1) return;
+            const item = srcList[idx];
+            if (dstZone === 'safebox' && ITEMS[item.itemId]?.category === 'backpack') {
+              this.sound.playError();
+              this.showBunker('⚠️ 背囊无法放入安全箱');
+              return;
+            }
+            if (tryStoreInSpatialGrid(dstList, dstDims.cols, dstDims.rows, { ...item })) {
+              srcList.splice(idx, 1);
+              this.selectedGridItem = null;
+              this.sound.playPickup(false);
+              refresh();
+            } else {
+              this.sound.playError();
+              this.showBunker(
+                dstZone === 'safebox'
+                  ? '⚠️ 安全箱没有足够的连续格子！试试手动旋转或挪动安全箱物品腾位！'
+                  : '⚠️ 背包没有足够的连续格子！'
+              );
+            }
+          }
+          return;
+        }
+        if (act === 'to_stash' && context === 'bunker') {
+          const srcList = zone === 'safebox' ? this.save.safeBoxItems : this.save.backpackItems;
+          const idx = srcList.findIndex((i) => i.uid === uid);
+          if (idx === -1) return;
+          if (tryStoreInList(this.save.stashItems, getStashCapacity(this.save), srcList[idx])) {
+            srcList.splice(idx, 1);
+            this.selectedGridItem = null;
+            this.sound.playUiClick();
+            refresh();
+          } else {
+            this.sound.playError();
+            this.showBunker('⚠️ 地堡大仓库已满！');
+          }
+          return;
+        }
+        if (act === 'use_med' && context === 'raid') {
+          this.selectedGridItem = null;
+          this.engine.useSpecificMedItem(uid);
+          refresh();
+          return;
+        }
+        if (act === 'drop' && context === 'raid' && zone === 'backpack') {
+          this.selectedGridItem = null;
+          this.engine.discardCarryItem(uid, 'backpack');
+          refresh();
+        }
+      });
+    });
+  }
+
   private buildStashTabHtml(): string {
-    const bpCap = getBackpackSlotCapacity(this.save);
-    const safeCap = getSafeBoxCapacity(this.save);
     const stashCap = getStashCapacity(this.save);
 
     const renderEquipSlot = (
@@ -535,16 +977,11 @@ export class GameUI {
           </div>
 
           <div style="margin-top:10px;">
-            <div style="font-size:12px; font-weight:800; color:var(--pz-cyan); margin-bottom:6px;">
-              🔒 钛合金安全箱 (${this.save.safeBoxItems.length} / ${safeCap} 格 · 阵亡不掉落！点击移回仓库)
-            </div>
-            <div class="item-grid">
-              ${
-                this.save.safeBoxItems.length > 0
-                  ? this.save.safeBoxItems.map((s) => this.renderItemCardHtml(s, 'data-from-safe', '存入仓库')).join('')
-                  : `<div style="font-size:12px; color:#748578; padding:8px;">可将贵重药品、钥匙数据或局内摸到的大红锁入此处</div>`
-              }
-            </div>
+            ${this.renderSelectedGridToolbarHtml('bunker')}
+          </div>
+
+          <div style="margin-top:8px;">
+            ${this.renderSpatialGridSectionHtml('safebox', 'bunker')}
           </div>
 
           <div style="margin-top:12px;">
@@ -557,16 +994,7 @@ export class GameUI {
           </div>
 
           <div style="margin-top:12px;">
-            <div style="font-size:12px; font-weight:800; color:#dce6de; margin-bottom:6px;">
-              🎒 随身背包 (${this.save.backpackItems.length} / ${bpCap} 格 · 点击存入仓库)
-            </div>
-            <div class="item-grid">
-              ${
-                this.save.backpackItems.length > 0
-                  ? this.save.backpackItems.map((s) => this.renderItemCardHtml(s, 'data-from-bag', '存入仓库')).join('')
-                  : `<div style="font-size:12px; color:#748578; padding:8px;">背包为空（从右侧大仓库点击弹药/药品带入禁区）</div>`
-              }
-            </div>
+            ${this.renderSpatialGridSectionHtml('backpack', 'bunker')}
           </div>
         </div>
 
@@ -1031,8 +1459,9 @@ export class GameUI {
     const prevModId = gunStack.mods?.[slot];
     if (prevModId) {
       const prevStack = createItemStack(prevModId, 1);
+      const bpD = getBackpackGridDims(this.save);
       if (!tryStoreInList(this.save.stashItems, getStashCapacity(this.save) + 10, prevStack)) {
-        tryStoreInList(this.save.backpackItems, getBackpackSlotCapacity(this.save) + 5, prevStack);
+        tryStoreInSpatialGrid(this.save.backpackItems, bpD.cols, bpD.rows, prevStack);
       }
     }
 
@@ -1071,9 +1500,10 @@ export class GameUI {
     const modDef = ITEMS[modId];
     const returned = createItemStack(modId, 1);
 
+    const bpD = getBackpackGridDims(this.save);
     if (
       !tryStoreInList(this.save.stashItems, getStashCapacity(this.save), returned) &&
-      !tryStoreInList(this.save.backpackItems, getBackpackSlotCapacity(this.save), returned)
+      !tryStoreInSpatialGrid(this.save.backpackItems, bpD.cols, bpD.rows, returned)
     ) {
       this.sound.playError();
       this.showBunker('⚠️ 仓库与随身背包已满，请先腾出 1 个格子再拆卸配件！');
@@ -1384,7 +1814,7 @@ export class GameUI {
         lv: h.safeBoxLv,
         maxLv: 5,
         cost: costTable(h.safeBoxLv, [35000, 90000, 200000, 420000]),
-        benefit: '容量 2格 → 3格 → 4格 → 5格 → 6格（局内摸到大红锁进安全箱，撤离失败也 100% 带回！）'
+        benefit: '2D网格扩容：2×2 (4格) → 3×2 (6格) → 3×3 (9格) → 4×3 (12格) → 4×4 (16格)，自由旋转拼图装下大红与黑匣子，阵亡 100% 带回！'
       },
       {
         key: 'scannerLv',
@@ -1575,7 +2005,7 @@ export class GameUI {
 
   private quickRestockForRaid(): void {
     let spent = 0;
-    const bpCap = getBackpackSlotCapacity(this.save);
+    const bpD = getBackpackGridDims(this.save);
 
     // Ensure weapon mags are topped up (using modded extended/drum mag capacity!) & plenty of reserve ammo in backpack!
     for (const wSlot of [this.save.loadout.primary, this.save.loadout.secondary]) {
@@ -1598,7 +2028,7 @@ export class GameUI {
         for (let i = this.save.stashItems.length - 1; i >= 0 && need > 0; i--) {
           if (this.save.stashItems[i].itemId === ammoDef.id) {
             const take = Math.min(need, this.save.stashItems[i].count);
-            if (tryStoreInList(this.save.backpackItems, bpCap, createItemStack(ammoDef.id, take))) {
+            if (tryStoreInSpatialGrid(this.save.backpackItems, bpD.cols, bpD.rows, createItemStack(ammoDef.id, take))) {
               this.save.stashItems[i].count -= take;
               if (this.save.stashItems[i].count <= 0) this.save.stashItems.splice(i, 1);
               need -= take;
@@ -1608,7 +2038,7 @@ export class GameUI {
         // Buy remaining from Sidorovich automatically if affordable
         if (need > 0 && this.save.rubles >= need * ammoDef.price) {
           const buyStack = createItemStack(ammoDef.id, need);
-          if (tryStoreInList(this.save.backpackItems, bpCap, buyStack)) {
+          if (tryStoreInSpatialGrid(this.save.backpackItems, bpD.cols, bpD.rows, buyStack)) {
             this.save.rubles -= need * ammoDef.price;
             spent += need * ammoDef.price;
           }
@@ -1842,9 +2272,11 @@ export class GameUI {
         });
       });
     };
-    bindMoveToStash('data-from-safe', this.save.safeBoxItems);
     bindMoveToStash('data-from-pocket', this.save.pocketSlots);
-    bindMoveToStash('data-from-bag', this.save.backpackItems);
+
+    if (this.bunkerTab === 'stash') {
+      this.bindSpatialGridEvents(this.root, 'bunker');
+    }
 
     // Click item in Stash -> Equip (if weapon/armor/backpack/artifact) OR Move to Pockets/Backpack!
     this.root.querySelectorAll('[data-from-stash]').forEach((card) => {
@@ -1886,22 +2318,24 @@ export class GameUI {
           if (!this.save.loadout.artifact1) swapSlot('artifact1');
           else swapSlot('artifact2');
         } else if (def.category === 'med' || def.category === 'throwable') {
+          const bpD = getBackpackGridDims(this.save);
           if (
             tryStoreInList(this.save.pocketSlots, 4, st) ||
-            tryStoreInList(this.save.backpackItems, getBackpackSlotCapacity(this.save), st)
+            tryStoreInSpatialGrid(this.save.backpackItems, bpD.cols, bpD.rows, st)
           ) {
             this.save.stashItems.splice(idx, 1);
           } else {
             this.sound.playError();
-            this.showBunker('⚠️ 随身口袋与背包已满！');
+            this.showBunker('⚠️ 随身口袋与背包网格已满！可旋转或整理网格腾空位');
             return;
           }
         } else {
-          if (tryStoreInList(this.save.backpackItems, getBackpackSlotCapacity(this.save), st)) {
+          const bpD = getBackpackGridDims(this.save);
+          if (tryStoreInSpatialGrid(this.save.backpackItems, bpD.cols, bpD.rows, st)) {
             this.save.stashItems.splice(idx, 1);
           } else {
             this.sound.playError();
-            this.showBunker('⚠️ 随身背包已满！');
+            this.showBunker('⚠️ 随身背包网格空间不足！可手动旋转/整理格子腾位');
             return;
           }
         }
@@ -1946,7 +2380,10 @@ export class GameUI {
           placed = true;
         } else if (
           def.category === 'ammo' &&
-          tryStoreInList(this.save.backpackItems, getBackpackSlotCapacity(this.save), stack)
+          (() => {
+            const bpD = getBackpackGridDims(this.save);
+            return tryStoreInSpatialGrid(this.save.backpackItems, bpD.cols, bpD.rows, stack);
+          })()
         ) {
           placed = true;
         } else if (tryStoreInList(this.save.stashItems, getStashCapacity(this.save), stack)) {
@@ -2538,8 +2975,14 @@ export class GameUI {
 
     // Build deterministic signature so we only re-render DOM when items/inspection state changes,
     // updating only the progress bar width during smooth 60fps search-wheel scanning!
+    const gridSig = (list: ItemStack[]) =>
+      list.map((i) => `${i.uid}_${i.count}_${i.gridX ?? 0}_${i.gridY ?? 0}_${i.rotated ? 1 : 0}`).join(',');
+    const selSig = this.selectedGridItem
+      ? `${this.selectedGridItem.zone}:${this.selectedGridItem.uid}`
+      : 'none';
+
     if (h.openContainer) {
-      const sig = `loot:${h.openContainer.id}:${h.openContainer.items.map((i) => `${i.uid}_${i.count}_${i.inspected ? 1 : 0}`).join(',')}:bag:${this.save.backpackItems.length}:${this.save.safeBoxItems.length}:${this.save.pocketSlots.length}`;
+      const sig = `loot:${h.openContainer.id}:${h.openContainer.items.map((i) => `${i.uid}_${i.count}_${i.inspected ? 1 : 0}`).join(',')}:sb:${gridSig(this.save.safeBoxItems)}:bp:${gridSig(this.save.backpackItems)}:pk:${this.save.pocketSlots.length}:sel:${selSig}:v:${this.gridVersion}`;
       if (sig !== this.lastModalKey) {
         this.lastModalKey = sig;
         this.renderRaidLootModal(host, h);
@@ -2552,7 +2995,7 @@ export class GameUI {
     }
 
     if (h.bagOpen) {
-      const sig = `bag:${this.save.backpackItems.map((i) => `${i.uid}_${i.count}`).join(',')}:${this.save.safeBoxItems.map((i) => `${i.uid}_${i.count}`).join(',')}:${this.save.pocketSlots.map((i) => `${i.uid}_${i.count}`).join(',')}`;
+      const sig = `bag:sb:${gridSig(this.save.safeBoxItems)}:bp:${gridSig(this.save.backpackItems)}:pk:${this.save.pocketSlots.map((i) => `${i.uid}_${i.count}`).join(',')}:sel:${selSig}:v:${this.gridVersion}`;
       if (sig !== this.lastModalKey) {
         this.lastModalKey = sig;
         this.renderRaidBagModal(host);
@@ -2644,17 +3087,15 @@ export class GameUI {
 
   private renderRaidLootModal(host: HTMLElement, h: RaidHudState): void {
     const cont = h.openContainer!;
-    const safeCap = getSafeBoxCapacity(this.save);
-    const bpCap = getBackpackSlotCapacity(this.save);
     const allInspected = cont.items.length > 0 && cont.items.every((i) => i.inspected);
 
     host.innerHTML = `
       <div class="raid-overlay-modal">
-        <div class="loot-window">
+        <div class="loot-window" style="max-width:980px;">
           <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; border-bottom:1px solid var(--pz-border); padding-bottom:8px;">
             <div>
               <strong style="font-size:16px; color:var(--pz-amber);">🔍 搜刮战利品：${cont.nameCn}</strong>
-              <span style="font-size:12px; color:var(--pz-muted); margin-left:8px;">（单击已鉴定物品立即收入囊中）</span>
+              <span style="font-size:12px; color:var(--pz-muted); margin-left:8px;">（单击快捷拾取，或直接拖拽到右侧安全箱/背包格子！）</span>
             </div>
             <div style="display:flex; gap:8px;">
               ${allInspected ? `<button class="pz-btn pz-btn-amber" id="btn-take-all">⚡ 一键全拿</button>` : ''}
@@ -2687,53 +3128,31 @@ export class GameUI {
                             `;
                           }
                           const def = ITEMS[st.itemId];
-                          const canSafe =
-                            def &&
-                            def.category !== 'weapon' &&
-                            def.category !== 'armor' &&
-                            def.category !== 'backpack' &&
-                            this.save.safeBoxItems.length < safeCap;
-                          const extraSafeBtn =
-                            canSafe && (def.rarity === 'mythic' || def.rarity === 'legendary' || def.rarity === 'epic')
-                              ? `<button class="pz-btn" data-loot-safe="${st.uid}" style="margin-top:4px; width:100%; padding:3px 4px; font-size:10px; border-color:var(--pz-cyan); color:var(--pz-cyan);">🔒 直接锁入安全箱</button>`
-                              : '';
-                          return this.renderItemCardHtml(st, 'data-loot-take', '点击拾取', extraSafeBtn);
+                          const canSafe = def && def.category !== 'backpack';
+                          const extraSafeBtn = canSafe
+                            ? `<button class="pz-btn" data-loot-safe="${st.uid}" style="margin-top:4px; width:100%; padding:3px 4px; font-size:10px; border-color:var(--pz-cyan); color:var(--pz-cyan);">🔒 放进安全箱</button>`
+                            : '';
+                          return this.renderItemCardHtml(st, 'data-loot-take', '点击/拖拽拾取', extraSafeBtn);
                         })
                         .join('')
                 }
               </div>
             </div>
 
-            <div>
-              <div style="font-size:12px; font-weight:800; color:var(--pz-cyan); margin-bottom:6px;">
-                🔒 随身安全箱 (${this.save.safeBoxItems.length}/${safeCap} · 阵亡不掉！)
-              </div>
-              <div class="item-grid" style="margin-bottom:10px;">
-                ${
-                  this.save.safeBoxItems.length > 0
-                    ? this.save.safeBoxItems.map((s) => this.renderItemCardHtml(s, 'data-raid-safe-out', '移回背包')).join('')
-                    : `<div style="font-size:11px; color:#6e8073; padding:6px;">空（摸到大红点“锁入安全箱”稳赚不赔！）</div>`
-                }
-              </div>
-
-              <div style="font-size:12px; font-weight:800; color:#dce6de; margin-bottom:6px;">
-                🎒 随身背包 (${this.save.backpackItems.length}/${bpCap} · 点击锁入安全箱或丢弃腾位)
-              </div>
-              <div class="item-grid">
-                ${this.save.backpackItems
-                  .map((s) => {
-                    const dropBtn = `<button class="pz-btn pz-btn-red" data-raid-drop="${s.uid}" style="margin-top:4px; width:100%; padding:2px 4px; font-size:10px;">丢弃腾位</button>`;
-                    return this.renderItemCardHtml(s, 'data-raid-to-safe', '移入安全箱', dropBtn);
-                  })
-                  .join('')}
-              </div>
+            <div style="display:flex; flex-direction:column; gap:10px;">
+              ${this.renderSelectedGridToolbarHtml('raid')}
+              ${this.renderSpatialGridSectionHtml('safebox', 'raid')}
+              ${this.renderSpatialGridSectionHtml('backpack', 'raid')}
             </div>
           </div>
         </div>
       </div>
     `;
 
-    host.querySelector('#btn-close-loot')?.addEventListener('click', () => this.engine.closeOverlays());
+    host.querySelector('#btn-close-loot')?.addEventListener('click', () => {
+      this.selectedGridItem = null;
+      this.engine.closeOverlays();
+    });
     host.querySelector('#btn-take-all')?.addEventListener('click', () => {
       const uids = cont.items.filter((i) => i.inspected).map((i) => i.uid);
       for (const uid of uids) this.engine.lootContainerItem(uid, false);
@@ -2748,35 +3167,25 @@ export class GameUI {
     });
 
     host.querySelectorAll('[data-loot-take]').forEach((card) => {
-      card.addEventListener('click', () => {
-        const uid = (card as HTMLElement).dataset.lootTake!;
+      const el = card as HTMLElement;
+      const uid = el.dataset.lootTake!;
+      el.setAttribute('draggable', 'true');
+      el.addEventListener('dragstart', (e) => {
+        this.dragGridItem = { from: 'loot', uid, rotated: false };
+        (e as DragEvent).dataTransfer?.setData('text/plain', `loot:${uid}`);
+      });
+      el.addEventListener('dragend', () => {
+        this.dragGridItem = null;
+      });
+      el.addEventListener('click', () => {
         this.engine.lootContainerItem(uid, false);
       });
     });
 
-    host.querySelectorAll('[data-raid-safe-out]').forEach((card) => {
-      card.addEventListener('click', () => {
-        this.engine.moveCarryItemToSafeBox((card as HTMLElement).dataset.raidSafeOut!, 'safebox');
-      });
-    });
-
-    host.querySelectorAll('[data-raid-drop]').forEach((btn) => {
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        this.engine.discardCarryItem((btn as HTMLElement).dataset.raidDrop!, 'backpack');
-      });
-    });
-
-    host.querySelectorAll('[data-raid-to-safe]').forEach((card) => {
-      card.addEventListener('click', () => {
-        this.engine.moveCarryItemToSafeBox((card as HTMLElement).dataset.raidToSafe!, 'backpack');
-      });
-    });
+    this.bindSpatialGridEvents(host, 'raid');
   }
 
   private renderRaidBagModal(host: HTMLElement): void {
-    const safeCap = getSafeBoxCapacity(this.save);
-    const bpCap = getBackpackSlotCapacity(this.save);
     const carryVal = [...this.save.safeBoxItems, ...this.save.backpackItems, ...this.save.pocketSlots].reduce(
       (s, i) => s + getStackValueRubles(i),
       0
@@ -2784,84 +3193,57 @@ export class GameUI {
 
     host.innerHTML = `
       <div class="raid-overlay-modal">
-        <div class="loot-window">
+        <div class="loot-window" style="max-width:860px;">
           <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid var(--pz-border); padding-bottom:8px;">
             <div>
-              <strong style="font-size:16px; color:var(--pz-green);">🎒 战地行囊与安全箱</strong>
+              <strong style="font-size:16px; color:var(--pz-green);">🎒 战地行囊与安全箱（手动网格拼图）</strong>
               <span style="font-size:12px; color:var(--pz-amber); margin-left:10px;">当前携带物资估值：₽${carryVal.toLocaleString()}</span>
             </div>
             <button class="pz-btn pz-btn-green" id="btn-close-bag">返回战斗 (Tab)</button>
           </div>
 
           <div style="margin-top:10px;">
-            <div style="font-size:12px; font-weight:800; color:var(--pz-cyan); margin-bottom:6px;">
-              🔒 钛合金安全箱 (${this.save.safeBoxItems.length}/${safeCap} · 即使阵亡也 100% 带回地堡！)
-            </div>
-            <div class="item-grid">
-              ${
-                this.save.safeBoxItems.length > 0
-                  ? this.save.safeBoxItems.map((s) => this.renderItemCardHtml(s, 'data-bag-safe-out', '移回背包')).join('')
-                  : `<div style="font-size:12px; color:#748578; padding:8px;">安全箱为空（点击下方背包中的高价值战利品可锁入此处）</div>`
-              }
-            </div>
+            ${this.renderSelectedGridToolbarHtml('raid')}
           </div>
 
-          <div style="margin-top:12px;">
-            <div style="font-size:12px; font-weight:800; color:var(--pz-amber); margin-bottom:6px;">
-              🦺 战术口袋 (${this.save.pocketSlots.length}/4 · 点击医疗品可直接使用)
+          <div class="raid-bag-grids">
+            <div>
+              ${this.renderSpatialGridSectionHtml('safebox', 'raid')}
+              <div style="margin-top:12px;">
+                <div style="font-size:12px; font-weight:800; color:var(--pz-amber); margin-bottom:6px;">
+                  🦺 战术口袋 (${this.save.pocketSlots.length}/4 · 医疗品点击直接使用)
+                </div>
+                <div class="item-grid">
+                  ${this.save.pocketSlots
+                    .map((s) => {
+                      const isMed = Boolean(ITEMS[s.itemId]?.med);
+                      return this.renderItemCardHtml(s, isMed ? 'data-bag-use-med' : 'data-bag-pocket-safe', isMed ? '立即使用' : '放安全箱');
+                    })
+                    .join('')}
+                </div>
+              </div>
             </div>
-            <div class="item-grid">
-              ${this.save.pocketSlots
-                .map((s) => {
-                  const isMed = Boolean(ITEMS[s.itemId]?.med);
-                  return this.renderItemCardHtml(s, isMed ? 'data-bag-use-med' : 'data-bag-pocket-safe', isMed ? '立即使用' : '锁入安全箱');
-                })
-                .join('')}
-            </div>
-          </div>
 
-          <div style="margin-top:12px;">
-            <div style="font-size:12px; font-weight:800; color:#dce6de; margin-bottom:6px;">
-              🎒 随身背包 (${this.save.backpackItems.length}/${bpCap} · 点击锁入安全箱 / 医疗品点击使用)
-            </div>
-            <div class="item-grid">
-              ${this.save.backpackItems
-                .map((s) => {
-                  const isMed = Boolean(ITEMS[s.itemId]?.med);
-                  const dropBtn = `<button class="pz-btn pz-btn-red" data-bag-drop="${s.uid}" style="margin-top:4px; width:100%; padding:2px 4px; font-size:10px;">丢弃</button>`;
-                  return this.renderItemCardHtml(
-                    s,
-                    isMed ? 'data-bag-use-med' : 'data-bag-to-safe',
-                    isMed ? '立即使用' : '锁入安全箱',
-                    dropBtn
-                  );
-                })
-                .join('')}
+            <div>
+              ${this.renderSpatialGridSectionHtml('backpack', 'raid')}
             </div>
           </div>
         </div>
       </div>
     `;
 
-    host.querySelector('#btn-close-bag')?.addEventListener('click', () => this.engine.closeOverlays());
+    host.querySelector('#btn-close-bag')?.addEventListener('click', () => {
+      this.selectedGridItem = null;
+      this.engine.closeOverlays();
+    });
     host.querySelectorAll('[data-bag-use-med]').forEach((c) => {
       c.addEventListener('click', () => this.engine.useSpecificMedItem((c as HTMLElement).dataset.bagUseMed!));
-    });
-    host.querySelectorAll('[data-bag-safe-out]').forEach((c) => {
-      c.addEventListener('click', () => this.engine.moveCarryItemToSafeBox((c as HTMLElement).dataset.bagSafeOut!, 'safebox'));
     });
     host.querySelectorAll('[data-bag-pocket-safe]').forEach((c) => {
       c.addEventListener('click', () => this.engine.moveCarryItemToSafeBox((c as HTMLElement).dataset.bagPocketSafe!, 'pockets'));
     });
-    host.querySelectorAll('[data-bag-to-safe]').forEach((c) => {
-      c.addEventListener('click', () => this.engine.moveCarryItemToSafeBox((c as HTMLElement).dataset.bagToSafe!, 'backpack'));
-    });
-    host.querySelectorAll('[data-bag-drop]').forEach((btn) => {
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        this.engine.discardCarryItem((btn as HTMLElement).dataset.bagDrop!, 'backpack');
-      });
-    });
+
+    this.bindSpatialGridEvents(host, 'raid');
   }
 
   private renderBigMapModal(host: HTMLElement): void {

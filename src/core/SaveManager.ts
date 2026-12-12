@@ -1,5 +1,32 @@
 import { ITEMS } from '../data/items';
+import {
+  autoPackSpatialGrid,
+  canPlaceInGrid,
+  countOccupiedGridCells,
+  ensureGridLayout,
+  findFreeGridSpot,
+  getBackpackGridDims,
+  getItemBaseGridSize,
+  getItemGridSize,
+  getSafeBoxGridDims,
+  moveItemInSpatialGrid,
+  rotateItemInSpatialGrid
+} from './SpatialGrid';
 import { AmmoCaliber, ArtifactStats, ItemDef, ItemStack, ModSlot, PlayerSave, WeaponClass } from '../types/game';
+
+export {
+  autoPackSpatialGrid,
+  canPlaceInGrid,
+  countOccupiedGridCells,
+  ensureGridLayout,
+  findFreeGridSpot,
+  getBackpackGridDims,
+  getItemBaseGridSize,
+  getItemGridSize,
+  getSafeBoxGridDims,
+  moveItemInSpatialGrid,
+  rotateItemInSpatialGrid
+};
 
 const STORAGE_KEY = 'pocket_zone_extraction_save_v1';
 const GUNSMITH_GIFT_KEY = 'pocket_zone_gunsmith_gift_v2';
@@ -28,7 +55,7 @@ export function createItemStack(itemId: string, count = 1, inspected = true): It
 }
 
 export function createDefaultSave(): PlayerSave {
-  return {
+  const fresh: PlayerSave = {
     rubles: 4500,
     level: 1,
     xp: 0,
@@ -73,6 +100,9 @@ export function createDefaultSave(): PlayerSave {
     completedQuests: [],
     touchMode: 'auto'
   };
+  const bpD = getBackpackGridDims(fresh);
+  ensureGridLayout(fresh.backpackItems, bpD.cols, bpD.rows);
+  return fresh;
 }
 
 export function loadPlayerSave(): PlayerSave {
@@ -110,6 +140,11 @@ export function loadPlayerSave(): PlayerSave {
       );
       persistSave(loaded);
     }
+
+    const safeD = getSafeBoxGridDims(loaded);
+    const bpD = getBackpackGridDims(loaded);
+    ensureGridLayout(loaded.safeBoxItems, safeD.cols, safeD.rows);
+    ensureGridLayout(loaded.backpackItems, bpD.cols, bpD.rows);
 
     return loaded;
   } catch {
@@ -159,9 +194,8 @@ export function getMaxPlayerHp(save: PlayerSave): number {
 }
 
 export function getSafeBoxCapacity(save: PlayerSave): number {
-  const table = [2, 3, 4, 5, 6];
-  const idx = Math.max(0, Math.min(table.length - 1, save.hideout.safeBoxLv - 1));
-  return table[idx];
+  const d = getSafeBoxGridDims(save);
+  return d.cols * d.rows;
 }
 
 export function getStashCapacity(save: PlayerSave): number {
@@ -171,9 +205,8 @@ export function getStashCapacity(save: PlayerSave): number {
 }
 
 export function getBackpackSlotCapacity(save: PlayerSave): number {
-  const bpId = save.loadout.backpack?.itemId;
-  const bpDef = bpId ? ITEMS[bpId]?.backpack : undefined;
-  return bpDef ? bpDef.slots : 8;
+  const d = getBackpackGridDims(save);
+  return d.cols * d.rows;
 }
 
 export function getCombinedArtifactBonuses(save: PlayerSave): ArtifactStats {
@@ -426,6 +459,65 @@ export function getCurrentCarryWeightKg(save: PlayerSave): number {
   return Math.round(total * 10) / 10;
 }
 
+export function tryStoreInSpatialGrid(
+  list: ItemStack[],
+  cols: number,
+  rows: number,
+  incoming: ItemStack,
+  preferX?: number,
+  preferY?: number,
+  preferRotated = false
+): boolean {
+  const def = ITEMS[incoming.itemId];
+  if (!def) return false;
+
+  ensureGridLayout(list, cols, rows);
+
+  // Merge stackable items first (unless explicit manual grid placement was requested)
+  if (def.maxStack > 1 && preferX === undefined && preferY === undefined) {
+    for (const existing of list) {
+      if (incoming.count <= 0) return true;
+      if (existing.itemId === incoming.itemId && existing.count < def.maxStack) {
+        const space = def.maxStack - existing.count;
+        const move = Math.min(space, incoming.count);
+        existing.count += move;
+        incoming.count -= move;
+      }
+    }
+  }
+
+  while (incoming.count > 0) {
+    let spot: { x: number; y: number; rotated: boolean } | null = null;
+    if (preferX !== undefined && preferY !== undefined) {
+      const { w, h } = getItemGridSize(incoming.itemId, preferRotated);
+      if (canPlaceInGrid(list, cols, rows, preferX, preferY, w, h)) {
+        spot = { x: preferX, y: preferY, rotated: preferRotated };
+      } else {
+        // Explicit target cell was blocked
+        return false;
+      }
+      preferX = undefined;
+      preferY = undefined;
+    } else {
+      spot = findFreeGridSpot(list, cols, rows, incoming.itemId, undefined, preferRotated);
+    }
+
+    if (!spot) return false;
+    const chunk = Math.min(incoming.count, def.maxStack);
+    list.push({
+      ...incoming,
+      uid: makeUid(),
+      count: chunk,
+      inspected: true,
+      gridX: spot.x,
+      gridY: spot.y,
+      rotated: spot.rotated
+    });
+    incoming.count -= chunk;
+  }
+  return true;
+}
+
 /**
  * Adds an item stack into a target container array, merging with existing stacks first.
  * Returns true if completely stored; mutates `incoming.count` if partially merged.
@@ -516,6 +608,8 @@ export function applyRaidDeathPenalty(save: PlayerSave): boolean {
     save.loadout.backpack = createItemStack('sling_bag', 1);
     save.pocketSlots.push(createItemStack('bandage', 2), createItemStack('ai2_medkit', 1));
     save.backpackItems.push(createItemStack('ammo_9x18', 48));
+    const bpD = getBackpackGridDims(save);
+    ensureGridLayout(save.backpackItems, bpD.cols, bpD.rows);
     grantedRelief = true;
   }
   persistSave(save);
