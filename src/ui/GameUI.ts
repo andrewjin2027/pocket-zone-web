@@ -146,7 +146,10 @@ export class GameUI {
     toastsBox?: HTMLElement;
     weaponBtn?: HTMLElement;
     ammoText?: HTMLElement;
-    medBtn?: HTMLElement;
+    smartMedBtn?: HTMLElement;
+    touchMedWrap?: HTMLElement;
+    bandageBtn?: HTMLElement;
+    healHpBtn?: HTMLElement;
     radBtn?: HTMLElement;
     grenBtn?: HTMLElement;
     touchLootBtn?: HTMLElement;
@@ -376,7 +379,7 @@ export class GameUI {
             • <strong>🔍 读条搜刮大红</strong>：推门进入建筑搜刮<strong>铁皮保险箱、军火箱与强盗背包</strong>，放大镜鉴定出<span style="color:#ff5c66; font-weight:700;">【绝密大红 / 神器】</span>立刻塞入 <strong>🔒安全箱</strong>，就算撤离失败也稳赚不赔！<br>
             • <strong>🔩 螺母排雷摸神器</strong>：遇到闪烁蓝电或绿酸的<strong>禁区异象</strong>，按 <strong>B 键（或螺母按钮）</strong>扔出螺母引爆异象，即可趁 6.5 秒安全窗口冲进去摸走高价<strong>异象神器</strong>！<br>
             • <strong>🟢 装甲车撤离</strong>：右上角雷达与左上角罗盘实时指引<strong>绿色撤离点</strong>，踏入绿圈坚守 5.5 秒即可携带满包战利品撤回地堡！<br>
-            • <strong>💻 电脑键鼠</strong>：WASD 移动 / Shift 冲刺 / 鼠标瞄准射击 / <strong>F 或 E</strong> 开门搜刮 / R 换弹 / 3 打药止血 / 4 抗辐 / G 手雷 / B 扔螺母 / M 战术大地图。<br>
+            • <strong>💻 电脑键鼠</strong>：WASD 移动 / Shift 冲刺 / 鼠标瞄准射击 / <strong>F 或 E</strong> 开门搜刮 / R 换弹 / <strong>3 智能急救</strong>（自动适配止血/回血/降辐）或独立 <strong>4 止血 / 5 回血 / 6 抗辐</strong> / G 手雷 / B 扔螺母 / M 战术大地图。<br>
             • <strong>📱 手机触控</strong>：左摇杆走位（撞门自动推开），<strong>右摇杆拖动 360° 瞄准连射（轻点自动锁敌点射！）</strong>，右侧大按钮一键开箱舔包。
           </div>
 
@@ -2073,8 +2076,10 @@ export class GameUI {
           <div class="hud-hotbar pointer-auto">
             <button class="hot-slot active" id="r-hot-gun">🔫 武器 [1/2]</button>
             <div class="hot-slot" id="r-hot-ammo" style="min-width:82px; cursor:pointer;" title="点击换弹 [R]">8 / 48 [R]</div>
-            <button class="hot-slot" id="r-hot-med">🩹 急救 [3]</button>
-            <button class="hot-slot" id="r-hot-rad">🍾 抗辐 [4]</button>
+            <button class="hot-slot" id="r-hot-smart" title="自动按最紧急需求选择：止血 / 回血 / 降辐射 [3 或 H]">🩹 智能急救 [3]</button>
+            <button class="hot-slot" id="r-hot-bleed" title="专用止血绷带 [4]">🩸 止血 [4]</button>
+            <button class="hot-slot" id="r-hot-heal" title="专用治疗急救包 [5]">➕ 回血 [5]</button>
+            <button class="hot-slot" id="r-hot-rad" title="专用伏特加/抗辐针 [6]">🍾 抗辐 [6]</button>
             <button class="hot-slot" id="r-hot-gren">💣 手雷 [G]</button>
             <button class="hot-slot" id="r-hot-bolt" style="color:var(--pz-cyan);">🔩 螺母 [B]</button>
           </div>
@@ -2091,7 +2096,7 @@ export class GameUI {
               <button class="t-btn" id="t-btn-loot">🔍<span>搜刮</span></button>
               <button class="t-btn" id="t-btn-reload">🔄<span id="r-hot-ammo">换弹</span></button>
               <button class="t-btn" id="t-btn-swap">🔀<span id="r-hot-gun">切枪</span></button>
-              <button class="t-btn" id="t-btn-med">🩹<span id="r-hot-med">打药</span></button>
+              <button class="t-btn" id="t-btn-med">🩹<span id="r-hot-smart">智能药</span></button>
               <button class="t-btn" id="t-btn-bolt" style="color:var(--pz-cyan);">🔩<span>排雷</span></button>
               <button class="t-btn" id="t-btn-gren">💣<span id="r-hot-gren">手雷</span></button>
             </div>
@@ -2125,7 +2130,10 @@ export class GameUI {
       toastsBox: this.root.querySelector('#r-toasts') as HTMLElement,
       weaponBtn: this.root.querySelector('#r-hot-gun') as HTMLElement,
       ammoText: this.root.querySelector('#r-hot-ammo') as HTMLElement,
-      medBtn: this.root.querySelector('#r-hot-med') as HTMLElement,
+      smartMedBtn: this.root.querySelector('#r-hot-smart') as HTMLElement,
+      touchMedWrap: this.root.querySelector('#t-btn-med') as HTMLElement | undefined,
+      bandageBtn: this.root.querySelector('#r-hot-bleed') as HTMLElement | undefined,
+      healHpBtn: this.root.querySelector('#r-hot-heal') as HTMLElement | undefined,
       radBtn: this.root.querySelector('#r-hot-rad') as HTMLElement | undefined,
       grenBtn: this.root.querySelector('#r-hot-gren') as HTMLElement,
       touchLootBtn: this.root.querySelector('#t-btn-loot') as HTMLElement | undefined,
@@ -2148,7 +2156,9 @@ export class GameUI {
     this.raidDom.promptBtn?.addEventListener('click', () => this.input.triggerAction('interact'));
     this.root.querySelector('#r-hot-gun')?.addEventListener('click', () => this.input.triggerAction('swap'));
     this.root.querySelector('#r-hot-ammo')?.addEventListener('click', () => this.input.triggerAction('reload'));
-    this.root.querySelector('#r-hot-med')?.addEventListener('click', () => this.input.triggerAction('heal'));
+    this.root.querySelector('#r-hot-smart')?.addEventListener('click', () => this.input.triggerAction('smart_med'));
+    this.root.querySelector('#r-hot-bleed')?.addEventListener('click', () => this.input.triggerAction('bandage'));
+    this.root.querySelector('#r-hot-heal')?.addEventListener('click', () => this.input.triggerAction('heal_hp'));
     this.root.querySelector('#r-hot-rad')?.addEventListener('click', () => this.input.triggerAction('antirad'));
     this.root.querySelector('#r-hot-gren')?.addEventListener('click', () => this.input.triggerAction('grenade'));
     this.root.querySelector('#r-hot-bolt')?.addEventListener('click', () => this.input.triggerAction('bolt'));
@@ -2287,7 +2297,7 @@ export class GameUI {
     bindTouchBtn('#t-btn-loot', 'interact');
     bindTouchBtn('#t-btn-reload', 'reload');
     bindTouchBtn('#t-btn-swap', 'swap');
-    bindTouchBtn('#t-btn-med', 'heal');
+    bindTouchBtn('#t-btn-med', 'smart_med');
     bindTouchBtn('#t-btn-bolt', 'bolt');
     bindTouchBtn('#t-btn-gren', 'grenade');
   }
@@ -2379,11 +2389,29 @@ export class GameUI {
         ? `${h.mag}/${h.reserveAmmo}`
         : `${h.mag} / ${h.reserveAmmo} [R]`;
     }
-    if (d.medBtn) {
-      d.medBtn.textContent = this.isTouchControlsEnabled() ? `打药(${h.medCount})` : `🩹 急救 ×${h.medCount} [3]`;
+    if (d.smartMedBtn) {
+      const isTouch = this.isTouchControlsEnabled();
+      d.smartMedBtn.textContent = isTouch
+        ? h.smartMedIntent === 'idle'
+          ? `药(${h.medTotalCount})`
+          : h.smartMedTouchLabel
+        : `${h.smartMedLabel} [3]`;
+      const targetEl = isTouch ? d.touchMedWrap ?? d.smartMedBtn : d.smartMedBtn;
+      targetEl.classList.toggle('med-urgent-bleed', h.smartMedIntent === 'bleed');
+      targetEl.classList.toggle('med-urgent-rad', h.smartMedIntent === 'rad');
+      targetEl.classList.toggle('med-urgent-heal', h.smartMedIntent === 'heal');
+    }
+    if (d.bandageBtn) {
+      d.bandageBtn.textContent = `🩸 止血 ×${h.bandageCount} [4]`;
+      d.bandageBtn.classList.toggle('med-urgent-bleed', h.bleeding);
+    }
+    if (d.healHpBtn) {
+      d.healHpBtn.textContent = `➕ 回血 ×${h.healHpCount} [5]`;
+      d.healHpBtn.classList.toggle('med-urgent-heal', h.hp < h.maxHp * 0.65);
     }
     if (d.radBtn) {
-      d.radBtn.textContent = `🍾 抗辐 ×${h.antiradCount} [4]`;
+      d.radBtn.textContent = `🍾 抗辐 ×${h.antiradCount} [6]`;
+      d.radBtn.classList.toggle('med-urgent-rad', h.radiation >= 50);
     }
     if (d.grenBtn) {
       d.grenBtn.textContent = this.isTouchControlsEnabled() ? `雷(${h.grenadeCount})` : `💣 手雷 ×${h.grenadeCount} [G]`;

@@ -165,7 +165,12 @@ export interface RaidHudState {
   reloadingProgress: number; // 0..1
   medUseProgress: number; // 0..1
   medUseLabel: string;
-  medCount: number;
+  smartMedLabel: string;
+  smartMedTouchLabel: string;
+  smartMedIntent: 'bleed' | 'rad' | 'heal' | 'idle';
+  medTotalCount: number;
+  bandageCount: number;
+  healHpCount: number;
   antiradCount: number;
   grenadeCount: number;
   nearbyPrompt: string | null;
@@ -692,8 +697,10 @@ export class RaidEngine {
     if (inp.bagJustPressed) this.toggleBag();
     if (inp.mapJustPressed) this.toggleBigMap();
     if (inp.swapWeaponJustPressed) this.swapWeaponSlot();
-    if (inp.quickHealJustPressed) this.triggerSmartHeal();
-    if (inp.quickAntiradJustPressed) this.triggerSmartAntirad();
+    if (inp.smartMedJustPressed) this.triggerSmartHeal();
+    if (inp.bandageJustPressed) this.triggerDedicatedBandage();
+    if (inp.healHpJustPressed) this.triggerDedicatedHealHp();
+    if (inp.antiradJustPressed) this.triggerSmartAntirad();
     if (inp.grenadeJustPressed) this.throwFragGrenade();
     if (inp.boltJustPressed) this.throwStalkerBolt();
 
@@ -765,7 +772,7 @@ export class RaidEngine {
     if (this.radiation >= 55) {
       if (!this.radSicknessWarned) {
         this.radSicknessWarned = true;
-        this.pushToast('☢️ 警告：辐射超标 (≥55) 正在持续掉血！请按 [4] 使用伏特加或抗辐药！');
+        this.pushToast('☢️ 警告：辐射超标 (≥55) 正在持续掉血！按 [3] 智能消辐或按 [6] 使用抗辐药！');
       }
       const radDps = ((this.radiation - 50) / 50) * 3.2;
       this.hp -= radDps * dt;
@@ -775,12 +782,12 @@ export class RaidEngine {
         this.spawnFloatingPopup(
           this.px,
           this.py - 20,
-          `-${Math.max(1, Math.round(radDps * 1.4))} ☢️辐射超标[按4]`,
+          `-${Math.max(1, Math.round(radDps * 1.4))} ☢️辐射超标[按3/6]`,
           '#d4ff4d'
         );
       }
       if (this.hp <= 0) {
-        this.handlePlayerDeath('死于急性核辐射病（辐射≥55时记得按 [4] 喝伏特加或打抗辐针！）');
+        this.handlePlayerDeath('死于急性核辐射病（辐射≥55时按 [3] 智能急救或 [6] 喝伏特加/抗辐针！）');
         return;
       }
     } else if (this.radiation < 50) {
@@ -793,10 +800,10 @@ export class RaidEngine {
       if (this.bleedTickTimer <= 0) {
         this.bleedTickTimer = 1.0;
         this.decals.push({ x: this.px, y: this.py, r: 4 + Math.random() * 3, color: 'rgba(135, 16, 22, 0.55)' });
-        this.spawnFloatingPopup(this.px, this.py - 18, '-3 🩸流血[按3止血]', '#ff5263');
+        this.spawnFloatingPopup(this.px, this.py - 18, '-3 🩸流血[按3/4止血]', '#ff5263');
       }
       if (this.hp <= 0) {
-        this.handlePlayerDeath('失血过多倒在禁区（流血时请及时按 [3] 打绷带！）');
+        this.handlePlayerDeath('失血过多倒在禁区（流血时请及时按 [3] 智能急救或 [4] 打绷带！）');
         return;
       }
     }
@@ -1025,37 +1032,179 @@ export class RaidEngine {
     }
   }
 
+  private getAllCarryMeds(): ItemStack[] {
+    return [...this.save.pocketSlots, ...this.save.backpackItems, ...this.save.safeBoxItems];
+  }
+
+  private pickBestHealItem(allCarry: ItemStack[], missingHp: number): ItemStack | undefined {
+    const healers = allCarry.filter((i) => (ITEMS[i.itemId]?.med?.healHp ?? 0) >= 15);
+    if (healers.length === 0) return allCarry.find((i) => (ITEMS[i.itemId]?.med?.healHp ?? 0) > 0);
+    // Avoid wasting big 95-HP Army Medkits on minor scratches when AI-2 or Tushonka fits better!
+    if (missingHp >= 65) {
+      return [...healers].sort((a, b) => (ITEMS[b.itemId]?.med?.healHp ?? 0) - (ITEMS[a.itemId]?.med?.healHp ?? 0))[0];
+    }
+    const moderate = healers.find((i) => i.itemId === 'ai2_medkit');
+    if (moderate && missingHp >= 18) return moderate;
+    const light = healers.find((i) => i.itemId === 'tushonka');
+    if (light && missingHp < 28) return light;
+    return [...healers].sort((a, b) => (ITEMS[a.itemId]?.med?.healHp ?? 0) - (ITEMS[b.itemId]?.med?.healHp ?? 0))[0];
+  }
+
+  private pickBestAntiradItem(allCarry: ItemStack[]): ItemStack | undefined {
+    const radMeds = allCarry.filter((i) => (ITEMS[i.itemId]?.med?.clearsRad ?? 0) >= 25);
+    if (radMeds.length === 0) return undefined;
+    if (this.radiation >= 65) {
+      return radMeds.find((i) => i.itemId === 'antirad_pills') ?? radMeds[0];
+    }
+    return radMeds.find((i) => i.itemId === 'antirad_vodka') ?? radMeds[0];
+  }
+
+  private pickBestBandageItem(allCarry: ItemStack[], preferComboHeal: boolean): ItemStack | undefined {
+    const bleedMeds = allCarry.filter((i) => ITEMS[i.itemId]?.med?.curesBleed);
+    if (bleedMeds.length === 0) return undefined;
+    if (preferComboHeal) {
+      // When both bleeding AND low HP, Army Medkit cures both at once!
+      const combo = bleedMeds.find((i) => (ITEMS[i.itemId]?.med?.healHp ?? 0) >= 50);
+      if (combo) return combo;
+    }
+    // Otherwise prefer fast cheap Bandage instead of burning Army Medkit!
+    return bleedMeds.find((i) => i.itemId === 'bandage') ?? bleedMeds[0];
+  }
+
+  private resolveSmartMedChoice(): {
+    stack: ItemStack | null;
+    intent: 'bleed' | 'rad' | 'heal' | 'idle';
+    shortLabel: string;
+    touchLabel: string;
+  } {
+    const allCarry = this.getAllCarryMeds();
+    const missingHp = Math.max(0, this.maxHp - this.hp);
+    const hpRatio = this.hp / Math.max(1, this.maxHp);
+
+    const shortName = (st: ItemStack): string => {
+      if (st.itemId === 'bandage') return '绷带';
+      if (st.itemId === 'ai2_medkit') return 'AI-2';
+      if (st.itemId === 'army_medkit') return '军用急救';
+      if (st.itemId === 'antirad_vodka') return '伏特加';
+      if (st.itemId === 'antirad_pills') return '抗辐针';
+      if (st.itemId === 'tushonka') return '罐头';
+      return ITEMS[st.itemId]?.cnName.slice(0, 4) ?? '药剂';
+    };
+
+    // 1. Bleeding (if also low HP <55%, prefer Army Medkit combo; else fast Bandage)
+    if (this.bleeding) {
+      const b = this.pickBestBandageItem(allCarry, hpRatio < 0.55);
+      if (b) {
+        return {
+          stack: b,
+          intent: 'bleed',
+          shortLabel: `🩸 止血·${shortName(b)}`,
+          touchLabel: `止血(${shortName(b)})`
+        };
+      }
+    }
+
+    // 2. Critical Low HP (< 60%)
+    if (hpRatio < 0.6) {
+      const h = this.pickBestHealItem(allCarry, missingHp);
+      if (h) {
+        return {
+          stack: h,
+          intent: 'heal',
+          shortLabel: `➕ 急救·${shortName(h)}`,
+          touchLabel: `回血(${shortName(h)})`
+        };
+      }
+    }
+
+    // 3. Active Radiation Sickness (>= 55, draining HP!)
+    if (this.radiation >= 55) {
+      const r = this.pickBestAntiradItem(allCarry);
+      if (r) {
+        return {
+          stack: r,
+          intent: 'rad',
+          shortLabel: `☢️ 消辐·${shortName(r)}`,
+          touchLabel: `消辐(${shortName(r)})`
+        };
+      }
+    }
+
+    // 4. Normal Missing HP
+    if (missingHp >= 4) {
+      const h = this.pickBestHealItem(allCarry, missingHp);
+      if (h) {
+        return {
+          stack: h,
+          intent: 'heal',
+          shortLabel: `➕ 回血·${shortName(h)}`,
+          touchLabel: `回血(${shortName(h)})`
+        };
+      }
+    }
+
+    // 5. Mild/Moderate Radiation (>= 15)
+    if (this.radiation >= 15) {
+      const r = this.pickBestAntiradItem(allCarry);
+      if (r) {
+        return {
+          stack: r,
+          intent: 'rad',
+          shortLabel: `☢️ 消辐·${shortName(r)}`,
+          touchLabel: `消辐(${shortName(r)})`
+        };
+      }
+    }
+
+    return {
+      stack: null,
+      intent: 'idle',
+      shortLabel: '🩹 智能急救',
+      touchLabel: '智能药'
+    };
+  }
+
   private triggerSmartHeal(): void {
     if (this.medTimer > 0) return;
-    // Smartly prioritize Bleeding -> Critical HP -> Radiation Sickness (>=55) -> Missing HP -> Moderate Radiation
-    const allCarry = [...this.save.pocketSlots, ...this.save.backpackItems, ...this.save.safeBoxItems];
-    let best: ItemStack | undefined;
-    if (this.bleeding) {
-      best = allCarry.find((i) => ITEMS[i.itemId]?.med?.curesBleed);
-    }
-    if (!best && this.hp < this.maxHp * 0.65) {
-      best =
-        allCarry.find((i) => (ITEMS[i.itemId]?.med?.healHp ?? 0) >= 25) ??
-        allCarry.find((i) => (ITEMS[i.itemId]?.med?.healHp ?? 0) > 0);
-    }
-    if (!best && this.radiation >= 55) {
-      best = allCarry.find((i) => (ITEMS[i.itemId]?.med?.clearsRad ?? 0) >= 25);
-    }
-    if (!best && this.hp < this.maxHp) {
-      best =
-        allCarry.find((i) => (ITEMS[i.itemId]?.med?.healHp ?? 0) >= 25) ??
-        allCarry.find((i) => (ITEMS[i.itemId]?.med?.healHp ?? 0) > 0);
-    }
-    if (!best && this.radiation >= 30) {
-      best = allCarry.find((i) => (ITEMS[i.itemId]?.med?.clearsRad ?? 0) >= 25);
-    }
-    if (!best) {
-      if (this.hp >= this.maxHp && !this.bleeding && this.radiation < 30) {
-        this.pushToast('✓ 当前生命与辐射状态良好，无需打药');
+    const choice = this.resolveSmartMedChoice();
+    if (!choice.stack) {
+      if (this.hp >= this.maxHp - 3 && !this.bleeding && this.radiation < 15) {
+        this.pushToast('✓ 当前生命、止血与辐射状态均良好，无需用药');
       } else {
         this.sound.playError();
-        this.pushToast('⚠️ 没有对应的急救包、绷带或抗辐射药剂！');
+        this.pushToast('⚠️ 缺少应对当前状态的绷带、急救包或抗辐射药剂！');
       }
+      return;
+    }
+    this.beginMedUse(choice.stack);
+  }
+
+  private triggerDedicatedBandage(): void {
+    if (this.medTimer > 0) return;
+    if (!this.bleeding) {
+      this.pushToast('✓ 当前未流血，无需使用止血绷带');
+      return;
+    }
+    const best = this.pickBestBandageItem(this.getAllCarryMeds(), this.hp / Math.max(1, this.maxHp) < 0.45);
+    if (!best) {
+      this.sound.playError();
+      this.pushToast('⚠️ 没有可用的止血绷带或军用急救箱！');
+      return;
+    }
+    this.beginMedUse(best);
+  }
+
+  private triggerDedicatedHealHp(): void {
+    if (this.medTimer > 0) return;
+    const missingHp = Math.max(0, this.maxHp - this.hp);
+    if (missingHp < 2) {
+      this.pushToast('✓ 当前生命值已满，无需治疗');
+      return;
+    }
+    const best = this.pickBestHealItem(this.getAllCarryMeds(), missingHp);
+    if (!best) {
+      this.sound.playError();
+      this.pushToast('⚠️ 没有可用的急救包或恢复类药品！');
       return;
     }
     this.beginMedUse(best);
@@ -1063,8 +1212,11 @@ export class RaidEngine {
 
   private triggerSmartAntirad(): void {
     if (this.medTimer > 0) return;
-    const allCarry = [...this.save.pocketSlots, ...this.save.backpackItems, ...this.save.safeBoxItems];
-    const best = allCarry.find((i) => (ITEMS[i.itemId]?.med?.clearsRad ?? 0) >= 25);
+    if (this.radiation < 5) {
+      this.pushToast('✓ 当前体内无明显辐射，无需使用抗辐药');
+      return;
+    }
+    const best = this.pickBestAntiradItem(this.getAllCarryMeds());
     if (!best) {
       this.sound.playError();
       this.pushToast('⚠️ 没有伏特加或抗辐射药剂！');
@@ -2211,13 +2363,20 @@ export class RaidEngine {
     const armorSt = this.save.loadout.armor;
     const armorDef = armorSt ? ITEMS[armorSt.itemId]?.armor : undefined;
 
-    const allCarry = [...this.save.pocketSlots, ...this.save.backpackItems, ...this.save.safeBoxItems];
-    const medCount = allCarry
-      .filter((i) => (ITEMS[i.itemId]?.med?.healHp ?? 0) >= 15 || ITEMS[i.itemId]?.med?.curesBleed)
+    const allCarry = this.getAllCarryMeds();
+    const bandageCount = allCarry
+      .filter((i) => ITEMS[i.itemId]?.med?.curesBleed)
+      .reduce((s, i) => s + i.count, 0);
+    const healHpCount = allCarry
+      .filter((i) => (ITEMS[i.itemId]?.med?.healHp ?? 0) >= 15)
       .reduce((s, i) => s + i.count, 0);
     const antiradCount = allCarry
       .filter((i) => (ITEMS[i.itemId]?.med?.clearsRad ?? 0) >= 25)
       .reduce((s, i) => s + i.count, 0);
+    const medTotalCount = allCarry
+      .filter((i) => Boolean(ITEMS[i.itemId]?.med))
+      .reduce((s, i) => s + i.count, 0);
+    const smartChoice = this.resolveSmartMedChoice();
     const grenadeCount = [...this.save.pocketSlots, ...this.save.backpackItems]
       .filter((i) => i.itemId === 'frag_grenade')
       .reduce((s, i) => s + i.count, 0);
@@ -2260,7 +2419,12 @@ export class RaidEngine {
         this.reloadTimer > 0 ? 1 - this.reloadTimer / Math.max(0.1, this.reloadDuration) : 0,
       medUseProgress: this.medTimer > 0 ? 1 - this.medTimer / Math.max(0.1, this.medDuration) : 0,
       medUseLabel: this.medLabel,
-      medCount,
+      smartMedLabel: smartChoice.shortLabel,
+      smartMedTouchLabel: smartChoice.touchLabel,
+      smartMedIntent: smartChoice.intent,
+      medTotalCount,
+      bandageCount,
+      healHpCount,
       antiradCount,
       grenadeCount,
       nearbyPrompt: nearby ? nearby.label : null,

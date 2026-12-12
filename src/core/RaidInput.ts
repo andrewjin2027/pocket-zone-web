@@ -12,8 +12,10 @@ export interface RaidInputSnapshot {
   interactJustPressed: boolean;
   bagJustPressed: boolean;
   swapWeaponJustPressed: boolean;
-  quickHealJustPressed: boolean;
-  quickAntiradJustPressed: boolean;
+  smartMedJustPressed: boolean;
+  bandageJustPressed: boolean;
+  healHpJustPressed: boolean;
+  antiradJustPressed: boolean;
   grenadeJustPressed: boolean;
   boltJustPressed: boolean;
   mapJustPressed: boolean;
@@ -38,7 +40,9 @@ export class RaidInput {
   private interactQueued = false;
   private bagQueued = false;
   private swapQueued = false;
-  private healQueued = false;
+  private smartMedQueued = false;
+  private bandageQueued = false;
+  private healHpQueued = false;
   private antiradQueued = false;
   private grenadeQueued = false;
   private boltQueued = false;
@@ -71,7 +75,9 @@ export class RaidInput {
     this.interactQueued = false;
     this.bagQueued = false;
     this.swapQueued = false;
-    this.healQueued = false;
+    this.smartMedQueued = false;
+    this.bandageQueued = false;
+    this.healHpQueued = false;
     this.antiradQueued = false;
     this.grenadeQueued = false;
     this.boltQueued = false;
@@ -89,14 +95,29 @@ export class RaidInput {
   }
 
   public triggerAction(
-    act: 'fire' | 'reload' | 'interact' | 'bag' | 'swap' | 'heal' | 'antirad' | 'grenade' | 'bolt' | 'map' | 'escape'
+    act:
+      | 'fire'
+      | 'reload'
+      | 'interact'
+      | 'bag'
+      | 'swap'
+      | 'smart_med'
+      | 'bandage'
+      | 'heal_hp'
+      | 'antirad'
+      | 'grenade'
+      | 'bolt'
+      | 'map'
+      | 'escape'
   ): void {
     if (act === 'fire') this.fireQueued = true;
     else if (act === 'reload') this.reloadQueued = true;
     else if (act === 'interact') this.interactQueued = true;
     else if (act === 'bag') this.bagQueued = true;
     else if (act === 'swap') this.swapQueued = true;
-    else if (act === 'heal') this.healQueued = true;
+    else if (act === 'smart_med') this.smartMedQueued = true;
+    else if (act === 'bandage') this.bandageQueued = true;
+    else if (act === 'heal_hp') this.healHpQueued = true;
     else if (act === 'antirad') this.antiradQueued = true;
     else if (act === 'grenade') this.grenadeQueued = true;
     else if (act === 'bolt') this.boltQueued = true;
@@ -115,8 +136,10 @@ export class RaidInput {
         else if (c === 'KeyF' || c === 'KeyE') this.interactQueued = true;
         else if (c === 'Tab' || c === 'KeyI') this.bagQueued = true;
         else if (c === 'KeyQ' || c === 'Digit1' || c === 'Digit2') this.swapQueued = true;
-        else if (c === 'Digit3' || c === 'KeyH') this.healQueued = true;
-        else if (c === 'Digit4') this.antiradQueued = true;
+        else if (c === 'Digit3' || c === 'KeyH') this.smartMedQueued = true;
+        else if (c === 'Digit4') this.bandageQueued = true;
+        else if (c === 'Digit5') this.healHpQueued = true;
+        else if (c === 'Digit6') this.antiradQueued = true;
         else if (c === 'KeyG') this.grenadeQueued = true;
         else if (c === 'KeyB' || c === 'KeyV') this.boltQueued = true;
         else if (c === 'KeyM') this.mapQueued = true;
@@ -198,8 +221,10 @@ export class RaidInput {
       interactJustPressed: this.interactQueued,
       bagJustPressed: this.bagQueued,
       swapWeaponJustPressed: this.swapQueued,
-      quickHealJustPressed: this.healQueued,
-      quickAntiradJustPressed: this.antiradQueued,
+      smartMedJustPressed: this.smartMedQueued,
+      bandageJustPressed: this.bandageQueued,
+      healHpJustPressed: this.healHpQueued,
+      antiradJustPressed: this.antiradQueued,
       grenadeJustPressed: this.grenadeQueued,
       boltJustPressed: this.boltQueued,
       mapJustPressed: this.mapQueued,

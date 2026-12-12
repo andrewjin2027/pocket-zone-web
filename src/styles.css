@@ -748,6 +748,30 @@ body {
   color: #ffe7a0;
 }
 
+.hot-slot.med-urgent-bleed,
+.t-btn.med-urgent-bleed {
+  border-color: #ff4d5a;
+  background: rgba(115, 22, 32, 0.92);
+  color: #ffd6da;
+  box-shadow: 0 0 10px rgba(255, 77, 90, 0.45);
+}
+
+.hot-slot.med-urgent-rad,
+.t-btn.med-urgent-rad {
+  border-color: #c8ff4d;
+  background: rgba(64, 82, 18, 0.92);
+  color: #efffbd;
+  box-shadow: 0 0 10px rgba(200, 255, 77, 0.38);
+}
+
+.hot-slot.med-urgent-heal,
+.t-btn.med-urgent-heal {
+  border-color: #4dff88;
+  background: rgba(24, 78, 42, 0.92);
+  color: #d9ffe5;
+  box-shadow: 0 0 10px rgba(77, 255, 136, 0.35);
+}
+
 /* Loot Search Modal & Raid Bag Overlay */
 .raid-overlay-modal {
   position: fixed;
