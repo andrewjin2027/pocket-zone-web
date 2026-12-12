@@ -2,6 +2,7 @@ export type Rarity = 'common' | 'uncommon' | 'rare' | 'epic' | 'legendary' | 'my
 
 export type ItemCategory =
   | 'weapon'
+  | 'attachment'
   | 'armor'
   | 'backpack'
   | 'artifact'
@@ -10,23 +11,54 @@ export type ItemCategory =
   | 'valuable'
   | 'throwable';
 
-export type AmmoCaliber = '9x18' | '12g' | '545' | '9x39' | '762x54';
+export type AmmoCaliber = '9x18' | '12g' | '545' | '762x39' | '9x39' | '762x54';
+
+export type WeaponClass = 'pistol' | 'smg' | 'shotgun' | 'ar' | 'sniper' | 'lmg';
+
+export type ModSlot = 'muzzle' | 'optic' | 'grip' | 'mag';
 
 export interface WeaponStats {
+  weaponClass: WeaponClass;
+  classCn: string;
   caliber: AmmoCaliber;
   damage: number;
+  armorPen: number; // 1..6 penetration tier
   pellets: number;
   fireRate: number; // seconds between shots
   magSize: number;
   reloadTime: number;
   spreadDeg: number;
-  rangePx: number;
+  rangePx: number; // effective full-damage range (18px = 1m)
+  falloffMinRatio: number; // min damage multiplier at max falloff (e.g. 0.45 for SMG, 0.9 for sniper)
   projectileSpeed: number;
+  moveSpeedMult: number; // ergonomics / mobility (e.g. 1.05 pistol, 0.86 PKM heavy MG)
   automatic: boolean;
   silenced: boolean;
   noiseRadiusPx: number;
+  allowedSlots: ModSlot[];
   soundKind: 'handgun' | 'shotgun' | 'smg' | 'rifle' | 'heavy';
-  spriteStyle: 'pistol' | 'shotgun' | 'smg' | 'ak' | 'sniper' | 'vss';
+  spriteStyle: 'pistol' | 'revolver' | 'shotgun' | 'smg' | 'ak' | 'sniper' | 'vss' | 'lmg';
+}
+
+export interface AttachmentStats {
+  slot: ModSlot;
+  slotCn: string;
+  compatibleClasses: WeaponClass[];
+  damageMult?: number;
+  fireRateMult?: number; // <1 means faster firing!
+  rangeMult?: number;
+  spreadMult?: number; // <1 means tighter accuracy!
+  noiseMult?: number; // <1 means quieter!
+  reloadMult?: number; // <1 means faster reload!
+  magSizeMult?: number; // >1 means larger magazine!
+  magSizeBonus?: number; // flat bonus rounds
+  moveSpeedBonus?: number;
+  armorPenBonus?: number;
+  grantsSilencer?: boolean;
+  grantsLaser?: boolean;
+  grantsOpticVisual?: boolean;
+  grantsThermal?: boolean;
+  visionBonusPx?: number;
 }
 
 export interface ArmorStats {
@@ -75,6 +107,7 @@ export interface ItemDef {
   description: string;
   shopUnlockedLevel?: number; // If undefined, raid-only drop (cannot buy directly)
   weapon?: WeaponStats;
+  attachment?: AttachmentStats;
   armor?: ArmorStats;
   backpack?: BackpackStats;
   artifact?: ArtifactStats;
@@ -88,6 +121,7 @@ export interface ItemStack {
   count: number;
   durability?: number; // For armor
   mag?: number; // Loaded ammo inside weapon
+  mods?: Partial<Record<ModSlot, string>>; // Installed attachment itemIds!
   inspected?: boolean; // False when unrevealed inside raid loot containers!
 }
 
@@ -103,7 +137,7 @@ export interface PlayerLoadout {
 export interface HideoutState {
   medbayLv: number; // 1..3 (faster heal / max HP bonus: +0, +15, +30)
   safeBoxLv: number; // 1..3 (safe container capacity: 2 -> 4 -> 6 slots!)
-  stashLv: number; // 1..3 (stash capacity: 40 -> 64 -> 90 slots)
+  stashLv: number; // 1..3 (stash capacity: 42 -> 66 -> 96 slots)
   scannerLv: number; // 1..3 (artifact & high-value loot radar hints)
 }
 
@@ -114,7 +148,7 @@ export interface QuestDef {
   title: string;
   description: string;
   kind: 'kill_zombies' | 'kill_bandits' | 'hand_in_item' | 'extract_zone';
-  targetId?: string; // itemId or zoneId
+  targetId?: string;
   targetCount: number;
   rewardRubles: number;
   rewardXp: number;
@@ -136,7 +170,7 @@ export interface PlayerSave {
   safeBoxItems: ItemStack[]; // Protected even if killed in raid!
   stashItems: ItemStack[];
   hideout: HideoutState;
-  questProgress: Record<string, number>; // questId -> count
+  questProgress: Record<string, number>;
   completedQuests: string[];
   touchMode: 'auto' | 'on' | 'off';
 }
@@ -160,7 +194,7 @@ export interface RaidZoneConfig {
   bossType: 'none' | 'butcher' | 'chimera';
   bossNameCn: string;
   anomalyCount: number;
-  lootMultiplier: number; // Boosts epic/legendary/mythic drop chance
+  lootMultiplier: number;
   theme: 'grassland' | 'industrial' | 'laboratory';
   description: string;
 }
@@ -183,8 +217,8 @@ export type TileKind =
 export interface BuildingRoom {
   id: number;
   nameCn: string;
-  x: number; // tile x
-  y: number; // tile y
+  x: number;
+  y: number;
   w: number;
   h: number;
   roofColor: string;
@@ -197,8 +231,8 @@ export interface LootContainer {
   id: string;
   kind: ContainerKind;
   nameCn: string;
-  x: number; // world px
-  y: number; // world px
+  x: number;
+  y: number;
   items: ItemStack[];
   openedOnce: boolean;
 }
@@ -211,7 +245,7 @@ export interface AnomalyZone {
   x: number;
   y: number;
   radius: number;
-  disabledTimer: number; // >0 after hit by thrown bolt 🔩
+  disabledTimer: number;
   pulsePhase: number;
   hasSpawnedArtifact: boolean;
 }
@@ -223,7 +257,7 @@ export interface ExtractionPoint {
   x: number;
   y: number;
   radius: number;
-  costRubles: number; // 0 for standard extracts, >0 for paid fast vehicle extract
+  costRubles: number;
 }
 
 export type EnemyKind = 'zombie' | 'fast_hound' | 'armored_zombie' | 'bandit' | 'boss_butcher';

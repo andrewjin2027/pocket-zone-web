@@ -1,7 +1,8 @@
 import { ITEMS } from '../data/items';
-import { AmmoCaliber, ArtifactStats, ItemStack, PlayerSave } from '../types/game';
+import { AmmoCaliber, ArtifactStats, ItemDef, ItemStack, ModSlot, PlayerSave, WeaponClass } from '../types/game';
 
 const STORAGE_KEY = 'pocket_zone_extraction_save_v1';
+const GUNSMITH_GIFT_KEY = 'pocket_zone_gunsmith_gift_v2';
 
 let uidSeq = 1;
 export function makeUid(): string {
@@ -56,7 +57,13 @@ export function createDefaultSave(): PlayerSave {
     safeBoxItems: [],
     stashItems: [
       createItemStack('aks74u', 1),
+      createItemStack('sks_carbine', 1),
+      createItemStack('mod_supp_pbs', 1),
+      createItemStack('mod_optic_kobra', 1),
+      createItemStack('mod_laser_perst', 1),
+      createItemStack('mod_choke_12g', 1),
       createItemStack('ammo_545', 90),
+      createItemStack('ammo_762x39', 45),
       createItemStack('ammo_12g', 24),
       createItemStack('ammo_9x18', 60),
       createItemStack('ai2_medkit', 2),
@@ -78,10 +85,15 @@ export function createDefaultSave(): PlayerSave {
 export function loadPlayerSave(): PlayerSave {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return createDefaultSave();
+    if (!raw) {
+      localStorage.setItem(GUNSMITH_GIFT_KEY, '1');
+      const fresh = createDefaultSave();
+      persistSave(fresh);
+      return fresh;
+    }
     const parsed = JSON.parse(raw) as Partial<PlayerSave>;
     const def = createDefaultSave();
-    return {
+    const loaded: PlayerSave = {
       ...def,
       ...parsed,
       loadout: { ...def.loadout, ...(parsed.loadout ?? {}) },
@@ -91,6 +103,22 @@ export function loadPlayerSave(): PlayerSave {
       safeBoxItems: Array.isArray(parsed.safeBoxItems) ? parsed.safeBoxItems : def.safeBoxItems,
       stashItems: Array.isArray(parsed.stashItems) ? parsed.stashItems : def.stashItems
     };
+
+    // One-time Gunsmith update gift for existing players so they immediately have mods & new rifle to test!
+    if (!localStorage.getItem(GUNSMITH_GIFT_KEY)) {
+      localStorage.setItem(GUNSMITH_GIFT_KEY, '1');
+      loaded.stashItems.unshift(
+        createItemStack('sks_carbine', 1),
+        createItemStack('mod_supp_pbs', 1),
+        createItemStack('mod_optic_kobra', 1),
+        createItemStack('mod_laser_perst', 1),
+        createItemStack('mod_choke_12g', 1),
+        createItemStack('ammo_762x39', 60)
+      );
+      persistSave(loaded);
+    }
+
+    return loaded;
   } catch {
     return createDefaultSave();
   }
@@ -105,6 +133,11 @@ export function persistSave(save: PlayerSave): void {
 }
 
 export function resetPlayerSave(): PlayerSave {
+  try {
+    localStorage.setItem(GUNSMITH_GIFT_KEY, '1');
+  } catch {
+    // Ignore storage errors
+  }
   const fresh = createDefaultSave();
   persistSave(fresh);
   return fresh;
@@ -179,18 +212,185 @@ export function getMaxCarryWeightKg(save: PlayerSave): number {
 export function getStackWeightKg(st: ItemStack | null): number {
   if (!st) return 0;
   const def = ITEMS[st.itemId];
-  return def ? def.weightKg * st.count : 0;
+  if (!def) return 0;
+  let w = def.weightKg * st.count;
+  if (st.mods) {
+    for (const modId of Object.values(st.mods)) {
+      if (modId && ITEMS[modId]) w += ITEMS[modId].weightKg;
+    }
+  }
+  return Math.round(w * 100) / 100;
 }
 
 export function getStackValueRubles(st: ItemStack | null): number {
   if (!st) return 0;
   const def = ITEMS[st.itemId];
   if (!def) return 0;
+  let val = def.price * st.count;
   if (def.armor && st.durability !== undefined) {
     const ratio = 0.4 + 0.6 * (st.durability / def.armor.maxDurability);
-    return Math.round(def.price * ratio);
+    val = Math.round(def.price * ratio);
   }
-  return def.price * st.count;
+  if (st.mods) {
+    for (const modId of Object.values(st.mods)) {
+      if (modId && ITEMS[modId]) val += ITEMS[modId].price;
+    }
+  }
+  return val;
+}
+
+export const CLASS_CN_MAP: Record<WeaponClass, string> = {
+  pistol: '手枪',
+  smg: '冲锋枪',
+  shotgun: '霰弹枪',
+  ar: '突击步枪',
+  sniper: '射手/狙击枪',
+  lmg: '轻重机枪'
+};
+
+export function canAttachMod(weaponId: string, modId: string): { ok: boolean; reason?: string } {
+  const wDef = ITEMS[weaponId]?.weapon;
+  const mDef = ITEMS[modId]?.attachment;
+  if (!wDef || !mDef) return { ok: false, reason: '非有效武器或配件' };
+  if (!wDef.allowedSlots.includes(mDef.slot)) {
+    if (mDef.slot === 'muzzle' && wDef.silenced) {
+      return { ok: false, reason: '该枪自带一体式消音管，无需额外枪口配件' };
+    }
+    return { ok: false, reason: `该武器不支持改装【${mDef.slotCn}】槽位` };
+  }
+  if (!mDef.compatibleClasses.includes(wDef.weaponClass)) {
+    const allowedText = mDef.compatibleClasses.map((c) => CLASS_CN_MAP[c]).join('/');
+    return { ok: false, reason: `仅适配：${allowedText}` };
+  }
+  return { ok: true };
+}
+
+export interface EffectiveWeaponStats {
+  weaponClass: WeaponClass;
+  classCn: string;
+  caliber: AmmoCaliber;
+  damage: number;
+  pellets: number;
+  burstDamage: number;
+  armorPen: number;
+  fireRate: number;
+  rpm: number;
+  magSize: number;
+  reloadTime: number;
+  spreadDeg: number;
+  accuracyPct: number;
+  rangePx: number;
+  rangeMeters: number;
+  falloffMinRatio: number;
+  projectileSpeed: number;
+  moveSpeedMult: number;
+  automatic: boolean;
+  silenced: boolean;
+  noiseRadiusPx: number;
+  noiseMeters: number;
+  soundKind: 'handgun' | 'shotgun' | 'smg' | 'rifle' | 'heavy';
+  spriteStyle: 'pistol' | 'revolver' | 'shotgun' | 'smg' | 'ak' | 'sniper' | 'vss' | 'lmg';
+  hasLaser: boolean;
+  hasOpticVisual: boolean;
+  hasThermal: boolean;
+  visionBonusPx: number;
+  installedMods: ItemDef[];
+}
+
+export function computeWeaponStats(stackOrId: ItemStack | string): EffectiveWeaponStats | null {
+  const itemId = typeof stackOrId === 'string' ? stackOrId : stackOrId.itemId;
+  const mods = typeof stackOrId === 'string' ? undefined : stackOrId.mods;
+  const w = ITEMS[itemId]?.weapon;
+  if (!w) return null;
+
+  let dmgMult = 1;
+  let fireRateMult = 1;
+  let rangeMult = 1;
+  let spreadMult = 1;
+  let noiseMult = 1;
+  let reloadMult = 1;
+  let magMult = 1;
+  let magBonus = 0;
+  let moveBonus = 0;
+  let penBonus = 0;
+  let silenced = w.silenced;
+  let hasLaser = false;
+  let hasOpticVisual = w.spriteStyle === 'sniper' || w.spriteStyle === 'vss';
+  let hasThermal = false;
+  let visionBonusPx = 0;
+  const installedMods: ItemDef[] = [];
+
+  if (mods) {
+    for (const slot of ['muzzle', 'optic', 'grip', 'mag'] as ModSlot[]) {
+      const modId = mods[slot];
+      if (!modId) continue;
+      const mItem = ITEMS[modId];
+      const att = mItem?.attachment;
+      if (!mItem || !att) continue;
+      installedMods.push(mItem);
+      if (att.damageMult) dmgMult *= att.damageMult;
+      if (att.fireRateMult) fireRateMult *= att.fireRateMult;
+      if (att.rangeMult) rangeMult *= att.rangeMult;
+      if (att.spreadMult) spreadMult *= att.spreadMult;
+      if (att.noiseMult) noiseMult *= att.noiseMult;
+      if (att.reloadMult) reloadMult *= att.reloadMult;
+      if (att.magSizeMult) magMult *= att.magSizeMult;
+      if (att.magSizeBonus) magBonus += att.magSizeBonus;
+      if (att.moveSpeedBonus) moveBonus += att.moveSpeedBonus;
+      if (att.armorPenBonus) penBonus += att.armorPenBonus;
+      if (att.grantsSilencer) silenced = true;
+      if (att.grantsLaser) hasLaser = true;
+      if (att.grantsOpticVisual) hasOpticVisual = true;
+      if (att.grantsThermal) hasThermal = true;
+      if (att.visionBonusPx) visionBonusPx += att.visionBonusPx;
+    }
+  }
+
+  const damage = Math.round(w.damage * dmgMult);
+  const fireRate = Math.max(0.05, +(w.fireRate * fireRateMult).toFixed(3));
+  const rpm = Math.round(60 / fireRate);
+  const magSize = Math.max(1, Math.round(w.magSize * magMult) + magBonus);
+  const reloadTime = Math.max(0.55, +(w.reloadTime * reloadMult).toFixed(2));
+  const spreadDeg = Math.max(0.3, +(w.spreadDeg * spreadMult).toFixed(1));
+  const accuracyPct = Math.round(Math.max(25, Math.min(99, 100 - spreadDeg * 4.5)));
+  const rangePx = Math.round(w.rangePx * rangeMult);
+  const rangeMeters = Math.round(rangePx / 18);
+  const noiseRadiusPx = Math.round(w.noiseRadiusPx * noiseMult);
+  const noiseMeters = Math.max(3, Math.round(noiseRadiusPx / 18));
+  const armorPen = Math.min(6, Math.max(1, w.armorPen + penBonus));
+  const moveSpeedMult = +(w.moveSpeedMult + moveBonus).toFixed(2);
+
+  return {
+    weaponClass: w.weaponClass,
+    classCn: w.classCn,
+    caliber: w.caliber,
+    damage,
+    pellets: w.pellets,
+    burstDamage: damage * w.pellets,
+    armorPen,
+    fireRate,
+    rpm,
+    magSize,
+    reloadTime,
+    spreadDeg,
+    accuracyPct,
+    rangePx,
+    rangeMeters,
+    falloffMinRatio: w.falloffMinRatio,
+    projectileSpeed: Math.round(w.projectileSpeed * Math.sqrt(rangeMult)),
+    moveSpeedMult,
+    automatic: w.automatic,
+    silenced,
+    noiseRadiusPx,
+    noiseMeters,
+    soundKind: w.soundKind,
+    spriteStyle: w.spriteStyle,
+    hasLaser,
+    hasOpticVisual,
+    hasThermal,
+    visionBonusPx,
+    installedMods
+  };
 }
 
 export function getCurrentCarryWeightKg(save: PlayerSave): number {

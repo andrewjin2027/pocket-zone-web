@@ -1,8 +1,11 @@
-import { TILE_SIZE } from '../assets/PixelSprites';
+import { TILE_SIZE, drawPixelStalker } from '../assets/PixelSprites';
 import { SoundManager } from '../audio/SoundManager';
 import { RaidInput } from '../core/RaidInput';
 import {
+  CLASS_CN_MAP,
   addPlayerXp,
+  canAttachMod,
+  computeWeaponStats,
   createItemStack,
   getBackpackSlotCapacity,
   getCombinedArtifactBonuses,
@@ -11,6 +14,7 @@ import {
   getMaxPlayerHp,
   getSafeBoxCapacity,
   getStackValueRubles,
+  getStackWeightKg,
   getStashCapacity,
   getXpForNextLevel,
   persistSave,
@@ -19,11 +23,19 @@ import {
 } from '../core/SaveManager';
 import { ITEMS, QUESTS, RAID_ZONES, RARITY_META } from '../data/items';
 import { RaidEngine, RaidHudState } from '../game/RaidEngine';
-import { ItemCategory, ItemStack, PlayerSave, RaidSummary, RaidZoneConfig, Rarity } from '../types/game';
+import {
+  ItemCategory,
+  ItemStack,
+  ModSlot,
+  PlayerSave,
+  RaidSummary,
+  RaidZoneConfig,
+  Rarity
+} from '../types/game';
 
-type BunkerTab = 'deploy' | 'stash' | 'trader' | 'hideout';
-type ShopFilter = 'all' | 'weapon' | 'gear' | 'ammo' | 'med';
-type StashFilter = 'all' | 'valuable' | 'artifact' | 'weapon' | 'gear' | 'med' | 'ammo';
+type BunkerTab = 'deploy' | 'gunsmith' | 'stash' | 'trader' | 'hideout';
+type ShopFilter = 'all' | 'weapon' | 'mod' | 'gear' | 'ammo' | 'med';
+type StashFilter = 'all' | 'valuable' | 'artifact' | 'weapon' | 'attachment' | 'gear' | 'med' | 'ammo';
 type StashSortMode = 'grouped' | 'value_desc' | 'rarity_desc';
 
 const RARITY_RANK: Record<Rarity, number> = {
@@ -64,6 +76,13 @@ const STASH_GROUPS: Array<{
     match: (c) => c === 'weapon'
   },
   {
+    key: 'attachment',
+    title: '🔧 枪械战术改装配件',
+    shortLabel: '🔧 配件',
+    accent: '#b494ff',
+    match: (c) => c === 'attachment'
+  },
+  {
     key: 'gear',
     title: '🦺 护甲、防护服与战术背囊',
     shortLabel: '🦺 护甲/背囊',
@@ -100,7 +119,8 @@ export class GameUI {
   private stashFilter: StashFilter = 'all';
   private stashSort: StashSortMode = 'grouped';
   private sellFilter: StashFilter = 'all';
-  private bunkerNotice = 'Добро пожаловать, Сталкер! 整备好枪械与安全箱，随时进入禁区搜刮大红！';
+  private selectedGunUid: string | null = null;
+  private bunkerNotice = 'Добро пожаловать, Сталкер! 整备好枪械、战术配件与安全箱，随时进入禁区搜刮大红！';
   private lastSummary: RaidSummary | null = null;
 
   // Raid DOM cache so 60fps HUD updates never rebuild buttons or break touch joysticks!
@@ -241,6 +261,7 @@ export class GameUI {
 
         <div class="bunker-nav">
           <button class="nav-tab ${this.bunkerTab === 'deploy' ? 'active' : ''}" data-tab="deploy">🗺️ 禁区出击 (РЕЙД)</button>
+          <button class="nav-tab ${this.bunkerTab === 'gunsmith' ? 'active' : ''}" data-tab="gunsmith">🔧 改枪工作台 (ОРУЖЕЙНАЯ)</button>
           <button class="nav-tab ${this.bunkerTab === 'stash' ? 'active' : ''}" data-tab="stash">🎒 战备与大仓库 (${this.save.stashItems.length}/${getStashCapacity(this.save)})</button>
           <button class="nav-tab ${this.bunkerTab === 'trader' ? 'active' : ''}" data-tab="trader">🛒 黑市酒保 (ТОРГОВЕЦ)</button>
           <button class="nav-tab ${this.bunkerTab === 'hideout' ? 'active' : ''}" data-tab="hideout">
@@ -252,26 +273,44 @@ export class GameUI {
           ${
             this.bunkerTab === 'deploy'
               ? this.buildDeployTabHtml()
-              : this.bunkerTab === 'stash'
-                ? this.buildStashTabHtml()
-                : this.bunkerTab === 'trader'
-                  ? this.buildTraderTabHtml()
-                  : this.buildHideoutTabHtml()
+              : this.bunkerTab === 'gunsmith'
+                ? this.buildGunsmithTabHtml()
+                : this.bunkerTab === 'stash'
+                  ? this.buildStashTabHtml()
+                  : this.bunkerTab === 'trader'
+                    ? this.buildTraderTabHtml()
+                    : this.buildHideoutTabHtml()
           }
         </div>
       </div>
     `;
 
     this.bindBunkerEvents();
+    if (this.bunkerTab === 'gunsmith') {
+      this.renderGunsmithPreviewCanvas();
+    }
   }
 
   private buildDeployTabHtml(): string {
-    const pGun = this.save.loadout.primary ? ITEMS[this.save.loadout.primary.itemId] : null;
-    const sGun = this.save.loadout.secondary ? ITEMS[this.save.loadout.secondary.itemId] : null;
+    const pStack = this.save.loadout.primary;
+    const sStack = this.save.loadout.secondary;
+    const pGun = pStack ? ITEMS[pStack.itemId] : null;
+    const sGun = sStack ? ITEMS[sStack.itemId] : null;
+    const pEff = pStack ? computeWeaponStats(pStack) : null;
+    const sEff = sStack ? computeWeaponStats(sStack) : null;
     const armor = this.save.loadout.armor ? ITEMS[this.save.loadout.armor.itemId] : null;
     const pack = this.save.loadout.backpack ? ITEMS[this.save.loadout.backpack.itemId] : null;
     const safeCap = getSafeBoxCapacity(this.save);
     const art = getCombinedArtifactBonuses(this.save);
+
+    const fmtEquipGunLine = (def: typeof pGun, eff: typeof pEff) => {
+      if (!def || !eff) return '<span style="color:#888;">未装备</span>';
+      const modIcons = eff.installedMods.map((m) => m.icon).join('');
+      return `<strong>${def.icon} ${def.cnName}</strong> ${modIcons ? `<span style="color:var(--pz-cyan); font-size:12px;">[${modIcons}]</span>` : ''}
+        <div style="font-size:11px; color:#aec0b3; margin-top:2px;">
+          ${eff.classCn} · 💥${eff.pellets > 1 ? `${eff.damage}×${eff.pellets}` : eff.damage} ｜ ⚡${eff.rpm}发/分 ｜ 📏射程${eff.rangeMeters}m ｜ 🔊${eff.silenced ? `🔇消音${eff.noiseMeters}m` : `噪音${eff.noiseMeters}m`} ｜ 🛡️穿甲Lv.${eff.armorPen}
+        </div>`;
+    };
 
     return `
       <div class="raid-layout">
@@ -306,13 +345,16 @@ export class GameUI {
 
         <div style="display:flex; flex-direction:column; gap:12px;">
           <div class="panel-card">
-            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; flex-wrap:wrap; gap:6px;">
               <strong style="font-size:15px; color:var(--pz-amber);">🔫 当前出击战备概览</strong>
-              <button class="pz-btn pz-btn-amber" id="btn-quick-restock">⚡ 一键补满弹药急救</button>
+              <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                <button class="pz-btn" data-tab="gunsmith">🔧 改枪台</button>
+                <button class="pz-btn pz-btn-amber" id="btn-quick-restock">⚡ 一键补满弹药急救</button>
+              </div>
             </div>
             <div style="display:flex; flex-direction:column; gap:7px; font-size:13px;">
-              <div>主武器：<strong>${pGun ? `${pGun.icon} ${pGun.cnName}` : '<span style="color:#888;">未装备</span>'}</strong></div>
-              <div>副武器：<strong>${sGun ? `${sGun.icon} ${sGun.cnName}` : '<span style="color:#888;">未装备</span>'}</strong></div>
+              <div>主武器：${fmtEquipGunLine(pGun, pEff)}</div>
+              <div>副武器：${fmtEquipGunLine(sGun, sEff)}</div>
               <div>护甲防护：<strong>${armor ? `${armor.icon} ${armor.cnName}` : '<span style="color:#ff7b82;">无护甲 (易受伤!)</span>'}</strong></div>
               <div>战术背包：<strong>${pack ? `${pack.icon} ${pack.cnName}` : '基础口袋 (8格)'}</strong>（当前带入 ${this.save.backpackItems.length} 组物资）</div>
               <div>🔒 保险安全箱：<strong style="color:var(--pz-cyan);">${this.save.safeBoxItems.length} / ${safeCap} 格</strong>（阵亡 100% 保留！）</div>
@@ -350,15 +392,40 @@ export class GameUI {
     if (!def) return '';
     const rm = RARITY_META[def.rarity];
     const val = getStackValueRubles(st);
+    const totalW = getStackWeightKg(st);
     const pulseClass = def.rarity === 'mythic' ? 'mythic-pulse' : '';
+    const eff = def.weapon ? computeWeaponStats(st) : null;
+
     const subTag =
-      def.weapon && st.mag !== undefined
-        ? `弹匣 ${st.mag}/${def.weapon.magSize}`
-        : def.armor && st.durability !== undefined
-          ? `耐久 ${st.durability}/${def.armor.maxDurability}`
-          : st.count > 1
-            ? `数量 ×${st.count}`
-            : def.shortTag;
+      eff && st.mag !== undefined
+        ? `${eff.classCn} · 弹匣 ${st.mag}/${eff.magSize}`
+        : def.attachment
+          ? `配件槽: ${def.attachment.slotCn}`
+          : def.armor && st.durability !== undefined
+            ? `耐久 ${st.durability}/${def.armor.maxDurability}`
+            : st.count > 1
+              ? `数量 ×${st.count}`
+              : def.shortTag;
+
+    const weaponSpecsHtml = eff
+      ? `
+        <div class="weapon-mini-specs">
+          <div>💥${eff.pellets > 1 ? `${eff.damage}×${eff.pellets}` : eff.damage} · ⚡${eff.rpm}发/分 · 📏${eff.rangeMeters}m</div>
+          <div>🔊${eff.silenced ? `<span style="color:#7df7ff;">🔇${eff.noiseMeters}m</span>` : `${eff.noiseMeters}m`} · 🛡️穿甲Lv.${eff.armorPen} · 🎯${eff.accuracyPct}%</div>
+        </div>
+        ${
+          eff.installedMods.length > 0
+            ? `<div class="mod-badge-strip">${eff.installedMods
+                .map((m) => `<span class="mod-chip">${m.icon} ${m.shortTag}</span>`)
+                .join('')}</div>`
+            : ''
+        }
+      `
+      : def.attachment
+        ? `<div class="weapon-mini-specs" style="border-left-color:#b494ff;">
+            适配: ${def.attachment.compatibleClasses.map((c) => CLASS_CN_MAP[c]).join('/')}
+          </div>`
+        : '';
 
     return `
       <div class="item-card ${pulseClass}" ${actionAttr}="${st.uid}"
@@ -367,7 +434,8 @@ export class GameUI {
           <div class="item-head">
             <span style="color:${rm.color};">${def.icon} ${def.cnName}</span>
           </div>
-          <div style="font-size:10px; color:#b6c2b9; margin-top:2px;">${subTag} · ${(def.weightKg * st.count).toFixed(1)}kg</div>
+          <div style="font-size:10px; color:#b6c2b9; margin-top:2px;">${subTag} · ${totalW.toFixed(1)}kg</div>
+          ${weaponSpecsHtml}
         </div>
         <div>
           <div class="item-sub">
@@ -392,16 +460,30 @@ export class GameUI {
     ) => {
       const def = st ? ITEMS[st.itemId] : null;
       const rm = def ? RARITY_META[def.rarity] : null;
+      const eff = st && def?.weapon ? computeWeaponStats(st) : null;
       return `
         <div class="slot-box" style="${rm ? `border-color:${rm.border}; background:${rm.bg};` : ''}">
           <div class="slot-label">${title}</div>
           ${
             def && st
               ? `
-              <div style="font-size:13px; font-weight:800; color:${rm!.color}; margin:4px 0;">${def.icon} ${def.cnName}</div>
-              <div style="display:flex; justify-content:space-between; align-items:center; font-size:11px;">
-                <span>${def.armor && st.durability !== undefined ? `耐久 ${st.durability}/${def.armor.maxDurability}` : def.shortTag}</span>
-                <button class="pz-btn" data-unequip="${slotKey}" style="padding:2px 7px; font-size:10px;">卸下</button>
+              <div style="font-size:13px; font-weight:800; color:${rm!.color}; margin:4px 0;">
+                ${def.icon} ${def.cnName}
+                ${eff && eff.installedMods.length > 0 ? `<span style="color:var(--pz-cyan); font-size:11px;">(${eff.installedMods.length}改)</span>` : ''}
+              </div>
+              ${
+                eff
+                  ? `<div style="font-size:10px; color:#bfd0c3; margin-bottom:4px;">
+                      💥${eff.pellets > 1 ? `${eff.damage}×${eff.pellets}` : eff.damage} · ⚡${eff.rpm}RPM · 📏${eff.rangeMeters}m · 🔊${eff.silenced ? `🔇${eff.noiseMeters}m` : `${eff.noiseMeters}m`} · 穿甲Lv.${eff.armorPen}
+                    </div>`
+                  : ''
+              }
+              <div style="display:flex; justify-content:space-between; align-items:center; font-size:11px; gap:4px;">
+                <span>${def.armor && st.durability !== undefined ? `耐久 ${st.durability}/${def.armor.maxDurability}` : eff ? `弹匣 ${st.mag ?? eff.magSize}/${eff.magSize}` : def.shortTag}</span>
+                <div style="display:flex; gap:4px;">
+                  ${eff ? `<button class="pz-btn pz-btn-amber" data-open-gunsmith="${st.uid}" style="padding:2px 7px; font-size:10px;">🔧 改装</button>` : ''}
+                  <button class="pz-btn" data-unequip="${slotKey}" style="padding:2px 7px; font-size:10px;">卸下</button>
+                </div>
               </div>
             `
               : `<div style="font-size:12px; color:#6d7a70; margin-top:6px;">空槽位（点击右侧装备穿戴）</div>`
@@ -527,8 +609,470 @@ export class GameUI {
     const hint =
       cat === 'weapon' || cat === 'armor' || cat === 'backpack' || cat === 'artifact'
         ? '穿戴装备'
-        : '带入背包';
-    return this.renderItemCardHtml(s, 'data-from-stash', hint);
+        : cat === 'attachment'
+          ? '去改枪台安装'
+          : '带入背包';
+    const extraBtn =
+      cat === 'weapon'
+        ? `<button class="pz-btn" data-open-gunsmith="${s.uid}" style="margin-top:4px; width:100%; padding:2px 4px; font-size:10px; border-color:var(--pz-amber); color:#ffe6a3;">🔧 改枪台改装</button>`
+        : '';
+    return this.renderItemCardHtml(s, 'data-from-stash', hint, extraBtn);
+  }
+
+  // ===================== GUNSMITH WORKBENCH (ОРУЖЕЙНАЯ) =====================
+  private collectAllOwnedWeapons(): Array<{ st: ItemStack; locationLabel: string }> {
+    const res: Array<{ st: ItemStack; locationLabel: string }> = [];
+    if (this.save.loadout.primary && ITEMS[this.save.loadout.primary.itemId]?.weapon) {
+      res.push({ st: this.save.loadout.primary, locationLabel: '🟢 已装备 · 主武器' });
+    }
+    if (this.save.loadout.secondary && ITEMS[this.save.loadout.secondary.itemId]?.weapon) {
+      res.push({ st: this.save.loadout.secondary, locationLabel: '🟢 已装备 · 副武器' });
+    }
+    for (const st of this.save.stashItems) {
+      if (ITEMS[st.itemId]?.weapon) {
+        res.push({ st, locationLabel: '📦 地堡大仓库' });
+      }
+    }
+    for (const st of this.save.backpackItems) {
+      if (ITEMS[st.itemId]?.weapon) {
+        res.push({ st, locationLabel: '🎒 随身背包' });
+      }
+    }
+    return res;
+  }
+
+  private buildGunsmithTabHtml(): string {
+    const ownedGuns = this.collectAllOwnedWeapons();
+    if (ownedGuns.length === 0) {
+      return `
+        <div class="panel-card" style="max-width:680px; margin:20px auto; text-align:center; padding:28px;">
+          <div style="font-size:18px; font-weight:900; color:var(--pz-amber); margin-bottom:8px;">🔧 地堡改枪工作台 (ОРУЖЕЙНАЯ)</div>
+          <div style="font-size:13px; color:#b8c7bc; margin-bottom:16px;">你当前没有任何武器可供改装，先去黑市酒保处采购一把心仪的枪械吧！</div>
+          <button class="pz-btn pz-btn-amber" data-goto-shop-cat="weapon">🛒 前往黑市采购武器</button>
+        </div>
+      `;
+    }
+
+    if (!this.selectedGunUid || !ownedGuns.some((g) => g.st.uid === this.selectedGunUid)) {
+      this.selectedGunUid = ownedGuns[0].st.uid;
+    }
+
+    const activeEntry = ownedGuns.find((g) => g.st.uid === this.selectedGunUid) ?? ownedGuns[0];
+    const gunStack = activeEntry.st;
+    const gunDef = ITEMS[gunStack.itemId]!;
+    const wRaw = gunDef.weapon!;
+    const baseStats = computeWeaponStats(gunStack.itemId)!;
+    const modStats = computeWeaponStats(gunStack)!;
+    const gunRm = RARITY_META[gunDef.rarity];
+
+    const fmtDelta = (diff: number, suffix = '', invertGood = false) => {
+      if (Math.abs(diff) < 0.01) return '';
+      const isGood = invertGood ? diff < 0 : diff > 0;
+      const sign = diff > 0 ? '+' : '';
+      const txt = Number.isInteger(diff) ? `${sign}${diff}${suffix}` : `${sign}${diff.toFixed(2)}${suffix}`;
+      return `<span class="${isGood ? 'delta-pos' : 'delta-neg'}">(${txt})</span>`;
+    };
+
+    const statMetersHtml = [
+      {
+        label: `💥 单发威力 ${modStats.pellets > 1 ? `(霰弹 ${modStats.pellets} 颗弹丸)` : ''} · 🛡️穿甲 Lv.${modStats.armorPen}/6`,
+        valHtml: `${modStats.burstDamage}${fmtDelta(modStats.burstDamage - baseStats.burstDamage)}${fmtDelta(modStats.armorPen - baseStats.armorPen, '穿甲')}`,
+        pct: Math.min(100, (modStats.burstDamage / 145) * 100),
+        color: '#ff6e59'
+      },
+      {
+        label: `⚡ 理论射速 (${modStats.automatic ? '全自动连发' : '半自动点射'})`,
+        valHtml: `${modStats.rpm} 发/分${fmtDelta(modStats.rpm - baseStats.rpm, ' RPM')}`,
+        pct: Math.min(100, (modStats.rpm / 960) * 100),
+        color: '#f0b840'
+      },
+      {
+        label: `📏 有效射程 (超距保底伤害 ${Math.round(modStats.falloffMinRatio * 100)}%)`,
+        valHtml: `${modStats.rangeMeters} 米${fmtDelta(modStats.rangeMeters - baseStats.rangeMeters, 'm')}`,
+        pct: Math.min(100, (modStats.rangeMeters / 45) * 100),
+        color: '#63b8ff'
+      },
+      {
+        label: `🎯 射击精准度 (弹道散布 ±${(modStats.spreadDeg * 0.5).toFixed(1)}°)`,
+        valHtml: `${modStats.accuracyPct}%${fmtDelta(modStats.accuracyPct - baseStats.accuracyPct, '%')}`,
+        pct: modStats.accuracyPct,
+        color: '#63e688'
+      },
+      {
+        label: `🔊 枪声惊怪半径 (${modStats.silenced ? '🔇微声消音·隐蔽猎杀' : '📢未消音·易惊动尸群'})`,
+        valHtml: `${modStats.noiseMeters} 米${fmtDelta(modStats.noiseMeters - baseStats.noiseMeters, 'm', true)}`,
+        pct: Math.min(100, (modStats.noiseMeters / 42) * 100),
+        color: modStats.silenced ? '#5cf2ff' : '#ff8c42'
+      },
+      {
+        label: `🔋 弹匣容量 & 换弹速度`,
+        valHtml: `${modStats.magSize} 发${fmtDelta(modStats.magSize - baseStats.magSize, '发')} ｜ ${modStats.reloadTime.toFixed(2)}s${fmtDelta(modStats.reloadTime - baseStats.reloadTime, 's', true)}`,
+        pct: Math.min(100, (modStats.magSize / 75) * 100),
+        color: '#c299ff'
+      },
+      {
+        label: `🏃 持枪机动移速 & 总重`,
+        valHtml: `${Math.round(modStats.moveSpeedMult * 100)}%${fmtDelta(Math.round((modStats.moveSpeedMult - baseStats.moveSpeedMult) * 100), '%')} ｜ ${getStackWeightKg(gunStack).toFixed(2)} kg`,
+        pct: Math.min(100, Math.max(20, (modStats.moveSpeedMult - 0.5) * 165)),
+        color: '#8ce0a4'
+      }
+    ]
+      .map(
+        (m) => `
+        <div class="stat-meter-row">
+          <div class="stat-meter-top">
+            <span style="color:#c4d4c8;">${m.label}</span>
+            <span style="color:#fff;">${m.valHtml}</span>
+          </div>
+          <div class="bar-track" style="height:7px;">
+            <div class="bar-fill" style="width:${Math.round(m.pct)}%; background:${m.color};"></div>
+          </div>
+        </div>
+      `
+      )
+      .join('');
+
+    const slotMeta: Array<{ slot: ModSlot; icon: string; title: string; desc: string }> = [
+      { slot: 'muzzle', icon: '🔇', title: '枪口装置 (ДУЛЬНЫЙ СРЕЗ)', desc: '消音器大幅降低惊怪噪音，制退器/收束器提升精准与威力' },
+      { slot: 'optic', icon: '🎯', title: '光学瞄具 (ПРИЦЕЛ)', desc: '红点/全息改善散布，高倍镜延伸视野，T-12W热成像高亮锁敌' },
+      { slot: 'grip', icon: '🟢', title: '下挂握把 / 战术激光 (ЦЕВЬЁ)', desc: '战术握把降低散布提升机动，Perst-4投射局内实时绿激光束' },
+      { slot: 'mag', icon: '🔋', title: '弹匣与供弹具 (МАГАЗИН)', desc: '并联快拔弹匣极速换弹，扩容弹匣/弹鼓提供持久火力压制' }
+    ];
+
+    const allOwnedAttachments: Array<{ st: ItemStack; srcLabel: string }> = [
+      ...this.save.stashItems
+        .filter((s) => ITEMS[s.itemId]?.category === 'attachment')
+        .map((st) => ({ st, srcLabel: '仓库' })),
+      ...this.save.backpackItems
+        .filter((s) => ITEMS[s.itemId]?.category === 'attachment')
+        .map((st) => ({ st, srcLabel: '背包' })),
+      ...this.save.safeBoxItems
+        .filter((s) => ITEMS[s.itemId]?.category === 'attachment')
+        .map((st) => ({ st, srcLabel: '安全箱' }))
+    ];
+
+    const slotsHtml = slotMeta
+      .map(({ slot, icon, title, desc }) => {
+        const supported = wRaw.allowedSlots.includes(slot);
+        if (!supported) {
+          const specialMsg =
+            slot === 'muzzle' && wRaw.silenced
+              ? '🔇 出厂自带一体式消音枪管（天然享受微声消音弹道，无需额外枪口配件）'
+              : '🔒 该武器枪身结构不支持改装此槽位';
+          return `
+            <div class="mod-slot-panel" style="opacity:0.72;">
+              <div>
+                <div style="font-size:13px; font-weight:800; color:#9eb0a2;">${icon} ${title}</div>
+                <div style="font-size:11px; color:#748578; margin-top:4px;">${specialMsg}</div>
+              </div>
+            </div>
+          `;
+        }
+
+        const installedId = gunStack.mods?.[slot];
+        const installedDef = installedId ? ITEMS[installedId] : null;
+        const instRm = installedDef ? RARITY_META[installedDef.rarity] : null;
+
+        const compatOwned = allOwnedAttachments.filter(
+          ({ st }) =>
+            ITEMS[st.itemId]?.attachment?.slot === slot &&
+            st.itemId !== installedId &&
+            canAttachMod(gunStack.itemId, st.itemId).ok
+        );
+
+        return `
+          <div class="mod-slot-panel" style="${instRm ? `border-color:${instRm.border};` : ''}">
+            <div>
+              <div style="display:flex; justify-content:space-between; align-items:center;">
+                <strong style="font-size:13px; color:var(--pz-amber);">${icon} ${title}</strong>
+                <span style="font-size:10px; color:var(--pz-muted);">${installedDef ? '已安装' : '空槽位'}</span>
+              </div>
+              <div style="font-size:10px; color:#8fa193; margin-top:2px;">${desc}</div>
+            </div>
+
+            ${
+              installedDef && instRm
+                ? `
+                <div style="background:${instRm.bg}; border:1px solid ${instRm.border}; border-radius:5px; padding:8px;">
+                  <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                    <strong style="font-size:12px; color:${instRm.color};">${installedDef.icon} ${installedDef.cnName}</strong>
+                    <button class="pz-btn pz-btn-red" data-detach-mod="${slot}" style="padding:3px 8px; font-size:11px;">卸下</button>
+                  </div>
+                  <div style="font-size:11px; color:#cfd9d1; margin-top:4px;">${installedDef.description}</div>
+                </div>
+              `
+                : `<div style="padding:8px; border:1px dashed #4a5e4f; border-radius:4px; font-size:11px; color:#7d8f81; text-align:center;">
+                    未安装配件
+                  </div>`
+            }
+
+            <div style="display:flex; flex-direction:column; gap:5px;">
+              <div style="font-size:11px; font-weight:700; color:#b7c7bb;">
+                可用兼容配件 (${compatOwned.length})：
+              </div>
+              ${
+                compatOwned.length > 0
+                  ? compatOwned
+                      .map(({ st, srcLabel }) => {
+                        const mDef = ITEMS[st.itemId]!;
+                        const mRm = RARITY_META[mDef.rarity];
+                        return `
+                          <div class="mod-compat-option" style="border-color:${mRm.border};">
+                            <div style="flex:1;">
+                              <div style="font-weight:800; color:${mRm.color};">
+                                ${mDef.icon} ${mDef.cnName} ${st.count > 1 ? `×${st.count}` : ''}
+                                <span style="color:var(--pz-muted); font-weight:600;">(${srcLabel})</span>
+                              </div>
+                              <div style="font-size:10px; color:#bdc9c0; margin-top:1px;">${mDef.description}</div>
+                            </div>
+                            <button class="pz-btn pz-btn-green" data-attach-mod="${st.uid}:${slot}" style="padding:4px 10px; font-size:11px; white-space:nowrap;">
+                              🔧 安装
+                            </button>
+                          </div>
+                        `;
+                      })
+                      .join('')
+                  : `<div style="display:flex; justify-content:space-between; align-items:center; font-size:11px; color:#77887b; padding:4px 2px;">
+                      <span>仓库暂无其他兼容${slotMeta.find((x) => x.slot === slot)?.title.split(' ')[0]}</span>
+                      <button class="pz-btn" data-goto-shop-cat="mod" style="padding:2px 8px; font-size:10px;">🛒 去酒保购买</button>
+                    </div>`
+              }
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+
+    return `
+      <div class="gunsmith-layout">
+        <div class="panel-card">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+            <strong style="font-size:14px; color:var(--pz-green);">🔫 持有枪械列表 (${ownedGuns.length})</strong>
+            <button class="pz-btn" data-goto-shop-cat="weapon" style="padding:4px 8px; font-size:11px;">🛒 购置新枪</button>
+          </div>
+          <div class="gun-select-list">
+            ${ownedGuns
+              .map(({ st, locationLabel }) => {
+                const def = ITEMS[st.itemId]!;
+                const rm = RARITY_META[def.rarity];
+                const eff = computeWeaponStats(st)!;
+                const isSel = st.uid === gunStack.uid;
+                return `
+                  <div class="gun-select-item ${isSel ? 'selected' : ''}" data-select-gun="${st.uid}">
+                    <div style="display:flex; justify-content:space-between; align-items:center; font-size:10px; color:var(--pz-muted);">
+                      <span>${locationLabel}</span>
+                      <span style="color:var(--pz-amber);">₽${getStackValueRubles(st).toLocaleString()}</span>
+                    </div>
+                    <div style="font-size:13px; font-weight:800; color:${rm.color}; margin-top:3px;">
+                      ${def.icon} ${def.cnName}
+                    </div>
+                    <div style="font-size:10px; color:#b9c7bd; margin-top:3px;">
+                      ${eff.classCn} · 💥${eff.burstDamage} · ⚡${eff.rpm}RPM · 📏${eff.rangeMeters}m · 🔊${eff.silenced ? `🔇${eff.noiseMeters}m` : `${eff.noiseMeters}m`}
+                    </div>
+                    ${
+                      eff.installedMods.length > 0
+                        ? `<div class="mod-badge-strip">${eff.installedMods
+                            .map((m) => `<span class="mod-chip">${m.icon} ${m.shortTag}</span>`)
+                            .join('')}</div>`
+                        : ''
+                    }
+                  </div>
+                `;
+              })
+              .join('')}
+          </div>
+        </div>
+
+        <div class="panel-card">
+          <div class="gun-bench-header">
+            <div style="flex:1; min-width:240px;">
+              <div style="font-size:11px; color:var(--pz-muted); font-weight:700;">
+                ${gunDef.ruName} · 【${modStats.classCn}】 · 口径 ${modStats.caliber} · ${activeEntry.locationLabel}
+              </div>
+              <div style="font-size:20px; font-weight:900; color:${gunRm.color}; margin-top:2px;">
+                ${gunDef.icon} ${gunDef.cnName}
+              </div>
+              <div style="font-size:12px; color:#c6d3c9; margin-top:4px; line-height:1.45;">
+                ${gunDef.description}
+              </div>
+              <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;">
+                ${
+                  this.save.loadout.primary?.uid !== gunStack.uid && this.save.loadout.secondary?.uid !== gunStack.uid
+                    ? `<button class="pz-btn pz-btn-green" data-equip-from-bench="${gunStack.uid}">🔫 立即装备上身</button>`
+                    : `<span class="stat-chip" style="font-size:11px; color:var(--pz-green); border-color:var(--pz-green);">✓ 当前已装备出击</span>`
+                }
+                <button class="pz-btn pz-btn-amber" data-goto-shop-cat="mod">🛒 采购更多改装配件</button>
+              </div>
+            </div>
+
+            <div class="gun-preview-box">
+              <canvas id="gunsmith-preview-canvas" width="220" height="86"></canvas>
+              <span style="font-size:10px; color:var(--pz-muted);">局内持枪像素外观实时预览</span>
+            </div>
+          </div>
+
+          <div class="gun-stats-grid">
+            ${statMetersHtml}
+          </div>
+
+          <div class="mod-slots-grid">
+            ${slotsHtml}
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  private renderGunsmithPreviewCanvas(): void {
+    const cvs = this.root.querySelector('#gunsmith-preview-canvas') as HTMLCanvasElement | null;
+    if (!cvs) return;
+    const owned = this.collectAllOwnedWeapons();
+    const entry = owned.find((g) => g.st.uid === this.selectedGunUid) ?? owned[0];
+    if (!entry) return;
+    const eff = computeWeaponStats(entry.st);
+    if (!eff) return;
+
+    const g = cvs.getContext('2d');
+    if (!g) return;
+    g.imageSmoothingEnabled = false;
+    g.clearRect(0, 0, cvs.width, cvs.height);
+
+    g.save();
+    g.scale(2, 2);
+    // Optional green tactical laser beam preview on the workbench!
+    if (eff.hasLaser) {
+      g.strokeStyle = 'rgba(72, 255, 128, 0.65)';
+      g.lineWidth = 1;
+      g.beginPath();
+      g.moveTo(54, 24);
+      g.lineTo(106, 24);
+      g.stroke();
+      g.fillStyle = '#7dffab';
+      g.fillRect(104, 23, 3, 3);
+    }
+
+    const armorDef = this.save.loadout.armor ? ITEMS[this.save.loadout.armor.itemId]?.armor : undefined;
+    drawPixelStalker(
+      g,
+      36,
+      21,
+      0,
+      0,
+      false,
+      armorDef?.suitColor ?? '#555b49',
+      armorDef?.accentColor ?? '#373d30',
+      eff.spriteStyle,
+      false,
+      false,
+      {
+        silenced: eff.silenced,
+        optic: eff.hasOpticVisual,
+        laser: eff.hasLaser,
+        drum: entry.st.mods?.mag === 'mod_mag_drum'
+      }
+    );
+    g.restore();
+  }
+
+  private attachModToSelectedGun(modStackUid: string, slot: ModSlot): void {
+    const owned = this.collectAllOwnedWeapons();
+    const gunEntry = owned.find((g) => g.st.uid === this.selectedGunUid);
+    if (!gunEntry) return;
+    const gunStack = gunEntry.st;
+
+    let foundList: ItemStack[] | null = null;
+    let foundIdx = -1;
+    for (const list of [this.save.stashItems, this.save.backpackItems, this.save.safeBoxItems]) {
+      const idx = list.findIndex((s) => s.uid === modStackUid);
+      if (idx !== -1) {
+        foundList = list;
+        foundIdx = idx;
+        break;
+      }
+    }
+    if (!foundList || foundIdx === -1) return;
+
+    const modStack = foundList[foundIdx];
+    const modDef = ITEMS[modStack.itemId];
+    if (!modDef?.attachment || modDef.attachment.slot !== slot) return;
+    const check = canAttachMod(gunStack.itemId, modDef.id);
+    if (!check.ok) {
+      this.sound.playError();
+      this.showBunker(`⚠️ ${check.reason ?? '配件不兼容'}`);
+      return;
+    }
+
+    // Return previously installed mod in that slot to Stash/Backpack
+    const prevModId = gunStack.mods?.[slot];
+    if (prevModId) {
+      const prevStack = createItemStack(prevModId, 1);
+      if (!tryStoreInList(this.save.stashItems, getStashCapacity(this.save) + 10, prevStack)) {
+        tryStoreInList(this.save.backpackItems, getBackpackSlotCapacity(this.save) + 5, prevStack);
+      }
+    }
+
+    // Consume 1 attachment from source stack & install
+    modStack.count -= 1;
+    if (modStack.count <= 0) {
+      foundList.splice(foundIdx, 1);
+    }
+
+    if (!gunStack.mods) gunStack.mods = {};
+    gunStack.mods[slot] = modDef.id;
+
+    // Clamp mag if capacity shrank (e.g. swapping drum -> fast mag) and refund excess rounds
+    const newEff = computeWeaponStats(gunStack)!;
+    if ((gunStack.mag ?? 0) > newEff.magSize) {
+      const excess = (gunStack.mag ?? 0) - newEff.magSize;
+      gunStack.mag = newEff.magSize;
+      const ammoDef = Object.values(ITEMS).find((i) => i.category === 'ammo' && i.caliber === newEff.caliber);
+      if (ammoDef && excess > 0) {
+        tryStoreInList(this.save.stashItems, getStashCapacity(this.save) + 10, createItemStack(ammoDef.id, excess));
+      }
+    }
+
+    persistSave(this.save);
+    this.sound.playReload(newEff.soundKind);
+    this.showBunker(`🔧 已为【${ITEMS[gunStack.itemId]?.cnName}】加装【${modDef.cnName}】！`);
+  }
+
+  private detachModFromSelectedGun(slot: ModSlot): void {
+    const owned = this.collectAllOwnedWeapons();
+    const gunEntry = owned.find((g) => g.st.uid === this.selectedGunUid);
+    if (!gunEntry || !gunEntry.st.mods?.[slot]) return;
+
+    const gunStack = gunEntry.st;
+    const modId = gunStack.mods![slot]!;
+    const modDef = ITEMS[modId];
+    const returned = createItemStack(modId, 1);
+
+    if (
+      !tryStoreInList(this.save.stashItems, getStashCapacity(this.save), returned) &&
+      !tryStoreInList(this.save.backpackItems, getBackpackSlotCapacity(this.save), returned)
+    ) {
+      this.sound.playError();
+      this.showBunker('⚠️ 仓库与随身背包已满，请先腾出 1 个格子再拆卸配件！');
+      return;
+    }
+
+    delete gunStack.mods![slot];
+    if (Object.keys(gunStack.mods!).length === 0) {
+      delete gunStack.mods;
+    }
+
+    const newEff = computeWeaponStats(gunStack)!;
+    if ((gunStack.mag ?? 0) > newEff.magSize) {
+      const excess = (gunStack.mag ?? 0) - newEff.magSize;
+      gunStack.mag = newEff.magSize;
+      const ammoDef = Object.values(ITEMS).find((i) => i.category === 'ammo' && i.caliber === newEff.caliber);
+      if (ammoDef && excess > 0) {
+        tryStoreInList(this.save.stashItems, getStashCapacity(this.save) + 10, createItemStack(ammoDef.id, excess));
+      }
+    }
+
+    persistSave(this.save);
+    this.sound.playUiClick();
+    this.showBunker(`🔧 已从【${ITEMS[gunStack.itemId]?.cnName}】卸下【${modDef?.cnName ?? modId}】（已存回仓库）。`);
   }
 
   private renderCategorizedStashHtml(): string {
@@ -669,6 +1213,7 @@ export class GameUI {
     const shopItems = Object.values(ITEMS).filter((it) => {
       if (it.shopUnlockedLevel === undefined) return false;
       if (this.shopFilter === 'weapon') return it.category === 'weapon';
+      if (this.shopFilter === 'mod') return it.category === 'attachment';
       if (this.shopFilter === 'gear') return it.category === 'armor' || it.category === 'backpack';
       if (this.shopFilter === 'ammo') return it.category === 'ammo';
       if (this.shopFilter === 'med') return it.category === 'med' || it.category === 'throwable';
@@ -695,7 +1240,8 @@ export class GameUI {
             ${(
               [
                 ['all', '全部商品'],
-                ['weapon', '🔫 枪械'],
+                ['weapon', '🔫 枪械军火'],
+                ['mod', '🔧 改装配件'],
                 ['gear', '🦺 护甲/背囊'],
                 ['ammo', '🟧 弹药箱'],
                 ['med', '💊 医疗/手雷']
@@ -708,7 +1254,7 @@ export class GameUI {
               .join('')}
           </div>
 
-          <div class="item-grid" style="grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));">
+          <div class="item-grid" style="grid-template-columns: repeat(auto-fill, minmax(195px, 1fr));">
             ${shopItems
               .map((it) => {
                 const rm = RARITY_META[it.rarity];
@@ -721,13 +1267,31 @@ export class GameUI {
                 const totalCost = it.price * buyQty;
                 const locked = (it.shopUnlockedLevel ?? 1) > this.save.level;
                 const canAfford = this.save.rubles >= totalCost && !locked;
+                const eff = it.weapon ? computeWeaponStats(it.id) : null;
+                const shopSpecsHtml = eff
+                  ? `
+                    <div class="weapon-mini-specs" style="margin-top:5px;">
+                      <div><strong>${eff.classCn}</strong> · ${eff.automatic ? '全自动' : '半自动'} · 弹匣 ${eff.magSize}发</div>
+                      <div>💥威力 ${eff.pellets > 1 ? `${eff.damage}×${eff.pellets}` : eff.damage} ｜ ⚡${eff.rpm}发/分 ｜ 🛡️穿甲Lv.${eff.armorPen}</div>
+                      <div>📏射程 ${eff.rangeMeters}m ｜ 🔊${eff.silenced ? `<span style="color:#7df7ff;">🔇消音${eff.noiseMeters}m</span>` : `噪音${eff.noiseMeters}m`} ｜ 🎯精准${eff.accuracyPct}%</div>
+                    </div>
+                  `
+                  : it.attachment
+                    ? `
+                      <div class="weapon-mini-specs" style="margin-top:5px; border-left-color:#b494ff;">
+                        <div>槽位：<strong>${it.attachment.slotCn}</strong></div>
+                        <div>适配：${it.attachment.compatibleClasses.map((c) => CLASS_CN_MAP[c]).join(' / ')}</div>
+                      </div>
+                    `
+                    : '';
                 return `
-                  <div class="slot-box" style="background:${rm.bg}; border-color:${rm.border}; min-height:112px;">
+                  <div class="slot-box" style="background:${rm.bg}; border-color:${rm.border}; min-height:124px;">
                     <div>
                       <div style="font-size:13px; font-weight:800; color:${rm.color};">
                         ${it.icon} ${it.cnName} ${buyQty > 1 ? `×${buyQty}` : ''}
                       </div>
-                      <div style="font-size:11px; color:#c8d1ca; margin-top:4px; line-height:1.35;">${it.description}</div>
+                      ${shopSpecsHtml}
+                      <div style="font-size:11px; color:#c8d1ca; margin-top:5px; line-height:1.35;">${it.description}</div>
                     </div>
                     <div style="display:flex; justify-content:space-between; align-items:center; margin-top:8px;">
                       <strong style="color:var(--pz-amber); font-size:13px;">₽${totalCost.toLocaleString()}</strong>
@@ -963,7 +1527,8 @@ export class GameUI {
     }
     for (let i = this.save.safeBoxItems.length - 1; i >= 0; i--) {
       const it = this.save.safeBoxItems[i];
-      if (ITEMS[it.itemId]?.category === 'valuable') {
+      const cat = ITEMS[it.itemId]?.category;
+      if (cat === 'valuable' || cat === 'attachment') {
         if (tryStoreInList(this.save.stashItems, stashCap, it)) {
           this.save.safeBoxItems.splice(i, 1);
           moved += 1;
@@ -979,16 +1544,17 @@ export class GameUI {
     let spent = 0;
     const bpCap = getBackpackSlotCapacity(this.save);
 
-    // Ensure weapon mags are topped up & at least 60 rounds of primary/secondary ammo in backpack!
+    // Ensure weapon mags are topped up (using modded extended/drum mag capacity!) & plenty of reserve ammo in backpack!
     for (const wSlot of [this.save.loadout.primary, this.save.loadout.secondary]) {
       if (!wSlot) continue;
-      const w = ITEMS[wSlot.itemId]?.weapon;
-      if (!w) continue;
-      wSlot.mag = w.magSize;
+      const eff = computeWeaponStats(wSlot);
+      if (!eff) continue;
+      wSlot.mag = eff.magSize;
 
-      const ammoDef = Object.values(ITEMS).find((i) => i.category === 'ammo' && i.caliber === w.caliber);
+      const ammoDef = Object.values(ITEMS).find((i) => i.category === 'ammo' && i.caliber === eff.caliber);
       if (!ammoDef) continue;
-      const targetReserve = w.caliber === '12g' || w.caliber === '762x54' ? 28 : 75;
+      const baseReserve = eff.caliber === '12g' || eff.caliber === '762x54' ? 30 : 75;
+      const targetReserve = Math.max(baseReserve, eff.magSize * 2);
       const currentRes = this.save.backpackItems
         .filter((i) => i.itemId === ammoDef.id)
         .reduce((s, i) => s + i.count, 0);
@@ -1131,6 +1697,81 @@ export class GameUI {
       }
     });
 
+    // Open Gunsmith directly for a specific weapon UID
+    this.root.querySelectorAll('[data-open-gunsmith]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const uid = (btn as HTMLElement).dataset.openGunsmith;
+        if (uid) this.selectedGunUid = uid;
+        this.bunkerTab = 'gunsmith';
+        this.sound.playUiClick();
+        this.renderBunker();
+      });
+    });
+
+    // Gunsmith Workbench interactions
+    this.root.querySelectorAll('[data-select-gun]').forEach((el) => {
+      el.addEventListener('click', () => {
+        this.selectedGunUid = (el as HTMLElement).dataset.selectGun ?? null;
+        this.sound.playUiClick();
+        this.renderBunker();
+      });
+    });
+
+    this.root.querySelectorAll('[data-attach-mod]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const [modUid, slot] = ((btn as HTMLElement).dataset.attachMod ?? '').split(':') as [string, ModSlot];
+        if (modUid && slot) this.attachModToSelectedGun(modUid, slot);
+      });
+    });
+
+    this.root.querySelectorAll('[data-detach-mod]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const slot = (btn as HTMLElement).dataset.detachMod as ModSlot;
+        if (slot) this.detachModFromSelectedGun(slot);
+      });
+    });
+
+    this.root.querySelectorAll('[data-goto-shop-cat]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.shopFilter = ((btn as HTMLElement).dataset.gotoShopCat as ShopFilter) || 'all';
+        this.bunkerTab = 'trader';
+        this.sound.playUiClick();
+        this.renderBunker();
+      });
+    });
+
+    this.root.querySelectorAll('[data-equip-from-bench]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const uid = (btn as HTMLElement).dataset.equipFromBench;
+        if (!uid) return;
+        for (const list of [this.save.stashItems, this.save.backpackItems]) {
+          const idx = list.findIndex((s) => s.uid === uid);
+          if (idx !== -1) {
+            const st = list[idx];
+            const def = ITEMS[st.itemId];
+            if (!def?.weapon) return;
+            const slotKey: 'primary' | 'secondary' =
+              def.weapon.weaponClass === 'pistol' && (!this.save.loadout.secondary || this.save.loadout.primary)
+                ? 'secondary'
+                : !this.save.loadout.primary
+                  ? 'primary'
+                  : !this.save.loadout.secondary
+                    ? 'secondary'
+                    : 'primary';
+            const old = this.save.loadout[slotKey];
+            list.splice(idx, 1);
+            this.save.loadout[slotKey] = st;
+            if (old) this.save.stashItems.push(old);
+            persistSave(this.save);
+            this.sound.playPickup(false);
+            this.showBunker(`🔫 已将改装好的【${def.cnName}】装备至${slotKey === 'primary' ? '主武器槽' : '副武器槽'}！`);
+            return;
+          }
+        }
+      });
+    });
+
     // Unequip loadout slot -> Stash
     this.root.querySelectorAll('[data-unequip]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -1190,7 +1831,7 @@ export class GameUI {
         };
 
         if (def.category === 'weapon') {
-          if (def.weapon?.spriteStyle === 'pistol' && (!this.save.loadout.secondary || this.save.loadout.primary)) {
+          if (def.weapon?.weaponClass === 'pistol' && (!this.save.loadout.secondary || this.save.loadout.primary)) {
             swapSlot('secondary');
           } else if (!this.save.loadout.primary) {
             swapSlot('primary');
@@ -1199,6 +1840,11 @@ export class GameUI {
           } else {
             swapSlot('primary');
           }
+        } else if (def.category === 'attachment') {
+          this.bunkerTab = 'gunsmith';
+          this.sound.playUiClick();
+          this.showBunker(`🔧 已进入改枪工作台 — 选择一把兼容武器即可安装【${def.cnName}】！`);
+          return;
         } else if (def.category === 'armor') {
           swapSlot('armor');
         } else if (def.category === 'backpack') {

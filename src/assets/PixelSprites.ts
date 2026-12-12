@@ -194,8 +194,15 @@ export function getTileSprite(
   return sprite;
 }
 
+export interface WeaponVisualMods {
+  silenced?: boolean;
+  optic?: boolean;
+  laser?: boolean;
+  drum?: boolean;
+}
+
 /**
- * Draws the Top-Down Pixel Stalker Player with animated boots, armor suit, gas mask & Soviet weapon!
+ * Draws the Top-Down Pixel Stalker Player with animated boots, armor suit, gas mask & modded Soviet weapon!
  */
 export function drawPixelStalker(
   ctx: CanvasRenderingContext2D,
@@ -206,9 +213,10 @@ export function drawPixelStalker(
   isMoving: boolean,
   suitColor: string,
   accentColor: string,
-  weaponStyle: 'pistol' | 'shotgun' | 'smg' | 'ak' | 'sniper' | 'vss',
+  weaponStyle: 'pistol' | 'revolver' | 'shotgun' | 'smg' | 'ak' | 'sniper' | 'vss' | 'lmg',
   muzzleFlash: boolean,
-  hurtFlash: boolean
+  hurtFlash: boolean,
+  visMods?: WeaponVisualMods
 ): void {
   ctx.save();
   ctx.translate(Math.round(x), Math.round(y));
@@ -240,8 +248,8 @@ export function drawPixelStalker(
   ctx.fillStyle = hurtFlash ? '#ff858d' : accentColor;
   ctx.fillRect(-5, -8, 10, 16);
 
-  // 4. Weapon & Hands extending along +X
-  drawHeldWeaponPixel(ctx, weaponStyle, muzzleFlash);
+  // 4. Weapon & Hands extending along +X (with live visual attachments!)
+  drawHeldWeaponPixel(ctx, weaponStyle, muzzleFlash, visMods);
 
   // 5. Stalker Hood & Gas Mask Head
   ctx.fillStyle = hurtFlash ? '#ff6b72' : suitColor;
@@ -262,8 +270,9 @@ export function drawPixelStalker(
 
 function drawHeldWeaponPixel(
   ctx: CanvasRenderingContext2D,
-  style: 'pistol' | 'shotgun' | 'smg' | 'ak' | 'sniper' | 'vss',
-  muzzleFlash: boolean
+  style: 'pistol' | 'revolver' | 'shotgun' | 'smg' | 'ak' | 'sniper' | 'vss' | 'lmg',
+  muzzleFlash: boolean,
+  visMods?: WeaponVisualMods
 ): void {
   // Gloved hands
   ctx.fillStyle = '#262422';
@@ -273,7 +282,14 @@ function drawHeldWeaponPixel(
     ctx.fillRect(6, 1, 5, 5);
     ctx.fillStyle = '#7e878c';
     ctx.fillRect(9, 2, 9, 3);
-    tipX = 19;
+    tipX = 18;
+  } else if (style === 'revolver') {
+    ctx.fillRect(6, 1, 5, 5);
+    ctx.fillStyle = '#4a4e54';
+    ctx.fillRect(8, 1, 5, 5); // heavy cylinder
+    ctx.fillStyle = '#a4b0ba';
+    ctx.fillRect(12, 2, 10, 4); // heavy 12.7 bull barrel
+    tipX = 22;
   } else if (style === 'shotgun') {
     ctx.fillRect(5, 3, 5, 4);
     ctx.fillRect(13, 1, 4, 4);
@@ -281,15 +297,15 @@ function drawHeldWeaponPixel(
     ctx.fillRect(4, 2, 8, 4);
     ctx.fillStyle = '#373c40'; // double barrel
     ctx.fillRect(11, 2, 14, 3);
-    tipX = 26;
+    tipX = 25;
   } else if (style === 'smg') {
     ctx.fillRect(5, 3, 5, 4);
     ctx.fillRect(12, 1, 4, 4);
     ctx.fillStyle = '#2d3136';
     ctx.fillRect(6, 2, 15, 4);
-    ctx.fillStyle = '#474e54'; // helical cylinder mag
+    ctx.fillStyle = '#474e54';
     ctx.fillRect(10, 1, 8, 2);
-    tipX = 22;
+    tipX = 21;
   } else if (style === 'ak') {
     ctx.fillRect(5, 3, 5, 4);
     ctx.fillRect(13, 1, 4, 4);
@@ -297,9 +313,21 @@ function drawHeldWeaponPixel(
     ctx.fillRect(5, 2, 10, 4);
     ctx.fillStyle = '#2f3438'; // barrel & receiver
     ctx.fillRect(13, 2, 12, 3);
-    ctx.fillStyle = '#d96926'; // iconic AK-74 Bakelite orange curved mag!
-    ctx.fillRect(11, 5, 4, 4);
-    tipX = 26;
+    ctx.fillStyle = visMods?.drum ? '#3e4640' : '#d96926'; // Drum or AK-74 Bakelite orange mag!
+    ctx.fillRect(11, 5, visMods?.drum ? 6 : 4, visMods?.drum ? 5 : 4);
+    tipX = 25;
+  } else if (style === 'lmg') {
+    ctx.fillRect(5, 3, 5, 4);
+    ctx.fillRect(15, 1, 4, 4);
+    ctx.fillStyle = '#634124';
+    ctx.fillRect(4, 2, 10, 5);
+    ctx.fillStyle = '#3d4f38'; // green PKM/RPK ammo box drum
+    ctx.fillRect(10, 5, 7, 6);
+    ctx.fillStyle = '#2b3036'; // heavy long barrel + bipod
+    ctx.fillRect(13, 2, 17, 4);
+    ctx.fillStyle = '#565e66';
+    ctx.fillRect(24, 0, 2, 8);
+    tipX = 30;
   } else if (style === 'sniper') {
     ctx.fillRect(5, 3, 5, 4);
     ctx.fillRect(14, 1, 4, 4);
@@ -309,7 +337,7 @@ function drawHeldWeaponPixel(
     ctx.fillRect(14, 2, 16, 3);
     ctx.fillStyle = '#5c666e'; // PSO-1 optic
     ctx.fillRect(7, 0, 8, 2);
-    tipX = 31;
+    tipX = 30;
   } else if (style === 'vss') {
     ctx.fillRect(5, 3, 5, 4);
     ctx.fillRect(13, 1, 4, 4);
@@ -319,14 +347,41 @@ function drawHeldWeaponPixel(
     ctx.fillRect(11, 1, 17, 5);
     ctx.fillStyle = '#606a73'; // scope
     ctx.fillRect(7, 0, 8, 2);
-    tipX = 29;
+    tipX = 28;
+  }
+
+  // Render Attached Suppressor Cylinder on Barrel Tip!
+  if (visMods?.silenced && style !== 'vss') {
+    ctx.fillStyle = '#1f2326';
+    ctx.fillRect(tipX, 1, 6, 4);
+    tipX += 6;
+  }
+  // Render Attached Top Optic Sight!
+  if (visMods?.optic && style !== 'sniper' && style !== 'vss') {
+    ctx.fillStyle = '#4e5861';
+    ctx.fillRect(8, 0, 6, 2);
+    ctx.fillStyle = '#5cf2ff';
+    ctx.fillRect(13, 0, 1, 2);
+  }
+  // Render Side Laser Module!
+  if (visMods?.laser) {
+    ctx.fillStyle = '#2a332c';
+    ctx.fillRect(14, 5, 4, 2);
+    ctx.fillStyle = '#48ff7a';
+    ctx.fillRect(18, 5, 1, 2);
   }
 
   if (muzzleFlash) {
-    ctx.fillStyle = '#fff3a1';
-    ctx.fillRect(tipX, 0, 7, 7);
-    ctx.fillStyle = '#ff9d2e';
-    ctx.fillRect(tipX + 3, -2, 6, 11);
+    if (visMods?.silenced || style === 'vss') {
+      // Subtle suppressed gas puff instead of giant bright flash!
+      ctx.fillStyle = 'rgba(180, 235, 255, 0.55)';
+      ctx.fillRect(tipX, 1, 4, 4);
+    } else {
+      ctx.fillStyle = '#fff3a1';
+      ctx.fillRect(tipX, 0, 7, 7);
+      ctx.fillStyle = '#ff9d2e';
+      ctx.fillRect(tipX + 3, -2, 6, 11);
+    }
   }
 }
 

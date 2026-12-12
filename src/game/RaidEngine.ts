@@ -9,8 +9,10 @@ import {
 import { SoundManager } from '../audio/SoundManager';
 import { RaidInput } from '../core/RaidInput';
 import {
+  EffectiveWeaponStats,
   addPlayerXp,
   applyRaidDeathPenalty,
+  computeWeaponStats,
   consumeReserveAmmo,
   countReserveAmmo,
   createItemStack,
@@ -27,6 +29,7 @@ import {
 import { ITEMS, QUESTS, RARITY_META } from '../data/items';
 import {
   GeneratedRaidMap,
+  createLootWeaponWithRandomMods,
   doesTileBlockBullets,
   doesTileBlockVision,
   generateRaidMap,
@@ -74,9 +77,14 @@ interface Bullet {
   fromBandit: boolean;
   x: number;
   y: number;
+  startX: number;
+  startY: number;
   vx: number;
   vy: number;
   damage: number;
+  effectiveRangePx: number;
+  falloffMinRatio: number;
+  armorPen: number;
   life: number;
   color: string;
 }
@@ -736,20 +744,20 @@ export class RaidEngine {
       }
     }
 
-    // Active Weapon Reload channel
+    // Active Weapon Reload channel (uses dynamically modded weapon stats!)
     const activeWeaponStack = this.getActiveWeaponStack();
-    const activeWeaponDef = activeWeaponStack ? ITEMS[activeWeaponStack.itemId]?.weapon : undefined;
+    const activeEff = activeWeaponStack ? computeWeaponStats(activeWeaponStack) : null;
     if (this.reloadTimer > 0) {
       this.reloadTimer -= dt;
-      if (this.reloadTimer <= 0 && activeWeaponStack && activeWeaponDef) {
+      if (this.reloadTimer <= 0 && activeWeaponStack && activeEff) {
         const currentMag = activeWeaponStack.mag ?? 0;
-        const needed = activeWeaponDef.magSize - currentMag;
+        const needed = activeEff.magSize - currentMag;
         if (needed > 0) {
-          const loaded = consumeReserveAmmo(this.save, activeWeaponDef.caliber, needed);
+          const loaded = consumeReserveAmmo(this.save, activeEff.caliber, needed);
           activeWeaponStack.mag = currentMag + loaded;
         }
       }
-    } else if (inp.reloadJustPressed && activeWeaponStack && activeWeaponDef) {
+    } else if (inp.reloadJustPressed && activeWeaponStack && activeEff) {
       this.startReload();
     }
 
@@ -778,7 +786,8 @@ export class RaidEngine {
       this.stamina = Math.min(100, this.stamina + 18 * dt);
     }
 
-    const baseSpeed = 148 * (1 + artBonuses.speedBonus) * overWeightPenalty;
+    const weaponMobility = activeEff ? activeEff.moveSpeedMult : 1.0;
+    const baseSpeed = 148 * weaponMobility * (1 + artBonuses.speedBonus) * overWeightPenalty;
     const moveSpeed = (wantsSprint ? baseSpeed * 1.38 : this.medTimer > 0 ? baseSpeed * 0.65 : baseSpeed);
 
     if (isMoving) {
@@ -823,10 +832,12 @@ export class RaidEngine {
     }
 
     // Shooting (blocked while inventory/container modal is open on PC)
-    if (!this.openContainer && !this.bagOpen && !this.bigMapOpen && activeWeaponStack && activeWeaponDef) {
-      const wantsFire = activeWeaponDef.automatic ? inp.firingHeld || inp.fireJustPressed : inp.fireJustPressed || (inp.usingTouchAim && inp.firingHeld);
+    if (!this.openContainer && !this.bagOpen && !this.bigMapOpen && activeWeaponStack && activeEff) {
+      const wantsFire = activeEff.automatic
+        ? inp.firingHeld || inp.fireJustPressed
+        : inp.fireJustPressed || (inp.usingTouchAim && inp.firingHeld);
       if (wantsFire && this.fireCooldown <= 0 && this.reloadTimer <= 0 && this.medTimer <= 0) {
-        this.fireActiveWeapon(activeWeaponStack, activeWeaponDef);
+        this.fireActiveWeapon(activeWeaponStack, activeEff);
       }
     }
 
@@ -865,35 +876,38 @@ export class RaidEngine {
 
   private startReload(): void {
     const st = this.getActiveWeaponStack();
-    const w = st ? ITEMS[st.itemId]?.weapon : undefined;
-    if (!st || !w) return;
-    if ((st.mag ?? 0) >= w.magSize) return;
-    if (countReserveAmmo(this.save, w.caliber) <= 0) {
+    const eff = st ? computeWeaponStats(st) : null;
+    if (!st || !eff) return;
+    if ((st.mag ?? 0) >= eff.magSize) return;
+    if (countReserveAmmo(this.save, eff.caliber) <= 0) {
       this.sound.playEmptyClick();
-      this.pushToast(`⚠️ 没有剩余的 ${w.caliber} 弹药了！`);
+      this.pushToast(`⚠️ 没有剩余的 ${eff.caliber} 弹药了！`);
       return;
     }
-    this.reloadDuration = w.reloadTime;
-    this.reloadTimer = w.reloadTime;
-    this.sound.playReload(w.soundKind);
+    this.reloadDuration = eff.reloadTime;
+    this.reloadTimer = eff.reloadTime;
+    this.sound.playReload(eff.soundKind);
   }
 
-  private fireActiveWeapon(st: ItemStack, w: NonNullable<typeof ITEMS[string]['weapon']>): void {
+  private fireActiveWeapon(st: ItemStack, eff: EffectiveWeaponStats): void {
     const curMag = st.mag ?? 0;
     if (curMag <= 0) {
       this.sound.playEmptyClick();
       this.fireCooldown = 0.25;
-      if (countReserveAmmo(this.save, w.caliber) > 0) {
+      if (countReserveAmmo(this.save, eff.caliber) > 0) {
         this.startReload();
       }
       return;
     }
 
     st.mag = curMag - 1;
-    this.fireCooldown = w.fireRate;
+    this.fireCooldown = eff.fireRate;
     this.muzzleFlashTimer = 0.055;
-    this.camShake = Math.min(7, this.camShake + (w.soundKind === 'shotgun' || w.soundKind === 'heavy' ? 4.5 : 1.8));
-    this.sound.playGunshot(w.soundKind, w.silenced, 1.0);
+    this.camShake = Math.min(
+      7.5,
+      this.camShake + (eff.soundKind === 'shotgun' || eff.soundKind === 'heavy' ? 4.5 : eff.silenced ? 1.0 : 1.8)
+    );
+    this.sound.playGunshot(eff.soundKind, eff.silenced, 1.0);
 
     const muzzleX = this.px + Math.cos(this.aimAngle) * 20;
     const muzzleY = this.py + Math.sin(this.aimAngle) * 20;
@@ -906,29 +920,34 @@ export class RaidEngine {
       vx: Math.cos(sideAng) * (45 + Math.random() * 30),
       vy: Math.sin(sideAng) * (45 + Math.random() * 30),
       size: 3,
-      color: w.caliber === '12g' ? '#d93838' : '#f0c441',
+      color: eff.caliber === '12g' ? '#d93838' : '#f0c441',
       life: 0.45,
       maxLife: 0.45
     });
 
-    for (let p = 0; p < w.pellets; p++) {
-      const spreadRad = ((Math.random() - 0.5) * w.spreadDeg * Math.PI) / 180;
+    for (let p = 0; p < eff.pellets; p++) {
+      const spreadRad = ((Math.random() - 0.5) * eff.spreadDeg * Math.PI) / 180;
       const ang = this.aimAngle + spreadRad;
       this.bullets.push({
         fromPlayer: true,
         fromBandit: false,
         x: muzzleX,
         y: muzzleY,
-        vx: Math.cos(ang) * w.projectileSpeed,
-        vy: Math.sin(ang) * w.projectileSpeed,
-        damage: w.damage,
-        life: w.rangePx / w.projectileSpeed,
-        color: w.silenced ? '#9ef5ff' : '#ffe27a'
+        startX: muzzleX,
+        startY: muzzleY,
+        vx: Math.cos(ang) * eff.projectileSpeed,
+        vy: Math.sin(ang) * eff.projectileSpeed,
+        damage: eff.damage,
+        effectiveRangePx: eff.rangePx,
+        falloffMinRatio: eff.falloffMinRatio,
+        armorPen: eff.armorPen,
+        life: (eff.rangePx * 1.35) / eff.projectileSpeed,
+        color: eff.silenced ? '#9ef5ff' : '#ffe27a'
       });
     }
 
-    // Gunfire noise alerts nearby zombies & bandits (VSS suppressor has tiny noise!)
-    this.alertEnemiesBySound(this.px, this.py, w.noiseRadiusPx);
+    // Gunfire noise alerts nearby zombies & bandits (suppressors shrink noise radius drastically!)
+    this.alertEnemiesBySound(this.px, this.py, eff.noiseRadiusPx);
   }
 
   private alertEnemiesBySound(sx: number, sy: number, radius: number): void {
@@ -1359,7 +1378,36 @@ export class RaidEngine {
         for (const e of this.enemies) {
           const hitR = e.kind === 'boss_butcher' ? 21 : 14;
           if (Math.hypot(e.x - b.x, e.y - b.y) <= hitR) {
-            this.damageEnemy(e, b.damage, true);
+            // 1. Realistic Distance Damage Falloff past effective range
+            const distTraveled = Math.hypot(b.x - b.startX, b.y - b.startY);
+            let distMult = 1.0;
+            if (distTraveled > b.effectiveRangePx * 0.78) {
+              const overRatio = Math.min(
+                1,
+                (distTraveled - b.effectiveRangePx * 0.78) / Math.max(1, b.effectiveRangePx * 0.57)
+              );
+              distMult = 1 - overRatio * (1 - b.falloffMinRatio);
+            }
+
+            // 2. Armor Penetration vs Target Armor Class (Lv.1..5)
+            const targetArmor =
+              e.kind === 'boss_butcher'
+                ? 5
+                : e.kind === 'armored_zombie'
+                  ? 4
+                  : e.kind === 'bandit'
+                    ? 3
+                    : 1;
+            let penMult = 1.0;
+            if (b.armorPen < targetArmor) {
+              penMult = Math.max(0.55, 1 - (targetArmor - b.armorPen) * 0.14);
+              this.spawnBurst(b.x, b.y, '#ffd97a', 3); // armor deflection spark!
+            } else if (b.armorPen > targetArmor && targetArmor >= 3) {
+              penMult = 1.08;
+            }
+
+            const finalDmg = Math.max(2, Math.round(b.damage * distMult * penMult));
+            this.damageEnemy(e, finalDmg, true);
             this.spawnBurst(b.x, b.y, '#b81822', 6);
             hit = true;
             break;
@@ -1440,15 +1488,22 @@ export class RaidEngine {
     // Drop lootable Corpse Backpack for Bandits, Bosses & Armored Zombies (35% for normal zombies)
     if (!this.map || !this.zone) return;
     if (e.kind === 'boss_butcher') {
+      const bossGunPool = ['vss_vintorez', 'as_val', 'pkm_machinegun', 'svd_dragunov'];
+      const pickedBossGun = bossGunPool[Math.floor(Math.random() * bossGunPool.length)];
       const bossDrops: ItemStack[] = [
         createItemStack(
           Math.random() < 0.5 ? 'ledx_scanner' : Math.random() < 0.5 ? 'nuclear_blackbox' : 'gpu_card',
           1,
           false
         ),
-        createItemStack(Math.random() < 0.5 ? 'vss_vintorez' : 'svd_dragunov', 1, false),
+        createLootWeaponWithRandomMods(pickedBossGun, 0.85, false),
         createItemStack('army_medkit', 2, false)
       ];
+      if (Math.random() < 0.45) {
+        bossDrops.push(
+          createItemStack(Math.random() < 0.45 ? 'mod_optic_thermal' : 'mod_supp_alpha', 1, false)
+        );
+      }
       this.map.containers.push({
         id: `boss_loot_${e.id}`,
         kind: 'iron_safe',
@@ -1459,10 +1514,25 @@ export class RaidEngine {
         openedOnce: false
       });
     } else if (e.kind === 'bandit') {
-      const gunPool = ['pm_makarov', 'toz34', 'pp19_bizon', 'aks74u'];
+      const gunPool =
+        this.zone.id === 'cordon'
+          ? ['pm_makarov', 'tt33_tokarev', 'toz34', 'pp91_kedr', 'sks_carbine', 'aks74u']
+          : [
+              'pp19_bizon',
+              'aks74u',
+              'ak74m',
+              'akm_762',
+              'mp153',
+              'saiga12k',
+              'mosin_nagant',
+              'sr2m_veresk',
+              'rpk74m',
+              'aps_stechkin'
+            ];
       const pickedGun = gunPool[Math.floor(Math.random() * gunPool.length)];
+      const modChance = this.zone.id === 'cordon' ? 0.28 : this.zone.id === 'lab_x4' ? 0.72 : 0.52;
       const items = [
-        createItemStack(pickedGun, 1, false),
+        createLootWeaponWithRandomMods(pickedGun, modChance, false),
         ...rollContainerLoot('corpse_bag', this.zone.lootMultiplier)
       ];
       this.map.containers.push({
@@ -1603,14 +1673,21 @@ export class RaidEngine {
           }
           const spread = (Math.random() - 0.5) * 0.16;
           const shotAng = e.angle + spread;
+          const bx = e.x + Math.cos(shotAng) * 18;
+          const by = e.y + Math.sin(shotAng) * 18;
           this.bullets.push({
             fromPlayer: false,
             fromBandit: true,
-            x: e.x + Math.cos(shotAng) * 18,
-            y: e.y + Math.sin(shotAng) * 18,
+            x: bx,
+            y: by,
+            startX: bx,
+            startY: by,
             vx: Math.cos(shotAng) * 680,
             vy: Math.sin(shotAng) * 680,
             damage: e.damage,
+            effectiveRangePx: 320,
+            falloffMinRatio: 0.75,
+            armorPen: 2,
             life: 0.62,
             color: '#ff9d42'
           });
@@ -1901,6 +1978,17 @@ export class RaidEngine {
   ): void {
     const wStack = this.getActiveWeaponStack();
     const wDef = wStack ? ITEMS[wStack.itemId] : undefined;
+    const eff = wStack ? computeWeaponStats(wStack) : null;
+    const modBadges = eff
+      ? [
+          eff.silenced ? '🔇' : '',
+          eff.hasThermal ? '🌡️' : eff.hasOpticVisual && wStack?.mods?.optic ? '🎯' : '',
+          eff.hasLaser ? '🟢' : '',
+          wStack?.mods?.mag ? '🔋' : ''
+        ]
+          .filter(Boolean)
+          .join('')
+      : '';
     const armorSt = this.save.loadout.armor;
     const armorDef = armorSt ? ITEMS[armorSt.itemId]?.armor : undefined;
 
@@ -1945,10 +2033,10 @@ export class RaidEngine {
       raidTimeLeft: Math.ceil(this.raidTimeLeft),
       rubles: this.save.rubles,
       activeSlot: this.activeWeaponSlot,
-      weaponName: wDef ? wDef.cnName : '未装备武器',
+      weaponName: wDef ? `${wDef.cnName}${modBadges ? ` ${modBadges}` : ''}` : '未装备武器',
       mag: wStack?.mag ?? 0,
-      magMax: wDef?.weapon?.magSize ?? 0,
-      reserveAmmo: wDef?.weapon ? countReserveAmmo(this.save, wDef.weapon.caliber) : 0,
+      magMax: eff?.magSize ?? 0,
+      reserveAmmo: eff ? countReserveAmmo(this.save, eff.caliber) : 0,
       reloadingProgress:
         this.reloadTimer > 0 ? 1 - this.reloadTimer / Math.max(0.1, this.reloadDuration) : 0,
       medUseProgress: this.medTimer > 0 ? 1 - this.medTimer / Math.max(0.1, this.medDuration) : 0,
@@ -2040,14 +2128,20 @@ export class RaidEngine {
       drawPixelContainer(ctx, c.kind, c.x, c.y, hasUninspected, isHi, this.elapsed);
     }
 
+    // Active weapon tactical attachment effects (Vision Range Bonus, Green Laser Sight, Thermal Scope)
+    const wStack = this.getActiveWeaponStack();
+    const activeEff = wStack ? computeWeaponStats(wStack) : null;
+    const visionBonus = activeEff?.visionBonusPx ?? 0;
+    const coneMaxDist = 490 + visionBonus;
+
     // 6. Enemies (Tactical Fog-of-War visibility: only rendered when inside player's vision cone / close sense!)
     for (const e of this.enemies) {
-      if (Math.abs(e.x - this.camX) > W * 0.6 || Math.abs(e.y - this.camY) > H * 0.6) continue;
+      if (Math.abs(e.x - this.camX) > W * 0.65 || Math.abs(e.y - this.camY) > H * 0.65) continue;
       const d = Math.hypot(e.x - this.px, e.y - this.py);
-      if (d > 520) continue;
+      if (d > coneMaxDist + 40) continue;
       const angDiff = Math.abs(this.normalizeAngle(Math.atan2(e.y - this.py, e.x - this.px) - this.aimAngle));
       const inCloseSense = d < 135;
-      const inCone = angDiff < 1.15 && d < 490;
+      const inCone = angDiff < 1.15 && d < coneMaxDist;
       if ((inCloseSense || inCone) && this.hasLineOfSight(this.px, this.py, e.x, e.y)) {
         drawPixelEnemy(
           ctx,
@@ -2060,7 +2154,41 @@ export class RaidEngine {
           Math.max(0, e.hp / e.maxHp),
           e.muzzleTimer > 0
         );
+
+        // T-12W Thermal Imaging Scope Overlay: glowing FLIR heat-signature target brackets!
+        if (activeEff?.hasThermal) {
+          const br = e.kind === 'boss_butcher' ? 22 : 15;
+          const pulse = 0.72 + 0.28 * Math.sin(this.elapsed * 8);
+          ctx.save();
+          ctx.strokeStyle = `rgba(255, 94, 54, ${pulse})`;
+          ctx.lineWidth = 2;
+          const x0 = Math.round(e.x - br);
+          const y0 = Math.round(e.y - br);
+          const s = br * 2;
+          const cLen = 6;
+          ctx.beginPath();
+          // 4 tactical FLIR corner brackets
+          ctx.moveTo(x0, y0 + cLen);
+          ctx.lineTo(x0, y0);
+          ctx.lineTo(x0 + cLen, y0);
+          ctx.moveTo(x0 + s - cLen, y0);
+          ctx.lineTo(x0 + s, y0);
+          ctx.lineTo(x0 + s, y0 + cLen);
+          ctx.moveTo(x0, y0 + s - cLen);
+          ctx.lineTo(x0, y0 + s);
+          ctx.lineTo(x0 + cLen, y0 + s);
+          ctx.moveTo(x0 + s - cLen, y0 + s);
+          ctx.lineTo(x0 + s, y0 + s);
+          ctx.lineTo(x0 + s, y0 + s - cLen);
+          ctx.stroke();
+          ctx.restore();
+        }
       }
+    }
+
+    // 6.5 Tactical Green Laser Sight Beam (Perst-4 Laser Underbarrel Attachment!)
+    if (activeEff?.hasLaser && !this.openContainer && !this.bagOpen && !this.bigMapOpen) {
+      this.drawTacticalLaserBeam(ctx, activeEff.rangePx);
     }
 
     // 7. Thrown Bolts & F-1 Grenades + Tracer Bullets
@@ -2090,10 +2218,9 @@ export class RaidEngine {
     }
     ctx.globalAlpha = 1;
 
-    // 9. Stalker Player Character
+    // 9. Stalker Player Character (with live weapon attachment pixel visuals!)
     const armorDef = this.save.loadout.armor ? ITEMS[this.save.loadout.armor.itemId]?.armor : undefined;
-    const wStack = this.getActiveWeaponStack();
-    const wStyle = (wStack ? ITEMS[wStack.itemId]?.weapon?.spriteStyle : undefined) ?? 'pistol';
+    const wStyle = activeEff?.spriteStyle ?? 'pistol';
     drawPixelStalker(
       ctx,
       this.px,
@@ -2105,7 +2232,13 @@ export class RaidEngine {
       armorDef?.accentColor ?? '#373d30',
       wStyle,
       this.muzzleFlashTimer > 0,
-      this.hurtFlashTimer > 0
+      this.hurtFlashTimer > 0,
+      {
+        silenced: activeEff?.silenced,
+        optic: activeEff?.hasOpticVisual,
+        laser: activeEff?.hasLaser,
+        drum: wStack?.mods?.mag === 'mod_mag_drum'
+      }
     );
 
     // 10. Building Roof Cutaways (drawn cleanly over unexplored/outdoor roofs, fades smoothly when entering!)
@@ -2143,7 +2276,7 @@ export class RaidEngine {
     }
 
     // 11. Tactical Raycast Flashlight Cone & Fog-of-War Shroud
-    this.renderTacticalVisionOverlay(ctx, viewLeft, viewTop, W, H);
+    this.renderTacticalVisionOverlay(ctx, viewLeft, viewTop, W, H, 470 + visionBonus, Boolean(activeEff?.hasThermal));
 
     // 12. Delta Force / Duckov Directional Sound Radar Arcs around Player!
     for (const blip of this.soundBlips) {
@@ -2254,17 +2387,68 @@ export class RaidEngine {
     ctx.restore();
   }
 
+  private drawTacticalLaserBeam(ctx: CanvasRenderingContext2D, maxRangePx: number): void {
+    if (!this.map) return;
+    const dx = Math.cos(this.aimAngle);
+    const dy = Math.sin(this.aimAngle);
+    const startX = this.px + dx * 18 - dy * 3;
+    const startY = this.py + dy * 18 + dx * 3;
+    let endX = startX + dx * maxRangePx;
+    let endY = startY + dy * maxRangePx;
+
+    const step = 6;
+    for (let d = step; d <= maxRangePx; d += step) {
+      const rx = startX + dx * d;
+      const ry = startY + dy * d;
+      const tx = Math.floor(rx / TILE_SIZE);
+      const ty = Math.floor(ry / TILE_SIZE);
+      const tile = this.map.tiles[ty]?.[tx];
+      if (!tile || doesTileBlockBullets(tile)) {
+        endX = rx;
+        endY = ry;
+        break;
+      }
+      let hitEnemy = false;
+      for (const e of this.enemies) {
+        const hr = e.kind === 'boss_butcher' ? 20 : 13;
+        if (Math.hypot(e.x - rx, e.y - ry) <= hr) {
+          endX = rx;
+          endY = ry;
+          hitEnemy = true;
+          break;
+        }
+      }
+      if (hitEnemy) break;
+    }
+
+    ctx.save();
+    ctx.strokeStyle = 'rgba(72, 255, 128, 0.52)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(startX, startY);
+    ctx.lineTo(endX, endY);
+    ctx.stroke();
+
+    // Glowing green laser dot at impact point
+    ctx.fillStyle = '#7dffab';
+    ctx.beginPath();
+    ctx.arc(endX, endY, 3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
   private renderTacticalVisionOverlay(
     ctx: CanvasRenderingContext2D,
     viewLeft: number,
     viewTop: number,
     W: number,
-    H: number
+    H: number,
+    maxDist = 470,
+    hasThermal = false
   ): void {
     // Subtle tactical darkness outside raycasted vision cone (readable on mobile screens, never pitch-black!)
     const rayCount = 68;
     const halfFov = 1.04; // ~120 degrees wide tactical cone
-    const maxDist = 470;
 
     const poly: Array<{ x: number; y: number }> = [];
     // Rear 360° close awareness perimeter (118px)
@@ -2293,9 +2477,9 @@ export class RaidEngine {
     }
     ctx.fill('evenodd');
 
-    // Warm subtle flashlight beam tint inside vision cone
+    // Warm subtle flashlight beam tint inside vision cone (or cool FLIR tint with thermal optic!)
     const beamGrad = ctx.createRadialGradient(this.px, this.py, 20, this.px, this.py, maxDist);
-    beamGrad.addColorStop(0, 'rgba(255, 244, 205, 0.09)');
+    beamGrad.addColorStop(0, hasThermal ? 'rgba(120, 235, 255, 0.11)' : 'rgba(255, 244, 205, 0.09)');
     beamGrad.addColorStop(1, 'rgba(255, 244, 205, 0.0)');
     ctx.fillStyle = beamGrad;
     ctx.beginPath();

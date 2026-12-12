@@ -417,6 +417,169 @@ body {
   color: #d6ded8;
 }
 
+.weapon-mini-specs {
+  margin-top: 4px;
+  padding: 4px 5px;
+  background: rgba(0, 0, 0, 0.34);
+  border-radius: 3px;
+  border-left: 2px solid var(--pz-amber);
+  font-size: 10px;
+  line-height: 1.45;
+  color: #d3dfd6;
+}
+
+.mod-badge-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  margin-top: 4px;
+}
+
+.mod-chip {
+  background: rgba(92, 242, 255, 0.14);
+  border: 1px solid rgba(92, 242, 255, 0.45);
+  color: #bdf9ff;
+  border-radius: 3px;
+  padding: 1px 4px;
+  font-size: 9px;
+  font-weight: 700;
+}
+
+/* ================= GUNSMITH WORKBENCH (ОРУЖЕЙНАЯ) ================= */
+.gunsmith-layout {
+  display: grid;
+  grid-template-columns: 320px 1fr;
+  gap: 16px;
+  max-width: 1280px;
+  margin: 0 auto;
+}
+
+@media (max-width: 920px) {
+  .gunsmith-layout {
+    grid-template-columns: 1fr;
+  }
+}
+
+.gun-select-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 72vh;
+  overflow-y: auto;
+}
+
+.gun-select-item {
+  background: rgba(16, 23, 19, 0.92);
+  border: 1px solid var(--pz-border);
+  border-radius: 5px;
+  padding: 9px 11px;
+  cursor: pointer;
+  transition: all 0.12s ease;
+}
+
+.gun-select-item:hover {
+  border-color: var(--pz-border-bright);
+  background: rgba(28, 40, 32, 0.95);
+}
+
+.gun-select-item.selected {
+  border-color: var(--pz-amber);
+  background: linear-gradient(90deg, rgba(84, 62, 18, 0.42), rgba(22, 32, 25, 0.95));
+  box-shadow: 0 0 12px rgba(240, 184, 64, 0.2);
+}
+
+.gun-bench-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding-bottom: 12px;
+  border-bottom: 1px solid rgba(90, 124, 98, 0.4);
+  margin-bottom: 12px;
+}
+
+.gun-preview-box {
+  background: radial-gradient(circle at 55% 50%, rgba(74, 118, 84, 0.25), rgba(8, 12, 10, 0.95));
+  border: 1px solid var(--pz-border-bright);
+  border-radius: 6px;
+  padding: 4px 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.gun-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 9px 14px;
+  background: rgba(10, 15, 12, 0.72);
+  border: 1px solid rgba(72, 100, 79, 0.5);
+  border-radius: 6px;
+  padding: 11px 13px;
+  margin-bottom: 14px;
+}
+
+.stat-meter-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.stat-meter-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.delta-pos {
+  color: #5dff8e;
+  font-weight: 800;
+  margin-left: 4px;
+}
+
+.delta-neg {
+  color: #ff6470;
+  font-weight: 800;
+  margin-left: 4px;
+}
+
+.mod-slots-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 12px;
+}
+
+@media (max-width: 760px) {
+  .mod-slots-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.mod-slot-panel {
+  background: rgba(13, 19, 15, 0.88);
+  border: 1px solid var(--pz-border);
+  border-radius: 6px;
+  padding: 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mod-compat-option {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 4px;
+  background: rgba(26, 36, 29, 0.86);
+  border: 1px solid rgba(86, 118, 94, 0.55);
+  font-size: 11px;
+}
+
 /* ================= RAID IN-GAME HUD ================= */
 .raid-hud {
   position: fixed;

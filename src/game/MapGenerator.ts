@@ -1,5 +1,6 @@
 import { TILE_SIZE } from '../assets/PixelSprites';
-import { createItemStack } from '../core/SaveManager';
+import { canAttachMod, computeWeaponStats, createItemStack } from '../core/SaveManager';
+import { ITEMS } from '../data/items';
 import {
   AnomalyKind,
   AnomalyZone,
@@ -45,6 +46,26 @@ function pickWeighted<T>(entries: Array<{ item: T; weight: number }>): T {
   return entries[entries.length - 1].item;
 }
 
+export function createLootWeaponWithRandomMods(weaponId: string, modChance: number, inspected = false): ItemStack {
+  const st = createItemStack(weaponId, 1, inspected);
+  if (Math.random() < modChance) {
+    const allMods = Object.values(ITEMS).filter(
+      (it) => it.category === 'attachment' && it.rarity !== 'mythic' && canAttachMod(weaponId, it.id).ok
+    );
+    const count = Math.random() < 0.45 ? 2 : 1;
+    st.mods = {};
+    for (let k = 0; k < count && allMods.length > 0; k++) {
+      const pick = allMods[Math.floor(Math.random() * allMods.length)];
+      if (pick.attachment && !st.mods[pick.attachment.slot]) {
+        st.mods[pick.attachment.slot] = pick.id;
+      }
+    }
+    const eff = computeWeaponStats(st);
+    if (eff) st.mag = eff.magSize;
+  }
+  return st;
+}
+
 export function rollContainerLoot(kind: ContainerKind, mult: number): ItemStack[] {
   const out: ItemStack[] = [];
 
@@ -62,21 +83,32 @@ export function rollContainerLoot(kind: ContainerKind, mult: number): ItemStack[
   }
 
   if (kind === 'iron_safe') {
-    const count = 2 + (Math.random() < 0.65 ? 1 : 0);
+    const count = 2 + (Math.random() < 0.68 ? 1 : 0);
     for (let i = 0; i < count; i++) {
       const id = pickWeighted([
-        { item: 'stalker_pda', weight: 24 },
-        { item: 'intel_usb', weight: 22 * Math.sqrt(mult) },
-        { item: 'military_radio', weight: 14 * mult },
+        { item: 'stalker_pda', weight: 20 },
+        { item: 'intel_usb', weight: 20 * Math.sqrt(mult) },
+        { item: 'military_radio', weight: 12 * mult },
+        { item: 'mod_supp_alpha', weight: 7 * mult },
+        { item: 'mod_mag_drum', weight: 7 * mult },
+        { item: 'mod_optic_pso1', weight: 8 * Math.sqrt(mult) },
+        { item: 'mod_optic_thermal', weight: 4.2 * mult },
         { item: 'gold_watch', weight: 8.5 * mult },
         { item: 'gpu_card', weight: 7.5 * mult },
         { item: 'ledx_scanner', weight: 5.5 * mult },
         { item: 'nuclear_blackbox', weight: 3.2 * mult },
+        { item: 'as_val', weight: 2.5 * mult },
         { item: 'vss_vintorez', weight: 2.5 * mult },
+        { item: 'pkm_machinegun', weight: 1.8 * mult },
+        { item: 'rsh12_revolver', weight: 3.5 * mult },
         { item: 'exo_suit', weight: 2.0 * mult },
-        { item: 'frag_grenade', weight: 14 }
+        { item: 'frag_grenade', weight: 10 }
       ]);
-      out.push(createItemStack(id, 1, false));
+      if (ITEMS[id]?.category === 'weapon') {
+        out.push(createLootWeaponWithRandomMods(id, 0.6, false));
+      } else {
+        out.push(createItemStack(id, 1, false));
+      }
     }
     return out;
   }
@@ -85,32 +117,61 @@ export function rollContainerLoot(kind: ContainerKind, mult: number): ItemStack[
     const count = 2 + Math.floor(Math.random() * 2);
     for (let i = 0; i < count; i++) {
       const choice = pickWeighted([
-        { item: 'ammo_545', weight: 26 },
-        { item: 'ammo_12g', weight: 20 },
-        { item: 'ammo_9x18', weight: 18 },
-        { item: 'ammo_762x54', weight: 10 * mult },
+        { item: 'ammo_545', weight: 20 },
+        { item: 'ammo_762x39', weight: 18 },
+        { item: 'ammo_12g', weight: 16 },
+        { item: 'ammo_9x18', weight: 15 },
+        { item: 'ammo_762x54', weight: 11 * Math.sqrt(mult) },
         { item: 'ammo_9x39', weight: 9 * mult },
-        { item: 'frag_grenade', weight: 16 },
-        { item: 'toz34', weight: 10 },
-        { item: 'pp19_bizon', weight: 11 },
-        { item: 'aks74u', weight: 12 * Math.sqrt(mult) },
-        { item: 'mp153', weight: 8 * mult },
-        { item: 'ak74m', weight: 7 * mult },
-        { item: 'svd_dragunov', weight: 3.8 * mult },
-        { item: 'vest_6b2', weight: 9 },
+        { item: 'frag_grenade', weight: 14 },
+        // Diverse Firearms
+        { item: 'tt33_tokarev', weight: 8 },
+        { item: 'aps_stechkin', weight: 7 },
+        { item: 'pp91_kedr', weight: 9 },
+        { item: 'pp19_bizon', weight: 9 },
+        { item: 'sr2m_veresk', weight: 5 * mult },
+        { item: 'toz34', weight: 8 },
+        { item: 'mp153', weight: 7 * Math.sqrt(mult) },
+        { item: 'saiga12k', weight: 5.5 * mult },
+        { item: 'aks74u', weight: 10 },
+        { item: 'sks_carbine', weight: 9 },
+        { item: 'mosin_nagant', weight: 8 * Math.sqrt(mult) },
+        { item: 'ak74m', weight: 7.5 * Math.sqrt(mult) },
+        { item: 'akm_762', weight: 6.5 * mult },
+        { item: 'rpk74m', weight: 4.5 * mult },
+        { item: 'groza_14', weight: 3.5 * mult },
+        { item: 'svd_dragunov', weight: 3.5 * mult },
+        // Weapon Attachments!
+        { item: 'mod_choke_12g', weight: 8 },
+        { item: 'mod_comp_dtk', weight: 9 },
+        { item: 'mod_supp_pbs', weight: 8 * Math.sqrt(mult) },
+        { item: 'mod_optic_kobra', weight: 10 },
+        { item: 'mod_optic_1p87', weight: 7 * Math.sqrt(mult) },
+        { item: 'mod_optic_pso1', weight: 5.5 * mult },
+        { item: 'mod_grip_rk1', weight: 9 },
+        { item: 'mod_laser_perst', weight: 8 * Math.sqrt(mult) },
+        { item: 'mod_grip_b25u', weight: 5.5 * mult },
+        { item: 'mod_mag_fast', weight: 9 },
+        { item: 'mod_mag_ext', weight: 7.5 * Math.sqrt(mult) },
+        { item: 'mod_mag_drum', weight: 4 * mult },
+        // Gear
+        { item: 'vest_6b2', weight: 8 },
         { item: 'armor_6b13', weight: 5 * mult },
-        { item: 'berkut_pack', weight: 6 * mult },
-        { item: 'military_radio', weight: 4.5 * mult }
+        { item: 'berkut_pack', weight: 6 * mult }
       ]);
-      const qty =
-        choice === 'ammo_545' || choice === 'ammo_9x18'
-          ? 24 + Math.floor(Math.random() * 26)
-          : choice === 'ammo_12g' || choice === 'ammo_762x54' || choice === 'ammo_9x39'
-            ? 10 + Math.floor(Math.random() * 14)
-            : choice === 'frag_grenade'
-              ? 1 + (Math.random() < 0.4 ? 1 : 0)
-              : 1;
-      out.push(createItemStack(choice, qty, false));
+      if (ITEMS[choice]?.category === 'weapon') {
+        out.push(createLootWeaponWithRandomMods(choice, 0.38 * Math.sqrt(mult), false));
+      } else {
+        const qty =
+          choice === 'ammo_545' || choice === 'ammo_9x18' || choice === 'ammo_762x39'
+            ? 24 + Math.floor(Math.random() * 26)
+            : choice === 'ammo_12g' || choice === 'ammo_762x54' || choice === 'ammo_9x39'
+              ? 10 + Math.floor(Math.random() * 14)
+              : choice === 'frag_grenade'
+                ? 1 + (Math.random() < 0.4 ? 1 : 0)
+                : 1;
+        out.push(createItemStack(choice, qty, false));
+      }
     }
     return out;
   }
@@ -137,14 +198,18 @@ export function rollContainerLoot(kind: ContainerKind, mult: number): ItemStack[
   const count = 1 + Math.floor(Math.random() * 3);
   for (let i = 0; i < count; i++) {
     const id = pickWeighted([
-      { item: 'scrap_bolts', weight: 26 },
-      { item: 'tushonka', weight: 18 },
-      { item: 'bandage', weight: 18 },
-      { item: 'antirad_vodka', weight: 15 },
-      { item: 'ammo_9x18', weight: 20 },
-      { item: 'ammo_12g', weight: 15 },
+      { item: 'scrap_bolts', weight: 22 },
+      { item: 'tushonka', weight: 16 },
+      { item: 'bandage', weight: 16 },
+      { item: 'antirad_vodka', weight: 14 },
+      { item: 'ammo_9x18', weight: 18 },
+      { item: 'ammo_12g', weight: 14 },
       { item: 'ammo_545', weight: 13 },
-      { item: 'mutant_claw', weight: 12 },
+      { item: 'ammo_762x39', weight: 12 },
+      { item: 'mod_choke_12g', weight: 5 },
+      { item: 'mod_optic_kobra', weight: 5 },
+      { item: 'mod_mag_fast', weight: 5 },
+      { item: 'mutant_claw', weight: 11 },
       { item: 'stalker_pda', weight: 10 * Math.sqrt(mult) },
       { item: 'hunter_pack', weight: 6 },
       { item: 'intel_usb', weight: 4.5 * mult },
@@ -152,7 +217,7 @@ export function rollContainerLoot(kind: ContainerKind, mult: number): ItemStack[
       { item: 'gpu_card', weight: 1.8 * mult }
     ]);
     const qty =
-      id === 'ammo_9x18' || id === 'ammo_545'
+      id === 'ammo_9x18' || id === 'ammo_545' || id === 'ammo_762x39'
         ? 18 + Math.floor(Math.random() * 20)
         : id === 'ammo_12g'
           ? 8 + Math.floor(Math.random() * 10)
