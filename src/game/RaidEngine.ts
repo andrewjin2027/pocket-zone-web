@@ -61,6 +61,8 @@ interface ActiveEnemy {
   damage: number;
   attackRange: number;
   attackCooldown: number;
+  aimWindupTimer: number;
+  firingRevealTimer: number;
   muzzleTimer: number;
   hitFlash: number;
   walkPhase: number;
@@ -128,6 +130,16 @@ interface FloatingPopup {
   y: number;
   vy: number;
   text: string;
+  color: string;
+  life: number;
+  maxLife: number;
+}
+
+interface BulletWake {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
   color: string;
   life: number;
   maxLife: number;
@@ -227,6 +239,7 @@ export class RaidEngine {
   private decals: BloodDecal[] = [];
   private soundBlips: SoundBlip[] = [];
   private popups: FloatingPopup[] = [];
+  private bulletWakes: BulletWake[] = [];
   private nextEnemyId = 1;
 
   private openContainer: LootContainer | null = null;
@@ -331,6 +344,7 @@ export class RaidEngine {
     this.decals = [];
     this.soundBlips = [];
     this.popups = [];
+    this.bulletWakes = [];
     this.enemies = [];
     this.spawnInitialEnemies();
 
@@ -601,7 +615,9 @@ export class RaidEngine {
         speed: st.speed,
         damage: st.dmg,
         attackRange: st.range,
-        attackCooldown: 0.4 + Math.random() * 0.6,
+        attackCooldown: 0.55 + Math.random() * 0.6,
+        aimWindupTimer: 0,
+        firingRevealTimer: 0,
         muzzleTimer: 0,
         hitFlash: 0,
         walkPhase: Math.random() * Math.PI * 2,
@@ -656,6 +672,10 @@ export class RaidEngine {
       p.life -= dt;
       p.y += p.vy * dt;
       if (p.life <= 0) this.popups.splice(i, 1);
+    }
+    for (let i = this.bulletWakes.length - 1; i >= 0; i--) {
+      this.bulletWakes[i].life -= dt;
+      if (this.bulletWakes[i].life <= 0) this.bulletWakes.splice(i, 1);
     }
 
     if (this.fireCooldown > 0) this.fireCooldown -= dt;
@@ -1298,12 +1318,37 @@ export class RaidEngine {
 
     for (let i = 0; i < this.map.rooms.length; i++) {
       const r = this.map.rooms[i];
-      // Fade roof away when player is inside OR standing right in an open doorway of this building!
-      const nearOpenDoor =
-        Math.abs(this.px - (r.x + r.w * 0.5) * TILE_SIZE) < (r.w * 0.5 + 1.1) * TILE_SIZE &&
-        Math.abs(this.py - (r.y + r.h * 0.5) * TILE_SIZE) < (r.h * 0.5 + 1.1) * TILE_SIZE &&
-        playerRoom === i;
-      const targetAlpha = playerRoom === i || nearOpenDoor ? 0.0 : 1.0;
+      // Fade roof away when player is inside, peeking near an open doorway, OR an indoor enemy is actively shooting out!
+      let peekOpenDoor = false;
+      if (
+        playerRoom !== i &&
+        Math.abs(this.px - (r.x + r.w * 0.5) * TILE_SIZE) < (r.w * 0.5 + 2.4) * TILE_SIZE &&
+        Math.abs(this.py - (r.y + r.h * 0.5) * TILE_SIZE) < (r.h * 0.5 + 2.4) * TILE_SIZE
+      ) {
+        for (let ty = r.y; ty < r.y + r.h && !peekOpenDoor; ty++) {
+          for (let tx = r.x; tx < r.x + r.w; tx++) {
+            if (this.map.tiles[ty]?.[tx] === 'door_open') {
+              const dcx = (tx + 0.5) * TILE_SIZE;
+              const dcy = (ty + 0.5) * TILE_SIZE;
+              if (Math.hypot(dcx - this.px, dcy - this.py) < 96) {
+                peekOpenDoor = true;
+                break;
+              }
+            }
+          }
+        }
+      }
+
+      const shooterInside =
+        playerRoom !== i &&
+        this.enemies.some((e) => {
+          if (e.firingRevealTimer <= 0) return false;
+          const etx = Math.floor(e.x / TILE_SIZE);
+          const ety = Math.floor(e.y / TILE_SIZE);
+          return this.map?.roomIds[ety]?.[etx] === i && this.hasLineOfSight(e.x, e.y, this.px, this.py);
+        });
+
+      const targetAlpha = playerRoom === i ? 0.0 : peekOpenDoor || shooterInside ? 0.12 : 1.0;
       this.roomRoofAlpha[i] += (targetAlpha - this.roomRoofAlpha[i]) * Math.min(1, dt * 11);
     }
   }
@@ -1563,6 +1608,16 @@ export class RaidEngine {
       } else if (b.fromBandit) {
         // Bandit bullets only damage the Player (no off-screen AI-vs-AI pre-damaging!)
         if (Math.hypot(this.px - b.x, this.py - b.y) <= 13) {
+          // Leave a crisp lingering ballistic tracer line from shooter barrel to hit point so player ALWAYS sees where the shot came from!
+          this.bulletWakes.push({
+            x0: b.startX,
+            y0: b.startY,
+            x1: b.x,
+            y1: b.y,
+            color: '#ff6b3d',
+            life: 0.52,
+            maxLife: 0.52
+          });
           this.applyPlayerDamage(
             b.damage,
             Math.random() < 0.25,
@@ -1571,7 +1626,7 @@ export class RaidEngine {
             b.startX,
             b.startY
           );
-          this.spawnBurst(b.x, b.y, '#b81822', 6);
+          this.spawnBurst(b.x, b.y, '#ff4d4d', 8);
           this.bullets.splice(i, 1);
           continue;
         }
@@ -1713,11 +1768,17 @@ export class RaidEngine {
     for (const e of this.enemies) {
       if (e.hitFlash > 0) e.hitFlash -= dt;
       if (e.muzzleTimer > 0) e.muzzleTimer -= dt;
+      if (e.firingRevealTimer > 0) e.firingRevealTimer -= dt;
       if (e.attackCooldown > 0) e.attackCooldown -= dt;
       if (e.alertTimer > 0) e.alertTimer -= dt;
 
       const distToPlayer = Math.hypot(this.px - e.x, e.y - this.py);
-      const seesPlayer = distToPlayer < 360 && this.hasLineOfSight(e.x, e.y, this.px, this.py);
+      const angFromPlayer = Math.abs(
+        this.normalizeAngle(Math.atan2(e.y - this.py, e.x - this.px) - this.aimAngle)
+      );
+      // Bandits outside the player's vision cone have shorter awareness (235px vs 340px) so they don't snipe from deep off-cone fog!
+      const sightLimit = e.kind === 'bandit' && angFromPlayer >= 1.15 ? 235 : 345;
+      const seesPlayer = distToPlayer < sightLimit && this.hasLineOfSight(e.x, e.y, this.px, this.py);
 
       // Enemies focus strictly on the Player (no off-screen AI-vs-AI skirmishes leaving mysterious half-HP enemies!)
       let targetX = this.px;
@@ -1773,43 +1834,66 @@ export class RaidEngine {
       e.angle = Math.atan2(dy, dx);
 
       if (e.kind === 'bandit' && seesPlayer) {
-        // Bandit ranged gunfight AI: strafe/hold at medium range & burst fire!
-        if (d > 175) {
+        // Bandit ranged gunfight AI: strafe/hold at medium range, show 0.42s red aim laser telegraph, then fire visible tracer!
+        if (d > 170 && e.aimWindupTimer <= 0) {
           const spd = e.speed * dt;
           const res = this.moveEntityWithSlide(e.x, e.y, (dx / d) * spd, (dy / d) * spd, 11, false);
           e.x = res.x;
           e.y = res.y;
           e.walkPhase += dt * 8;
         }
-        if (d < e.attackRange && e.attackCooldown <= 0) {
-          e.attackCooldown = 0.65 + Math.random() * 0.45;
-          e.muzzleTimer = 0.06;
-          if (distToPlayer < 560) {
-            this.sound.playGunshot('rifle', false, Math.max(0.18, 1 - distToPlayer / 600));
-            this.addSoundBlip(e.x, e.y, '#ffae38');
+        if (e.aimWindupTimer > 0) {
+          e.aimWindupTimer -= dt;
+          e.firingRevealTimer = Math.max(e.firingRevealTimer, 0.55);
+          if (e.aimWindupTimer <= 0) {
+            // Fire clearly visible 430 px/s tracer round + lingering muzzle wake!
+            e.attackCooldown = 0.85 + Math.random() * 0.45;
+            e.muzzleTimer = 0.14;
+            e.firingRevealTimer = 1.15;
+            if (distToPlayer < 560) {
+              this.sound.playGunshot('rifle', false, Math.max(0.22, 1 - distToPlayer / 600));
+              this.addSoundBlip(e.x, e.y, '#ff5e36');
+            }
+            const spread = (Math.random() - 0.5) * 0.13;
+            const shotAng = e.angle + spread;
+            const bx = e.x + Math.cos(shotAng) * 18;
+            const by = e.y + Math.sin(shotAng) * 18;
+            const bSpd = 430;
+            this.bullets.push({
+              fromPlayer: false,
+              fromBandit: true,
+              x: bx,
+              y: by,
+              startX: bx,
+              startY: by,
+              vx: Math.cos(shotAng) * bSpd,
+              vy: Math.sin(shotAng) * bSpd,
+              damage: e.damage,
+              effectiveRangePx: 320,
+              falloffMinRatio: 0.75,
+              armorPen: 2,
+              life: 0.78,
+              color: '#ff5238'
+            });
+            // Initial muzzle-smoke tracer wake segment
+            this.bulletWakes.push({
+              x0: bx,
+              y0: by,
+              x1: bx + Math.cos(shotAng) * Math.min(distToPlayer, 110),
+              y1: by + Math.sin(shotAng) * Math.min(distToPlayer, 110),
+              color: 'rgba(255, 165, 90, 0.55)',
+              life: 0.28,
+              maxLife: 0.28
+            });
           }
-          const spread = (Math.random() - 0.5) * 0.16;
-          const shotAng = e.angle + spread;
-          const bx = e.x + Math.cos(shotAng) * 18;
-          const by = e.y + Math.sin(shotAng) * 18;
-          this.bullets.push({
-            fromPlayer: false,
-            fromBandit: true,
-            x: bx,
-            y: by,
-            startX: bx,
-            startY: by,
-            vx: Math.cos(shotAng) * 680,
-            vy: Math.sin(shotAng) * 680,
-            damage: e.damage,
-            effectiveRangePx: 320,
-            falloffMinRatio: 0.75,
-            armorPen: 2,
-            life: 0.62,
-            color: '#ff9d42'
-          });
+        } else if (d < e.attackRange && e.attackCooldown <= 0) {
+          // Start 0.42s visible aiming windup + directional alert blip BEFORE pulling the trigger!
+          e.aimWindupTimer = 0.42;
+          e.firingRevealTimer = 0.85;
+          this.addSoundBlip(e.x, e.y, '#ffae38');
         }
       } else {
+        e.aimWindupTimer = 0;
         // Melee chase (Zombies, Mutant Hounds, Boss Butcher) or advancing toward last heard gunshot
         const activeSpd = hasActiveTarget ? e.speed : e.speed * 0.38;
         if (d > e.attackRange * 0.8) {
@@ -2269,7 +2353,7 @@ export class RaidEngine {
     const visionBonus = activeEff?.visionBonusPx ?? 0;
     const coneMaxDist = 490 + visionBonus;
 
-    // 6. Enemies (Tactical Fog-of-War visibility: only rendered when inside player's vision cone / close sense!)
+    // 6. Enemies (visible inside vision cone / close sense, OR when actively aiming/firing gunfire at the player!)
     for (const e of this.enemies) {
       if (Math.abs(e.x - this.camX) > W * 0.65 || Math.abs(e.y - this.camY) > H * 0.65) continue;
       const d = Math.hypot(e.x - this.px, e.y - this.py);
@@ -2277,7 +2361,8 @@ export class RaidEngine {
       const angDiff = Math.abs(this.normalizeAngle(Math.atan2(e.y - this.py, e.x - this.px) - this.aimAngle));
       const inCloseSense = d < 135;
       const inCone = angDiff < 1.15 && d < coneMaxDist;
-      if ((inCloseSense || inCone) && this.hasLineOfSight(this.px, this.py, e.x, e.y)) {
+      const revealedByGunfire = e.firingRevealTimer > 0 && d < 350;
+      if ((inCloseSense || inCone || revealedByGunfire) && this.hasLineOfSight(this.px, this.py, e.x, e.y)) {
         drawPixelEnemy(
           ctx,
           e.kind,
@@ -2326,7 +2411,7 @@ export class RaidEngine {
       this.drawTacticalLaserBeam(ctx, activeEff.rangePx);
     }
 
-    // 7. Thrown Bolts & F-1 Grenades + Tracer Bullets
+    // 7. Thrown Bolts & F-1 Grenades + Player Tracer Bullets
     for (const t of this.thrown) {
       ctx.fillStyle = t.kind === 'grenade' ? '#4f6b3a' : '#cfd8dc';
       ctx.fillRect(Math.round(t.x - 3), Math.round(t.y - 3), 6, 6);
@@ -2337,23 +2422,16 @@ export class RaidEngine {
     }
 
     for (const b of this.bullets) {
+      if (b.fromBandit) continue; // Enemy tracers are rendered above darkness shroud so they are NEVER hidden!
       ctx.strokeStyle = b.color;
-      ctx.lineWidth = 2.4;
+      ctx.lineWidth = 2.6;
       ctx.beginPath();
       ctx.moveTo(b.x, b.y);
-      ctx.lineTo(b.x - b.vx * 0.022, b.y - b.vy * 0.022);
+      ctx.lineTo(b.x - b.vx * 0.03, b.y - b.vy * 0.03);
       ctx.stroke();
     }
 
-    // 8. Particles
-    for (const p of this.particles) {
-      ctx.globalAlpha = Math.max(0, p.life / p.maxLife);
-      ctx.fillStyle = p.color;
-      ctx.fillRect(Math.round(p.x - p.size * 0.5), Math.round(p.y - p.size * 0.5), p.size, p.size);
-    }
-    ctx.globalAlpha = 1;
-
-    // 9. Stalker Player Character (with live weapon attachment pixel visuals!)
+    // 8. Stalker Player Character (with live weapon attachment pixel visuals!)
     const armorDef = this.save.loadout.armor ? ITEMS[this.save.loadout.armor.itemId]?.armor : undefined;
     const wStyle = activeEff?.spriteStyle ?? 'pistol';
     drawPixelStalker(
@@ -2375,6 +2453,14 @@ export class RaidEngine {
         drum: wStack?.mods?.mag === 'mod_mag_drum'
       }
     );
+
+    // 9. Particles (drawn above characters so hit sparks & blood splashes are crisp!)
+    for (const p of this.particles) {
+      ctx.globalAlpha = Math.max(0, p.life / p.maxLife);
+      ctx.fillStyle = p.color;
+      ctx.fillRect(Math.round(p.x - p.size * 0.5), Math.round(p.y - p.size * 0.5), p.size, p.size);
+    }
+    ctx.globalAlpha = 1;
 
     // 10. Building Roof Cutaways (drawn cleanly over unexplored/outdoor roofs, fades smoothly when entering!)
     for (let i = 0; i < this.map.rooms.length; i++) {
@@ -2439,6 +2525,66 @@ export class RaidEngine {
         ctx.fill();
         ctx.restore();
       }
+    }
+
+    // 11.6 Enemy Aiming Telegraph Sightlines, High-Visibility Incoming Tracers & Lingering Ballistic Trails!
+    for (const e of this.enemies) {
+      if (e.kind === 'bandit' && e.aimWindupTimer > 0 && this.hasLineOfSight(e.x, e.y, this.px, this.py)) {
+        ctx.save();
+        const ux = Math.cos(e.angle);
+        const uy = Math.sin(e.angle);
+        ctx.strokeStyle = 'rgba(255, 62, 62, 0.55)';
+        ctx.lineWidth = 1.6;
+        ctx.setLineDash([7, 6]);
+        ctx.beginPath();
+        ctx.moveTo(e.x + ux * 16, e.y + uy * 16);
+        ctx.lineTo(this.px, this.py);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        // Bright red muzzle glint on aiming bandit
+        ctx.fillStyle = '#ff4242';
+        ctx.beginPath();
+        ctx.arc(e.x + ux * 17, e.y + uy * 17, 3.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+
+    for (const w of this.bulletWakes) {
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, w.life / w.maxLife) * 0.78;
+      ctx.strokeStyle = w.color;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(w.x0, w.y0);
+      ctx.lineTo(w.x1, w.y1);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    for (const b of this.bullets) {
+      if (!b.fromBandit) continue;
+      if (Math.hypot(b.x - this.px, b.y - this.py) > 460) continue;
+      ctx.save();
+      // Outer bright red-orange tracer glow
+      ctx.strokeStyle = 'rgba(255, 68, 42, 0.92)';
+      ctx.lineWidth = 4.2;
+      ctx.beginPath();
+      ctx.moveTo(b.x, b.y);
+      ctx.lineTo(b.x - b.vx * 0.075, b.y - b.vy * 0.075);
+      ctx.stroke();
+      // Inner hot yellow-white core + bullet head
+      ctx.strokeStyle = '#fff3b0';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(b.x, b.y);
+      ctx.lineTo(b.x - b.vx * 0.05, b.y - b.vy * 0.05);
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, 2.4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
     }
 
     // 12. Delta Force / Duckov Directional Sound Radar Arcs around Player!
