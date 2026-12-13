@@ -28,6 +28,7 @@ import {
   getMaxPlayerHp,
   getSafeBoxGridDims,
   getStackValueRubles,
+  getWeaponCondition,
   layoutContainerGridRandomly,
   moveItemInSpatialGrid,
   persistSave,
@@ -177,6 +178,8 @@ export interface RaidHudState {
   rubles: number;
   activeSlot: 'primary' | 'secondary';
   weaponName: string;
+  weaponDurability: number;
+  weaponJammed: boolean;
   mag: number;
   magMax: number;
   reserveAmmo: number;
@@ -251,6 +254,8 @@ export class RaidEngine {
   private fireCooldown = 0;
   private reloadTimer = 0;
   private reloadDuration = 1.5;
+  private weaponJammed = false;
+  private clearingJam = false;
   private medTimer = 0;
   private medDuration = 1.2;
   private medTargetUid: string | null = null;
@@ -376,6 +381,8 @@ export class RaidEngine {
     this.activeWeaponSlot = this.save.loadout.primary ? 'primary' : 'secondary';
     this.fireCooldown = 0;
     this.reloadTimer = 0;
+    this.weaponJammed = false;
+    this.clearingJam = false;
     this.medTimer = 0;
     this.medTargetUid = null;
     this.muzzleFlashTimer = 0;
@@ -455,6 +462,8 @@ export class RaidEngine {
     if (next === 'secondary' && !this.save.loadout.secondary && this.save.loadout.primary) return;
     this.activeWeaponSlot = next;
     this.reloadTimer = 0;
+    this.weaponJammed = false;
+    this.clearingJam = false;
     this.sound.playUiClick();
   }
 
@@ -832,6 +841,8 @@ export class RaidEngine {
     if (slotKey === 'primary' || slotKey === 'secondary') {
       this.activeWeaponSlot = slotKey;
       this.reloadTimer = 0;
+      this.weaponJammed = false;
+      this.clearingJam = false;
     }
     if (slotKey === 'backpack') {
       const bpD = getBackpackGridDims(this.save);
@@ -959,7 +970,7 @@ export class RaidEngine {
       const bonusMult = this.zone.lootMultiplier * (this.activeEvent?.lootMultBonus ?? 1);
       for (const c of this.map.containers) {
         if (!c.openedOnce && c.kind === 'iron_safe') {
-          const extra = rollContainerLoot(c.kind, bonusMult);
+          const extra = rollContainerLoot(c.kind, bonusMult, this.zone.id);
           if (extra.length > 0) c.items.push(extra[0]);
         }
       }
@@ -1276,11 +1287,17 @@ export class RaidEngine {
     if (this.reloadTimer > 0) {
       this.reloadTimer -= dt;
       if (this.reloadTimer <= 0 && activeWeaponStack && activeEff) {
-        const currentMag = activeWeaponStack.mag ?? 0;
-        const needed = activeEff.magSize - currentMag;
-        if (needed > 0) {
-          const loaded = consumeReserveAmmo(this.save, activeEff.caliber, needed);
-          activeWeaponStack.mag = currentMag + loaded;
+        if (this.clearingJam) {
+          this.clearingJam = false;
+          this.weaponJammed = false;
+          this.pushToast('🔧 拉栓排障完毕，枪械已恢复击发！');
+        } else {
+          const currentMag = activeWeaponStack.mag ?? 0;
+          const needed = activeEff.magSize - currentMag;
+          if (needed > 0) {
+            const loaded = consumeReserveAmmo(this.save, activeEff.caliber, needed);
+            activeWeaponStack.mag = currentMag + loaded;
+          }
         }
       }
     } else if (
@@ -1428,12 +1445,21 @@ export class RaidEngine {
     const st = this.getActiveWeaponStack();
     const eff = st ? computeWeaponStats(st) : null;
     if (!st || !eff) return;
+    if (this.weaponJammed) {
+      this.clearingJam = true;
+      this.reloadDuration = 0.85;
+      this.reloadTimer = 0.85;
+      this.sound.playReload(eff.soundKind);
+      this.pushToast('🔧 正在拉栓排除卡壳故障...');
+      return;
+    }
     if ((st.mag ?? 0) >= eff.magSize) return;
     if (countReserveAmmo(this.save, eff.caliber) <= 0) {
       this.sound.playEmptyClick();
       this.pushToast(`⚠️ 没有剩余的 ${eff.caliber} 弹药了！`);
       return;
     }
+    this.clearingJam = false;
     const fastHands = this.perkCount('perk_fast_hands');
     const adjReload = Math.max(0.5, eff.reloadTime * Math.pow(0.86, fastHands));
     this.reloadDuration = adjReload;
@@ -1442,6 +1468,14 @@ export class RaidEngine {
   }
 
   private fireActiveWeapon(st: ItemStack, eff: EffectiveWeaponStats): void {
+    if (this.weaponJammed) {
+      this.sound.playEmptyClick();
+      this.fireCooldown = 0.25;
+      this.spawnFloatingPopup(this.px, this.py - 26, '⚠️ 卡壳! 按[R]排障', '#ff5c66');
+      this.pushToast('⚠️ 枪械因磨损严重卡壳！按 [R] 拉栓排障（回地堡改枪台可修复耐久）！');
+      return;
+    }
+
     const curMag = st.mag ?? 0;
     if (curMag <= 0) {
       this.sound.playEmptyClick();
@@ -1450,6 +1484,29 @@ export class RaidEngine {
         this.startReload();
       }
       return;
+    }
+
+    // Pocket Zone Weapon Wear & Low-Durability Jamming!
+    const curDur = st.durability ?? 100;
+    const wearPerShot =
+      eff.soundKind === 'heavy'
+        ? 0.28
+        : eff.soundKind === 'shotgun'
+          ? 0.26
+          : eff.automatic
+            ? 0.14
+            : 0.2;
+    st.durability = Math.max(0, +(curDur - wearPerShot).toFixed(2));
+    if (curDur < 35) {
+      const jamProb = Math.min(0.18, (35 - curDur) * 0.0045);
+      if (Math.random() < jamProb) {
+        this.weaponJammed = true;
+        this.fireCooldown = 0.3;
+        this.sound.playEmptyClick();
+        this.spawnFloatingPopup(this.px, this.py - 26, '⚠️ 卡壳! [R]排障', '#ff5c66');
+        this.pushToast('⚠️ 破损枪械发生卡壳！按 [R] 迅速拉栓排障！');
+        return;
+      }
     }
 
     const saverStacks = this.perkCount('perk_ammo_saver');
@@ -1465,7 +1522,8 @@ export class RaidEngine {
     const missingHpRatio = Math.max(0, 1 - this.hp / Math.max(1, this.maxHp));
     const dmgMult = (1 + hollowStacks * 0.08) * (1 + berserkStacks * 0.22 * missingHpRatio);
     const effRange = eff.rangePx * (1 + apStacks * 0.1);
-    const effSpread = eff.spreadDeg * Math.pow(0.93, rapidStacks);
+    const wearSpreadMult = curDur < 45 ? 1 + ((45 - curDur) / 45) * 0.45 : 1.0;
+    const effSpread = eff.spreadDeg * Math.pow(0.93, rapidStacks) * wearSpreadMult;
 
     this.fireCooldown = Math.max(0.055, eff.fireRate * Math.pow(0.92, rapidStacks));
     this.muzzleFlashTimer = 0.055;
@@ -2673,8 +2731,8 @@ export class RaidEngine {
         const reds = ['gold_watch', 'gpu_card', 'ledx_scanner', 'nuclear_blackbox', 'mod_optic_thermal'];
         bossDrops.unshift(createItemStack(reds[Math.floor(Math.random() * reds.length)], 1, false));
       }
-      if (Math.random() < 0.48) {
-        bossDrops.push(createLootWeaponWithRandomMods(pickedBossGun, 0.55, false));
+      if (Math.random() < 0.32) {
+        bossDrops.push(createLootWeaponWithRandomMods(pickedBossGun, 0.45, false, 58, 82));
       }
       this.map.containers.push({
         id: `boss_loot_${e.id}`,
@@ -2686,26 +2744,23 @@ export class RaidEngine {
         openedOnce: false
       });
     } else if (e.kind === 'bandit') {
+      // Pocket Zone authentic scarcity: only ~16% of bandits drop a recoverable worn gun (24-54% condition);
+      // otherwise their rifle is ruined in combat and yields ammo / scrap parts / supplies!
       const gunPool =
         this.zone.id === 'cordon'
-          ? ['pm_makarov', 'tt33_tokarev', 'toz34', 'pp91_kedr', 'sks_carbine', 'aks74u']
-          : [
-              'pp19_bizon',
-              'aks74u',
-              'ak74m',
-              'akm_762',
-              'mp153',
-              'saiga12k',
-              'mosin_nagant',
-              'sr2m_veresk',
-              'rpk74m',
-              'aps_stechkin'
-            ];
-      const items: ItemStack[] = [...rollContainerLoot('corpse_bag', this.zone.lootMultiplier)];
-      if (Math.random() < 0.52) {
+          ? ['pm_makarov', 'tt33_tokarev', 'toz34', 'pp91_kedr']
+          : this.zone.id === 'swamp'
+            ? ['tt33_tokarev', 'aps_stechkin', 'toz34', 'mp153', 'pp91_kedr', 'sks_carbine']
+            : this.zone.id === 'depot'
+              ? ['mp153', 'pp19_bizon', 'sks_carbine', 'aks74u', 'mosin_nagant']
+              : ['aks74u', 'ak74m', 'akm_762', 'saiga12k', 'mosin_nagant', 'sr2m_veresk'];
+      const items: ItemStack[] = [...rollContainerLoot('corpse_bag', this.zone.lootMultiplier, this.zone.id)];
+      if (Math.random() < 0.16) {
         const pickedGun = gunPool[Math.floor(Math.random() * gunPool.length)];
-        const modChance = this.zone.id === 'cordon' ? 0.14 : this.zone.id === 'lab_x4' ? 0.42 : 0.28;
-        items.unshift(createLootWeaponWithRandomMods(pickedGun, modChance, false));
+        const modChance = this.zone.id === 'cordon' ? 0.08 : this.zone.id === 'lab_x4' || this.zone.id === 'cnpp' ? 0.3 : 0.18;
+        items.unshift(createLootWeaponWithRandomMods(pickedGun, modChance, false, 24, 54));
+      } else if (Math.random() < 0.4) {
+        items.push(createItemStack('scrap_bolts', 1, false));
       }
       this.map.containers.push({
         id: `bandit_bag_${e.id}`,
@@ -2723,7 +2778,7 @@ export class RaidEngine {
         nameCn: '遇难潜行者挎包',
         x: e.x,
         y: e.y,
-        items: rollContainerLoot('corpse_bag', this.zone.lootMultiplier * 0.85),
+        items: rollContainerLoot('corpse_bag', this.zone.lootMultiplier * 0.85, this.zone.id),
         openedOnce: false
       });
     }
@@ -3300,6 +3355,8 @@ export class RaidEngine {
       rubles: this.save.rubles,
       activeSlot: this.activeWeaponSlot,
       weaponName: wDef ? `${wDef.cnName}${modBadges ? ` ${modBadges}` : ''}` : '未装备武器',
+      weaponDurability: getWeaponCondition(wStack),
+      weaponJammed: this.weaponJammed,
       mag: wStack?.mag ?? 0,
       magMax: eff?.magSize ?? 0,
       reserveAmmo: eff ? countReserveAmmo(this.save, eff.caliber) : 0,

@@ -13,7 +13,8 @@ import {
   MapTheme,
   RaidEventModifier,
   RaidZoneConfig,
-  TileKind
+  TileKind,
+  ZoneId
 } from '../types/game';
 
 export interface SpawnedEnemySeed {
@@ -61,13 +62,21 @@ function randInt(min: number, max: number): number {
   return min + Math.floor(Math.random() * (max - min + 1));
 }
 
-export function createLootWeaponWithRandomMods(weaponId: string, modChance: number, inspected = false): ItemStack {
+export function createLootWeaponWithRandomMods(
+  weaponId: string,
+  modChance: number,
+  inspected = false,
+  minDur = 36,
+  maxDur = 72
+): ItemStack {
   const st = createItemStack(weaponId, 1, inspected);
+  // Pocket Zone authentic scavenged condition: worn durability & partially loaded magazine!
+  st.durability = randInt(minDur, maxDur);
   if (Math.random() < modChance) {
     const allMods = Object.values(ITEMS).filter(
       (it) => it.category === 'attachment' && it.rarity !== 'mythic' && canAttachMod(weaponId, it.id).ok
     );
-    const count = Math.random() < 0.45 ? 2 : 1;
+    const count = Math.random() < 0.35 ? 2 : 1;
     st.mods = {};
     for (let k = 0; k < count && allMods.length > 0; k++) {
       const pick = allMods[Math.floor(Math.random() * allMods.length)];
@@ -75,14 +84,78 @@ export function createLootWeaponWithRandomMods(weaponId: string, modChance: numb
         st.mods[pick.attachment.slot] = pick.id;
       }
     }
-    const eff = computeWeaponStats(st);
-    if (eff) st.mag = eff.magSize;
+  }
+  const eff = computeWeaponStats(st);
+  if (eff) {
+    const fillRatio = 0.28 + Math.random() * 0.5;
+    st.mag = Math.max(1, Math.round(eff.magSize * fillRatio));
   }
   return st;
 }
 
-export function rollContainerLoot(kind: ContainerKind, mult: number): ItemStack[] {
+const ZONE_CRATE_WEAPON_POOLS: Record<ZoneId, Array<{ item: string; weight: number }>> = {
+  cordon: [
+    { item: 'pm_makarov', weight: 32 },
+    { item: 'tt33_tokarev', weight: 28 },
+    { item: 'toz34', weight: 24 },
+    { item: 'pp91_kedr', weight: 10 },
+    { item: 'sks_carbine', weight: 6 }
+  ],
+  swamp: [
+    { item: 'tt33_tokarev', weight: 22 },
+    { item: 'aps_stechkin', weight: 14 },
+    { item: 'toz34', weight: 20 },
+    { item: 'mp153', weight: 14 },
+    { item: 'pp91_kedr', weight: 16 },
+    { item: 'pp19_bizon', weight: 8 },
+    { item: 'sks_carbine', weight: 10 },
+    { item: 'aks74u', weight: 6 }
+  ],
+  depot: [
+    { item: 'aps_stechkin', weight: 12 },
+    { item: 'mp153', weight: 16 },
+    { item: 'pp19_bizon', weight: 16 },
+    { item: 'sks_carbine', weight: 16 },
+    { item: 'aks74u', weight: 18 },
+    { item: 'mosin_nagant', weight: 12 },
+    { item: 'ak74m', weight: 7 },
+    { item: 'sr2m_veresk', weight: 5 }
+  ],
+  pripyat: [
+    { item: 'pp19_bizon', weight: 12 },
+    { item: 'aks74u', weight: 18 },
+    { item: 'mosin_nagant', weight: 14 },
+    { item: 'ak74m', weight: 18 },
+    { item: 'akm_762', weight: 12 },
+    { item: 'saiga12k', weight: 10 },
+    { item: 'sr2m_veresk', weight: 8 },
+    { item: 'rpk74m', weight: 5 },
+    { item: 'svd_dragunov', weight: 3 }
+  ],
+  lab_x4: [
+    { item: 'ak74m', weight: 20 },
+    { item: 'akm_762', weight: 16 },
+    { item: 'saiga12k', weight: 14 },
+    { item: 'sr2m_veresk', weight: 12 },
+    { item: 'rpk74m', weight: 10 },
+    { item: 'groza_14', weight: 8 },
+    { item: 'svd_dragunov', weight: 8 }
+  ],
+  cnpp: [
+    { item: 'akm_762', weight: 20 },
+    { item: 'saiga12k', weight: 14 },
+    { item: 'rpk74m', weight: 14 },
+    { item: 'groza_14', weight: 14 },
+    { item: 'svd_dragunov', weight: 12 },
+    { item: 'as_val', weight: 6 },
+    { item: 'vss_vintorez', weight: 6 }
+  ]
+};
+
+export function rollContainerLoot(kind: ContainerKind, mult: number, zoneId: ZoneId = 'cordon'): ItemStack[] {
   const out: ItemStack[] = [];
+  const deepZone = zoneId === 'pripyat' || zoneId === 'lab_x4' || zoneId === 'cnpp';
+  const midZone = zoneId === 'depot' || deepZone;
 
   if (kind === 'artifact_pod') {
     const artId = pickWeighted([
@@ -100,8 +173,8 @@ export function rollContainerLoot(kind: ContainerKind, mult: number): ItemStack[
   if (kind === 'iron_safe') {
     const count = 2 + (Math.random() < 0.32 ? 1 : 0);
     for (let i = 0; i < count; i++) {
-      const id = pickWeighted([
-        { item: 'scrap_bolts', weight: 20 },
+      const safeTable: Array<{ item: string; weight: number }> = [
+        { item: 'scrap_bolts', weight: 22 },
         { item: 'stalker_pda', weight: 42 },
         { item: 'intel_usb', weight: 26 * Math.sqrt(mult) },
         { item: 'military_radio', weight: 10 * mult },
@@ -114,20 +187,28 @@ export function rollContainerLoot(kind: ContainerKind, mult: number): ItemStack[
         { item: 'mod_optic_pso1', weight: 3.6 * mult },
         { item: 'mod_supp_alpha', weight: 2.0 * mult },
         { item: 'mod_mag_drum', weight: 2.0 * mult },
-        { item: 'rsh12_revolver', weight: 1.1 * mult },
         // Rare Mythic Red ("绝密大红") Jackpots
         { item: 'gold_watch', weight: 2.8 * mult },
         { item: 'gpu_card', weight: 2.2 * mult },
         { item: 'ledx_scanner', weight: 1.5 * mult },
         { item: 'nuclear_blackbox', weight: 0.85 * mult },
-        { item: 'mod_optic_thermal', weight: 0.65 * mult },
-        { item: 'as_val', weight: 0.4 * mult },
-        { item: 'vss_vintorez', weight: 0.4 * mult },
-        { item: 'pkm_machinegun', weight: 0.25 * mult },
-        { item: 'exo_suit', weight: 0.25 * mult }
-      ]);
+        { item: 'mod_optic_thermal', weight: 0.65 * mult }
+      ];
+      // Zone-gated rare safe weapons (only in mid/deep zones!)
+      if (midZone) {
+        safeTable.push({ item: 'rsh12_revolver', weight: 0.8 * mult });
+      }
+      if (deepZone) {
+        safeTable.push(
+          { item: 'as_val', weight: 0.32 * mult },
+          { item: 'vss_vintorez', weight: 0.32 * mult },
+          { item: 'pkm_machinegun', weight: 0.2 * mult },
+          { item: 'exo_suit', weight: 0.22 * mult }
+        );
+      }
+      const id = pickWeighted(safeTable);
       if (ITEMS[id]?.category === 'weapon') {
-        out.push(createLootWeaponWithRandomMods(id, 0.35, false));
+        out.push(createLootWeaponWithRandomMods(id, 0.3, false, 62, 86));
       } else {
         out.push(createItemStack(id, 1, false));
       }
@@ -136,65 +217,56 @@ export function rollContainerLoot(kind: ContainerKind, mult: number): ItemStack[
   }
 
   if (kind === 'military_box') {
-    const count = 1 + (Math.random() < 0.72 ? 1 : 0) + (Math.random() < 0.2 ? 1 : 0);
-    for (let i = 0; i < count; i++) {
+    // Pocket Zone scarcity: Military boxes primarily supply ammo, grenades, scrap parts & mods;
+    // a complete firearm is a rare ~8% surprise (max 1 gun per box, zone-tiered & worn!)
+    const gunDropChance = zoneId === 'cordon' ? 0.065 : zoneId === 'swamp' ? 0.08 : 0.095;
+    let rolledGun = false;
+    if (Math.random() < gunDropChance) {
+      const gunId = pickWeighted(ZONE_CRATE_WEAPON_POOLS[zoneId]);
+      const minD = zoneId === 'cordon' ? 32 : deepZone ? 42 : 36;
+      const maxD = zoneId === 'cordon' ? 62 : deepZone ? 76 : 68;
+      out.push(createLootWeaponWithRandomMods(gunId, 0.14 * Math.sqrt(mult), false, minD, maxD));
+      rolledGun = true;
+    }
+
+    const supplyCount = rolledGun ? 1 : 1 + (Math.random() < 0.72 ? 1 : 0) + (Math.random() < 0.18 ? 1 : 0);
+    for (let i = 0; i < supplyCount; i++) {
       const choice = pickWeighted([
-        { item: 'ammo_9x18', weight: 26 },
-        { item: 'ammo_12g', weight: 24 },
-        { item: 'ammo_545', weight: 26 },
-        { item: 'ammo_762x39', weight: 22 },
+        { item: 'ammo_9x18', weight: 30 },
+        { item: 'ammo_12g', weight: 26 },
+        { item: 'ammo_545', weight: 28 },
+        { item: 'ammo_762x39', weight: 24 },
         { item: 'ammo_762x54', weight: 10 * Math.sqrt(mult) },
-        { item: 'ammo_9x39', weight: 7 * mult },
+        { item: 'ammo_9x39', weight: deepZone ? 8 * mult : 3 },
         { item: 'frag_grenade', weight: 18 },
-        { item: 'scrap_bolts', weight: 14 },
-        // Firearms
-        { item: 'tt33_tokarev', weight: 5 },
-        { item: 'aps_stechkin', weight: 3.5 },
-        { item: 'pp91_kedr', weight: 5 },
-        { item: 'pp19_bizon', weight: 4.5 },
-        { item: 'sr2m_veresk', weight: 1.6 * mult },
-        { item: 'toz34', weight: 5 },
-        { item: 'mp153', weight: 3.2 * Math.sqrt(mult) },
-        { item: 'saiga12k', weight: 1.8 * mult },
-        { item: 'aks74u', weight: 4.8 },
-        { item: 'sks_carbine', weight: 4.5 },
-        { item: 'mosin_nagant', weight: 3.2 * Math.sqrt(mult) },
-        { item: 'ak74m', weight: 2.8 * Math.sqrt(mult) },
-        { item: 'akm_762', weight: 2.2 * mult },
-        { item: 'rpk74m', weight: 1.2 * mult },
-        { item: 'groza_14', weight: 0.9 * mult },
-        { item: 'svd_dragunov', weight: 0.85 * mult },
-        // Weapon Attachments
+        { item: 'scrap_bolts', weight: 24 },
+        // Weapon Attachments (gunsmithing parts!)
         { item: 'mod_choke_12g', weight: 7 },
         { item: 'mod_comp_dtk', weight: 6 },
         { item: 'mod_optic_kobra', weight: 6.5 },
         { item: 'mod_grip_rk1', weight: 6 },
         { item: 'mod_mag_fast', weight: 6 },
-        { item: 'mod_supp_pbs', weight: 3.2 * Math.sqrt(mult) },
-        { item: 'mod_optic_1p87', weight: 3.2 * Math.sqrt(mult) },
-        { item: 'mod_laser_perst', weight: 3.8 * Math.sqrt(mult) },
-        { item: 'mod_mag_ext', weight: 3.2 * Math.sqrt(mult) },
-        { item: 'mod_optic_pso1', weight: 1.8 * mult },
-        { item: 'mod_grip_b25u', weight: 1.8 * mult },
-        { item: 'mod_mag_drum', weight: 1.0 * mult },
-        // Gear
-        { item: 'vest_6b2', weight: 4 },
-        { item: 'armor_6b13', weight: 1.8 * mult },
-        { item: 'berkut_pack', weight: 2.2 * mult }
+        { item: 'mod_supp_pbs', weight: 3.0 * Math.sqrt(mult) },
+        { item: 'mod_optic_1p87', weight: 3.0 * Math.sqrt(mult) },
+        { item: 'mod_laser_perst', weight: 3.5 * Math.sqrt(mult) },
+        { item: 'mod_mag_ext', weight: 3.0 * Math.sqrt(mult) },
+        { item: 'mod_optic_pso1', weight: midZone ? 1.8 * mult : 0.4 },
+        { item: 'mod_grip_b25u', weight: midZone ? 1.8 * mult : 0.4 },
+        { item: 'mod_mag_drum', weight: deepZone ? 1.0 * mult : 0.2 },
+        // Rare Gear
+        { item: 'vest_6b2', weight: 2.5 },
+        { item: 'armor_6b13', weight: midZone ? 1.2 * mult : 0.15 },
+        { item: 'berkut_pack', weight: midZone ? 1.5 * mult : 0.25 }
       ]);
-      if (ITEMS[choice]?.category === 'weapon') {
-        out.push(createLootWeaponWithRandomMods(choice, 0.18 * Math.sqrt(mult), false));
-      } else {
-        const qty =
-          choice === 'ammo_545' || choice === 'ammo_9x18' || choice === 'ammo_762x39'
-            ? 18 + Math.floor(Math.random() * 18)
-            : choice === 'ammo_12g' || choice === 'ammo_762x54' || choice === 'ammo_9x39'
-              ? 8 + Math.floor(Math.random() * 10)
-              : choice === 'frag_grenade'
-                ? 1
-                : 1;
-        out.push(createItemStack(choice, qty, false));
-      }
+      const qty =
+        choice === 'ammo_545' || choice === 'ammo_9x18' || choice === 'ammo_762x39'
+          ? 16 + Math.floor(Math.random() * 16)
+          : choice === 'ammo_12g' || choice === 'ammo_762x54' || choice === 'ammo_9x39'
+            ? 8 + Math.floor(Math.random() * 8)
+            : choice === 'scrap_bolts'
+              ? 1 + (Math.random() < 0.4 ? 1 : 0)
+              : 1;
+      out.push(createItemStack(choice, qty, false));
     }
     return out;
   }
@@ -923,7 +995,7 @@ export function generateRaidMap(zone: RaidZoneConfig, eventMod?: RaidEventModifi
         nameCn: nameMap[cKind],
         x: (spot[0] + 0.5) * TILE_SIZE,
         y: (spot[1] + 0.5) * TILE_SIZE,
-        items: rollContainerLoot(cKind, totalLootMult * (highValue ? 1.3 : 1.0)),
+        items: rollContainerLoot(cKind, totalLootMult * (highValue ? 1.3 : 1.0), zone.id),
         openedOnce: false
       });
     });
@@ -1008,7 +1080,7 @@ export function generateRaidMap(zone: RaidZoneConfig, eventMod?: RaidEventModifi
               nameCn: '机密铁皮保险箱',
               x: (tx + 0.5) * TILE_SIZE,
               y: (ty + 0.5) * TILE_SIZE,
-              items: rollContainerLoot('iron_safe', totalLootMult * 1.25),
+              items: rollContainerLoot('iron_safe', totalLootMult * 1.25, zone.id),
               openedOnce: false
             });
             r.highValue = true;
@@ -1074,7 +1146,7 @@ export function generateRaidMap(zone: RaidZoneConfig, eventMod?: RaidEventModifi
         nameCn: `${def.icon} ${def.nameCn}补给箱`,
         x: (px - 0.5) * TILE_SIZE,
         y: (py + 0.5) * TILE_SIZE,
-        items: rollContainerLoot(def.kind1, totalLootMult * 1.35),
+        items: rollContainerLoot(def.kind1, totalLootMult * 1.35, zone.id),
         openedOnce: false
       });
       containers.push({
@@ -1088,7 +1160,8 @@ export function generateRaidMap(zone: RaidZoneConfig, eventMod?: RaidEventModifi
         y: (py + 0.5) * TILE_SIZE,
         items: rollContainerLoot(
           eventMod?.id === 'ev_convoy_wreck' && p === 0 ? 'iron_safe' : def.kind2,
-          totalLootMult * 1.3
+          totalLootMult * 1.3,
+          zone.id
         ),
         openedOnce: false
       });
@@ -1121,7 +1194,7 @@ export function generateRaidMap(zone: RaidZoneConfig, eventMod?: RaidEventModifi
         nameCn: '哨卡掩体补给箱',
         x: (sx + 0.5) * TILE_SIZE,
         y: (sy + 1.5) * TILE_SIZE,
-        items: rollContainerLoot('military_box', totalLootMult),
+        items: rollContainerLoot('military_box', totalLootMult, zone.id),
         openedOnce: false
       });
     }
@@ -1281,7 +1354,7 @@ export function generateRaidMap(zone: RaidZoneConfig, eventMod?: RaidEventModifi
       nameCn: podName,
       x: wx,
       y: wy,
-      items: rollContainerLoot('artifact_pod', totalLootMult * 1.15),
+      items: rollContainerLoot('artifact_pod', totalLootMult * 1.15, zone.id),
       openedOnce: false,
       anomalyKind: kind
     });

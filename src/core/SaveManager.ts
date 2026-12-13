@@ -51,11 +51,35 @@ export function createItemStack(itemId: string, count = 1, inspected = true): It
   };
   if (def?.weapon) {
     stack.mag = def.weapon.magSize;
+    stack.durability = 100;
   }
   if (def?.armor) {
     stack.durability = def.armor.maxDurability;
   }
   return stack;
+}
+
+export function getWeaponCondition(st: ItemStack | null): number {
+  if (!st || !ITEMS[st.itemId]?.weapon) return 100;
+  if (st.durability === undefined) return 100;
+  return Math.max(0, Math.min(100, Math.round(st.durability)));
+}
+
+export function getWeaponConditionMeta(cond: number): { label: string; color: string } {
+  if (cond >= 85) return { label: '全新', color: '#5dff8e' };
+  if (cond >= 55) return { label: '良好', color: '#a8e66b' };
+  if (cond >= 35) return { label: '磨损', color: '#ffd24c' };
+  return { label: '破损·易卡壳', color: '#ff5c66' };
+}
+
+export function getWeaponRepairCost(st: ItemStack): { rubles: number; missing: number } {
+  const def = ITEMS[st.itemId];
+  if (!def?.weapon) return { rubles: 0, missing: 0 };
+  const cond = getWeaponCondition(st);
+  const missing = Math.max(0, 100 - cond);
+  if (missing === 0) return { rubles: 0, missing: 0 };
+  const rubles = Math.max(250, Math.round(def.price * 0.42 * (missing / 100)));
+  return { rubles, missing };
 }
 
 export function createDefaultSave(): PlayerSave {
@@ -149,6 +173,16 @@ export function loadPlayerSave(): PlayerSave {
     const bpD = getBackpackGridDims(loaded);
     ensureGridLayout(loaded.safeBoxItems, safeD.cols, safeD.rows);
     ensureGridLayout(loaded.backpackItems, bpD.cols, bpD.rows);
+
+    // Ensure backward-compatible weapon durability (100%) on legacy saves
+    const initWeaponDur = (s: ItemStack | null) => {
+      if (s && ITEMS[s.itemId]?.weapon && s.durability === undefined) s.durability = 100;
+    };
+    initWeaponDur(loaded.loadout.primary);
+    initWeaponDur(loaded.loadout.secondary);
+    for (const list of [loaded.stashItems, loaded.backpackItems, loaded.safeBoxItems, loaded.pocketSlots]) {
+      for (const s of list) initWeaponDur(s);
+    }
 
     return loaded;
   } catch {
@@ -266,6 +300,10 @@ export function getStackValueRubles(st: ItemStack | null): number {
   let val = def.price * st.count;
   if (def.armor && st.durability !== undefined) {
     const ratio = 0.4 + 0.6 * (st.durability / def.armor.maxDurability);
+    val = Math.round(def.price * ratio);
+  } else if (def.weapon) {
+    const cond = getWeaponCondition(st);
+    const ratio = 0.28 + 0.72 * (cond / 100);
     val = Math.round(def.price * ratio);
   }
   if (st.mods) {

@@ -24,6 +24,9 @@ import {
   getStackValueRubles,
   getStackWeightKg,
   getStashCapacity,
+  getWeaponCondition,
+  getWeaponConditionMeta,
+  getWeaponRepairCost,
   getXpForNextLevel,
   layoutContainerGridRandomly,
   moveItemInSpatialGrid,
@@ -476,7 +479,7 @@ export class GameUI {
 
     const subTag =
       eff && st.mag !== undefined
-        ? `${eff.classCn} · 弹匣 ${st.mag}/${eff.magSize}`
+        ? `${eff.classCn} · 弹匣${st.mag}/${eff.magSize} · 耐久${getWeaponCondition(st)}%`
         : def.attachment
           ? `配件槽: ${def.attachment.slotCn}`
           : def.armor && st.durability !== undefined
@@ -643,17 +646,19 @@ export class GameUI {
             : 'sp-shape-unit';
     const compact = w === 1 && h === 1;
 
+    const wCond = def.weapon ? getWeaponCondition(st) : null;
+    const wMeta = wCond !== null ? getWeaponConditionMeta(wCond) : null;
     return `
       <div class="sp-item ${shapeCls} ${isSel ? 'sp-selected' : ''} ${def.rarity === 'mythic' ? 'mythic-pulse' : ''}"
         draggable="true"
         data-grid-item="${zone}:${st.uid}"
-        title="${def.cnName} (${w}×${h}) · 估值 ₽${val.toLocaleString()} · ${zone === 'container' ? '点击选中 / 拖拽入包 / 双击快捷拾取' : '点击选中 / 拖拽摆放 / 按R旋转'}"
+        title="${def.cnName} (${w}×${h})${wCond !== null ? ` · 耐久 ${wCond}% (${wMeta!.label})` : ''} · 估值 ₽${val.toLocaleString()} · ${zone === 'container' ? '点击选中 / 拖拽入包 / 双击快捷拾取' : '点击选中 / 拖拽摆放 / 按R旋转'}"
         style="grid-column:${gx + 1} / span ${w}; grid-row:${gy + 1} / span ${h}; background:${rm.bg}; border-color:${isSel ? '#ffe266' : rm.border};">
         <span class="sp-item-dim">${w}×${h}${st.rotated ? '↻' : ''}</span>
         <div class="sp-item-icon">${def.icon}</div>
         <div class="sp-item-meta">
           <div class="sp-item-name" style="color:${rm.color};">${compact ? def.cnName.slice(0, 4) : def.cnName}</div>
-          ${!compact ? `<div class="sp-item-val">₽${val >= 1000 ? `${(val / 1000).toFixed(val >= 10000 ? 0 : 1)}k` : val}</div>` : ''}
+          ${!compact ? `<div class="sp-item-val">${wCond !== null && wCond < 85 ? `<span style="color:${wMeta!.color};">🔧${wCond}%</span> · ` : ''}₽${val >= 1000 ? `${(val / 1000).toFixed(val >= 10000 ? 0 : 1)}k` : val}</div>` : ''}
         </div>
         ${st.count > 1 ? `<span class="sp-item-qty">×${st.count}</span>` : ''}
       </div>
@@ -1470,12 +1475,14 @@ export class GameUI {
                 const def = ITEMS[st.itemId]!;
                 const rm = RARITY_META[def.rarity];
                 const eff = computeWeaponStats(st)!;
+                const cond = getWeaponCondition(st);
+                const cMeta = getWeaponConditionMeta(cond);
                 const isSel = st.uid === gunStack.uid;
                 return `
                   <div class="gun-select-item ${isSel ? 'selected' : ''}" data-select-gun="${st.uid}">
                     <div style="display:flex; justify-content:space-between; align-items:center; font-size:10px; color:var(--pz-muted);">
                       <span>${locationLabel}</span>
-                      <span style="color:var(--pz-amber);">₽${getStackValueRubles(st).toLocaleString()}</span>
+                      <span style="color:${cMeta.color}; font-weight:800;">🔧 ${cond}% (${cMeta.label})</span>
                     </div>
                     <div style="font-size:13px; font-weight:800; color:${rm.color}; margin-top:3px;">
                       ${def.icon} ${def.cnName}
@@ -1509,6 +1516,30 @@ export class GameUI {
               <div style="font-size:12px; color:#c6d3c9; margin-top:4px; line-height:1.45;">
                 ${gunDef.description}
               </div>
+              ${(() => {
+                const gCond = getWeaponCondition(gunStack);
+                const gMeta = getWeaponConditionMeta(gCond);
+                const rep = getWeaponRepairCost(gunStack);
+                const hasBoltParts = this.countOwnedItemEverywhere('scrap_bolts') > 0;
+                const finalCost = hasBoltParts ? Math.max(180, Math.round(rep.rubles * 0.7)) : rep.rubles;
+                return `
+                  <div style="margin-top:8px; padding:7px 9px; background:rgba(0,0,0,0.34); border-radius:5px; border:1px solid rgba(110,145,120,0.35);">
+                    <div style="display:flex; justify-content:space-between; align-items:center; font-size:11px; gap:8px; flex-wrap:wrap;">
+                      <span>🔧 枪械耐久：<strong style="color:${gMeta.color};">${gCond}% (${gMeta.label})</strong> ${gCond < 35 ? '<span style="color:#ff5c66;">⚠️ 局内极易卡壳！</span>' : gCond < 55 ? '<span style="color:#ffd24c;">精度略降</span>' : ''}</span>
+                      ${
+                        rep.missing > 0
+                          ? `<button class="pz-btn ${this.save.rubles >= finalCost ? 'pz-btn-amber' : ''}" data-repair-gun="${gunStack.uid}" ${this.save.rubles < finalCost ? 'disabled' : ''} style="padding:3px 9px; font-size:11px;">
+                              🛠️ 修复至100% (₽${finalCost.toLocaleString()}${hasBoltParts ? ' · 耗1零件7折' : ''})
+                            </button>`
+                          : `<span style="color:#5dff8e; font-size:11px; font-weight:700;">✓ 机械状态完美</span>`
+                      }
+                    </div>
+                    <div class="bar-track" style="height:6px; margin-top:5px;">
+                      <div class="bar-fill" style="width:${gCond}%; background:${gMeta.color};"></div>
+                    </div>
+                  </div>
+                `;
+              })()}
               <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;">
                 ${
                   this.save.loadout.primary?.uid !== gunStack.uid && this.save.loadout.secondary?.uid !== gunStack.uid
@@ -2372,6 +2403,32 @@ export class GameUI {
       });
     });
 
+    this.root.querySelectorAll('[data-repair-gun]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const uid = (btn as HTMLElement).dataset.repairGun;
+        const owned = this.collectAllOwnedWeapons();
+        const entry = owned.find((g) => g.st.uid === uid);
+        if (!entry) return;
+        const rep = getWeaponRepairCost(entry.st);
+        if (rep.missing <= 0) return;
+        const hasBolt = this.countOwnedItemEverywhere('scrap_bolts') > 0;
+        const cost = hasBolt ? Math.max(180, Math.round(rep.rubles * 0.7)) : rep.rubles;
+        if (this.save.rubles < cost) {
+          this.sound.playError();
+          this.showBunker('⚠️ 卢布不足，无法维修该枪械！');
+          return;
+        }
+        this.save.rubles -= cost;
+        if (hasBolt) this.consumeOwnedItemEverywhere('scrap_bolts', 1);
+        entry.st.durability = 100;
+        persistSave(this.save);
+        this.sound.playReload('rifle');
+        this.showBunker(
+          `🛠️ 已将【${ITEMS[entry.st.itemId]?.cnName}】修复至 100% 全新耐久！（花费 ₽${cost.toLocaleString()}${hasBolt ? ' + 1 废金属零件' : ''}）`
+        );
+      });
+    });
+
     this.root.querySelectorAll('[data-equip-from-bench]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const uid = (btn as HTMLElement).dataset.equipFromBench;
@@ -3082,14 +3139,24 @@ export class GameUI {
     }
 
     if (d.weaponBtn) {
-      d.weaponBtn.textContent = this.isTouchControlsEnabled()
-        ? h.weaponName.slice(0, 4)
-        : `🔫 ${h.weaponName}`;
+      const condTag = h.weaponDurability < 95 ? ` (${h.weaponDurability}%)` : '';
+      d.weaponBtn.textContent = h.weaponJammed
+        ? this.isTouchControlsEnabled()
+          ? '⚠️卡壳'
+          : '⚠️ 武器卡壳！按 [R] 排障'
+        : this.isTouchControlsEnabled()
+          ? h.weaponName.slice(0, 4)
+          : `🔫 ${h.weaponName}${condTag}`;
+      d.weaponBtn.classList.toggle('med-urgent-bleed', h.weaponJammed);
     }
     if (d.ammoText) {
-      d.ammoText.textContent = this.isTouchControlsEnabled()
-        ? `${h.mag}/${h.reserveAmmo}`
-        : `${h.mag} / ${h.reserveAmmo} [R]`;
+      d.ammoText.textContent = h.weaponJammed
+        ? this.isTouchControlsEnabled()
+          ? '排障!'
+          : '🔧 按 [R] 拉栓排障'
+        : this.isTouchControlsEnabled()
+          ? `${h.mag}/${h.reserveAmmo}`
+          : `${h.mag} / ${h.reserveAmmo} [R]`;
     }
     if (d.smartMedBtn) {
       const isTouch = this.isTouchControlsEnabled();
