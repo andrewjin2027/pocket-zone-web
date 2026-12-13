@@ -556,6 +556,15 @@ export class GameUI {
     const baseSz = getItemBaseGridSize(st.itemId);
     const canRotate = baseSz.w !== baseSz.h;
     const isMed = Boolean(def.med);
+    const isWeapon = def.category === 'weapon';
+    const isEquipable =
+      def.category === 'armor' || def.category === 'backpack' || def.category === 'artifact';
+    const equipBtnLabel =
+      def.category === 'armor'
+        ? '🦺 穿戴护甲'
+        : def.category === 'backpack'
+          ? '🎒 背上背囊'
+          : '✨ 佩戴神器';
     const rm = RARITY_META[def.rarity];
 
     return `
@@ -566,6 +575,16 @@ export class GameUI {
           <span style="font-size:11px; color:#b7c9bb;">${zone === 'container' ? '点击右侧安全箱/背包空格直接摆放' : '点击任意空格放置'}</span>
         </div>
         <div style="display:flex; gap:5px; flex-wrap:wrap;">
+          ${
+            context === 'raid' && isWeapon
+              ? `
+                <button class="pz-btn pz-btn-green" data-grid-act="equip_primary" style="padding:4px 9px; font-size:11px;">🔫 装主武器</button>
+                <button class="pz-btn pz-btn-amber" data-grid-act="equip_secondary" style="padding:4px 9px; font-size:11px;">🔫 装副武器</button>
+              `
+              : context === 'raid' && isEquipable
+                ? `<button class="pz-btn pz-btn-green" data-grid-act="equip_gear" style="padding:4px 9px; font-size:11px;">${equipBtnLabel}</button>`
+                : ''
+          }
           ${
             canRotate
               ? `<button class="pz-btn pz-btn-amber" data-grid-act="rotate" style="padding:4px 9px; font-size:11px;">🔄 旋转90° [R]</button>`
@@ -943,6 +962,27 @@ export class GameUI {
         if (act === 'deselect') {
           this.selectedGridItem = null;
           refresh();
+          return;
+        }
+        if (act === 'equip_primary' && context === 'raid') {
+          if (this.engine.equipItemInRaid(zone, uid, 'primary')) {
+            this.selectedGridItem = null;
+            refresh();
+          }
+          return;
+        }
+        if (act === 'equip_secondary' && context === 'raid') {
+          if (this.engine.equipItemInRaid(zone, uid, 'secondary')) {
+            this.selectedGridItem = null;
+            refresh();
+          }
+          return;
+        }
+        if (act === 'equip_gear' && context === 'raid') {
+          if (this.engine.equipItemInRaid(zone, uid)) {
+            this.selectedGridItem = null;
+            refresh();
+          }
           return;
         }
         if (act === 'loot_bag' && zone === 'container' && context === 'raid') {
@@ -2653,7 +2693,7 @@ export class GameUI {
           <div class="hud-box roguelike-hud-box">
             <div id="r-event-banner" style="font-size:11px; font-weight:800; color:#ffd24c;">🎲 随机禁区事件加载中...</div>
             <div class="bar-row" style="margin-top:4px; margin-bottom:2px;">
-              <span id="r-perk-lbl" style="font-size:10px; color:#d0a8ff; white-space:nowrap;">🧬 突变 0/6</span>
+              <span id="r-perk-lbl" style="font-size:10px; color:#d0a8ff; white-space:nowrap;">🧬 突变 0/4</span>
               <div class="bar-track" style="height:6px;"><div class="bar-fill" id="r-perk-fill" style="width:0%; background:linear-gradient(90deg, #9b6bff, #5cf2ff);"></div></div>
             </div>
             <div id="r-perk-strip" class="perk-badge-strip"></div>
@@ -2959,12 +2999,12 @@ export class GameUI {
       d.eventBanner.style.color = h.activeEvent.color;
     }
     if (d.perkBarFill && d.perkBarLabel) {
-      const maxed = h.perksPickedCount >= 6;
+      const maxed = h.perksPickedCount >= 4;
       const ratio = maxed ? 1 : Math.min(1, h.perkCharge / Math.max(1, h.perkChargeMax));
       d.perkBarFill.style.width = `${ratio * 100}%`;
       d.perkBarLabel.textContent = maxed
-        ? `🧬 突变已满 (${h.perksPickedCount}/6)`
-        : `🧬 突变 ${h.perksPickedCount}/6 (${Math.floor(ratio * 100)}%)`;
+        ? `🧬 突变已满 (${h.perksPickedCount}/4)`
+        : `🧬 突变 ${h.perksPickedCount}/4 (${Math.floor(ratio * 100)}%)`;
     }
     if (d.perkStrip) {
       d.perkStrip.innerHTML = h.activePerks
@@ -3125,12 +3165,21 @@ export class GameUI {
       ? `${this.selectedGridItem.zone}:${this.selectedGridItem.uid}`
       : 'none';
 
+    const loadoutSig = [
+      this.save.loadout.primary?.uid ?? '',
+      this.save.loadout.secondary?.uid ?? '',
+      this.save.loadout.armor?.uid ?? '',
+      this.save.loadout.backpack?.uid ?? '',
+      this.save.loadout.artifact1?.uid ?? '',
+      this.save.loadout.artifact2?.uid ?? ''
+    ].join('|');
+
     if (h.openContainer) {
       this.activeOpenContainer = h.openContainer;
       const contSig = h.openContainer.items
         .map((i) => `${i.uid}_${i.count}_${i.inspected ? 1 : 0}_${i.gridX ?? 0}_${i.gridY ?? 0}_${i.rotated ? 1 : 0}`)
         .join(',');
-      const sig = `loot:${h.openContainer.id}:s${h.searchingSlotIndex}:${contSig}:sb:${gridSig(this.save.safeBoxItems)}:bp:${gridSig(this.save.backpackItems)}:pk:${this.save.pocketSlots.length}:sel:${selSig}:v:${this.gridVersion}`;
+      const sig = `loot:${h.openContainer.id}:s${h.searchingSlotIndex}:${contSig}:lo:${loadoutSig}:sb:${gridSig(this.save.safeBoxItems)}:bp:${gridSig(this.save.backpackItems)}:pk:${this.save.pocketSlots.length}:sel:${selSig}:v:${this.gridVersion}`;
       if (sig !== this.lastModalKey) {
         this.lastModalKey = sig;
         this.renderRaidLootModal(host, h);
@@ -3144,7 +3193,7 @@ export class GameUI {
     this.activeOpenContainer = null;
 
     if (h.bagOpen) {
-      const sig = `bag:sb:${gridSig(this.save.safeBoxItems)}:bp:${gridSig(this.save.backpackItems)}:pk:${this.save.pocketSlots.map((i) => `${i.uid}_${i.count}`).join(',')}:sel:${selSig}:v:${this.gridVersion}`;
+      const sig = `bag:lo:${loadoutSig}:sb:${gridSig(this.save.safeBoxItems)}:bp:${gridSig(this.save.backpackItems)}:pk:${this.save.pocketSlots.map((i) => `${i.uid}_${i.count}`).join(',')}:sel:${selSig}:v:${this.gridVersion}`;
       if (sig !== this.lastModalKey) {
         this.lastModalKey = sig;
         this.renderRaidBagModal(host);
@@ -3174,7 +3223,7 @@ export class GameUI {
               🗺️ ${h.zoneNameCn} · ${h.mapArchetype} ${ev ? `｜ ${ev.icon} ${ev.cnName}` : ''}
             </div>
             <h2 style="margin:6px 0 4px; font-size:21px; color:#f2f7f3;">
-              ${isOpening ? '☢️ 禁区肉鸽开局 · 选择首项战术突变' : `🧬 突变充能就绪 (${h.perksPickedCount + 1}/6) · 战术三选一`}
+              ${isOpening ? '☢️ 禁区肉鸽开局 · 选择首项战术突变' : `🧬 突变充能就绪 (${h.perksPickedCount + 1}/4) · 战术三选一`}
             </h2>
             <div style="font-size:12px; color:#b2c4b6;">
               ${ev ? `${ev.description}（战斗已安全暂停，点击卡片或按键盘 1 / 2 / 3 选择）` : '战斗已安全暂停，请选择一项本局生效的肉鸽强化！'}
@@ -3288,18 +3337,45 @@ export class GameUI {
       0
     );
 
+    const raidSlotHtml = (slotKey: keyof PlayerSave['loadout'], label: string, st: ItemStack | null) => {
+      const def = st ? ITEMS[st.itemId] : null;
+      const rm = def ? RARITY_META[def.rarity] : null;
+      return `
+        <div class="slot-box" style="padding:6px 8px; ${rm ? `border-color:${rm.border}; background:${rm.bg};` : ''}">
+          <div style="font-size:10px; color:var(--pz-muted); font-weight:700;">${label}</div>
+          ${
+            def && st
+              ? `<div style="display:flex; justify-content:space-between; align-items:center; gap:4px; margin-top:3px;">
+                  <span style="font-size:11px; font-weight:800; color:${rm!.color}; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${def.icon} ${def.cnName}</span>
+                  <button class="pz-btn" data-raid-unequip="${slotKey}" style="padding:1px 6px; font-size:10px; flex-shrink:0;">卸下</button>
+                </div>`
+              : `<div style="font-size:11px; color:#6d7a70; margin-top:3px;">空（点选包内装备穿戴）</div>`
+          }
+        </div>
+      `;
+    };
+
     host.innerHTML = `
       <div class="raid-overlay-modal">
-        <div class="loot-window" style="max-width:860px;">
+        <div class="loot-window" style="max-width:920px;">
           <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid var(--pz-border); padding-bottom:8px;">
             <div>
-              <strong style="font-size:16px; color:var(--pz-green);">🎒 战地行囊与安全箱（手动网格拼图）</strong>
-              <span style="font-size:12px; color:var(--pz-amber); margin-left:10px;">当前携带物资估值：₽${carryVal.toLocaleString()}</span>
+              <strong style="font-size:16px; color:var(--pz-green);">🎒 战地行囊、装备与安全箱（点击包内枪械/护甲可直接现场装备！）</strong>
+              <span style="font-size:12px; color:var(--pz-amber); margin-left:10px;">随身估值：₽${carryVal.toLocaleString()}</span>
             </div>
             <button class="pz-btn pz-btn-green" id="btn-close-bag">返回战斗 (Tab)</button>
           </div>
 
-          <div style="margin-top:10px;">
+          <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(140px, 1fr)); gap:6px; margin-top:8px;">
+            ${raidSlotHtml('primary', '🔫 主武器 [1]', this.save.loadout.primary)}
+            ${raidSlotHtml('secondary', '🔫 副武器 [2]', this.save.loadout.secondary)}
+            ${raidSlotHtml('armor', '🦺 防弹衣/防护服', this.save.loadout.armor)}
+            ${raidSlotHtml('backpack', '🎒 战术背囊', this.save.loadout.backpack)}
+            ${raidSlotHtml('artifact1', '✨ 神器槽 #1', this.save.loadout.artifact1)}
+            ${raidSlotHtml('artifact2', '✨ 神器槽 #2', this.save.loadout.artifact2)}
+          </div>
+
+          <div style="margin-top:8px;">
             ${this.renderSelectedGridToolbarHtml('raid')}
           </div>
 
@@ -3332,6 +3408,14 @@ export class GameUI {
     host.querySelector('#btn-close-bag')?.addEventListener('click', () => {
       this.selectedGridItem = null;
       this.engine.closeOverlays();
+    });
+    host.querySelectorAll('[data-raid-unequip]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const slot = (btn as HTMLElement).dataset.raidUnequip as keyof PlayerSave['loadout'];
+        if (this.engine.unequipLoadoutInRaid(slot)) {
+          this.gridVersion++;
+        }
+      });
     });
     host.querySelectorAll('[data-bag-use-med]').forEach((c) => {
       c.addEventListener('click', () => this.engine.useSpecificMedItem((c as HTMLElement).dataset.bagUseMed!));

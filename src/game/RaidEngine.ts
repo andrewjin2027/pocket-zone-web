@@ -286,9 +286,9 @@ export class RaidEngine {
   private activeEvent: RaidEventModifier | null = null;
   private perkStacks: Record<string, number> = {};
   private perkCharge = 0;
-  private perkChargeMax = 100;
+  private perkChargeMax = 150;
   private perksPickedCount = 0;
-  private readonly MAX_RAID_PERKS = 6;
+  private readonly MAX_RAID_PERKS = 4;
   private pendingPerkChoices: RoguelikePerkDef[] = [];
   private shieldHp = 0;
   private shieldRegenTimer = 0;
@@ -352,7 +352,7 @@ export class RaidEngine {
     // Reset Roguelike run state & roll opening 3-choose-1 perk!
     this.perkStacks = {};
     this.perkCharge = 0;
-    this.perkChargeMax = 100;
+    this.perkChargeMax = 150;
     this.perksPickedCount = 0;
     this.shieldHp = 0;
     this.shieldRegenTimer = 0;
@@ -770,6 +770,136 @@ export class RaidEngine {
     this.sound.playUiClick();
   }
 
+  /**
+   * Equips a Weapon, Armor, Backpack, or Artifact directly during a Raid (from Container, SafeBox, or Backpack)!
+   * Swapped-out gear is safely returned to Backpack / Container or dropped in a ground bag at player's feet.
+   */
+  public equipItemInRaid(
+    zone: 'container' | 'safebox' | 'backpack',
+    uid: string,
+    preferWeaponSlot?: 'primary' | 'secondary'
+  ): boolean {
+    const srcList =
+      zone === 'container'
+        ? (this.openContainer?.items ?? null)
+        : zone === 'safebox'
+          ? this.save.safeBoxItems
+          : this.save.backpackItems;
+    if (!srcList) return false;
+    const idx = srcList.findIndex((i) => i.uid === uid);
+    if (idx === -1) return false;
+    const st = srcList[idx];
+    if (zone === 'container' && !st.inspected) {
+      this.sound.playError();
+      this.pushToast('🔍 请等待该物品鉴定完成后再装备！');
+      return false;
+    }
+    const def = ITEMS[st.itemId];
+    if (!def) return false;
+
+    let slotKey: keyof PlayerSave['loadout'] | null = null;
+    if (def.category === 'weapon') {
+      if (preferWeaponSlot) {
+        slotKey = preferWeaponSlot;
+      } else if (def.weapon?.weaponClass === 'pistol' && (!this.save.loadout.secondary || this.save.loadout.primary)) {
+        slotKey = 'secondary';
+      } else if (!this.save.loadout.primary) {
+        slotKey = 'primary';
+      } else if (!this.save.loadout.secondary) {
+        slotKey = 'secondary';
+      } else {
+        slotKey = this.activeWeaponSlot;
+      }
+    } else if (def.category === 'armor') {
+      slotKey = 'armor';
+    } else if (def.category === 'backpack') {
+      slotKey = 'backpack';
+    } else if (def.category === 'artifact') {
+      slotKey = !this.save.loadout.artifact1
+        ? 'artifact1'
+        : !this.save.loadout.artifact2
+          ? 'artifact2'
+          : 'artifact1';
+    } else {
+      return false;
+    }
+
+    const old = this.save.loadout[slotKey];
+    srcList.splice(idx, 1);
+    const equippedItem: ItemStack = { ...st, inspected: true, gridX: undefined, gridY: undefined, rotated: false };
+    this.save.loadout[slotKey] = equippedItem;
+
+    if (slotKey === 'primary' || slotKey === 'secondary') {
+      this.activeWeaponSlot = slotKey;
+      this.reloadTimer = 0;
+    }
+    if (slotKey === 'backpack') {
+      const bpD = getBackpackGridDims(this.save);
+      ensureGridLayout(this.save.backpackItems, bpD.cols, bpD.rows);
+    }
+
+    // Safely store replaced old item back into Container / Backpack, or drop neatly at feet!
+    if (old) {
+      const oldClean: ItemStack = { ...old, inspected: true, gridX: undefined, gridY: undefined, rotated: false };
+      let storedOld = false;
+      const bpD = getBackpackGridDims(this.save);
+      if (zone === 'container' && this.openContainer) {
+        const cD = getContainerGridDims(this.openContainer.kind);
+        storedOld =
+          tryStoreInSpatialGrid(this.save.backpackItems, bpD.cols, bpD.rows, { ...oldClean }) ||
+          tryStoreInSpatialGrid(this.openContainer.items, cD.cols, cD.rows, { ...oldClean });
+      } else {
+        storedOld = tryStoreInSpatialGrid(this.save.backpackItems, bpD.cols, bpD.rows, { ...oldClean });
+        if (!storedOld && this.openContainer) {
+          const cD = getContainerGridDims(this.openContainer.kind);
+          storedOld = tryStoreInSpatialGrid(this.openContainer.items, cD.cols, cD.rows, { ...oldClean });
+        }
+      }
+      if (!storedOld && this.map) {
+        this.map.containers.push({
+          id: `swap_drop_${Date.now()}`,
+          kind: 'corpse_bag',
+          nameCn: '替换卸下的装备袋',
+          x: this.px + 14,
+          y: this.py + 14,
+          items: [{ ...oldClean, gridX: 0, gridY: 0 }],
+          openedOnce: true
+        });
+        this.pushToast(`📦 背包空间不足，替换下的【${ITEMS[old.itemId]?.cnName ?? '旧装备'}】已放在脚下装备袋中`);
+      }
+    }
+
+    this.sound.playPickup(false);
+    const slotCn =
+      slotKey === 'primary'
+        ? '主武器'
+        : slotKey === 'secondary'
+          ? '副武器'
+          : slotKey === 'armor'
+            ? '护甲'
+            : slotKey === 'backpack'
+              ? '背囊'
+              : '神器槽';
+    this.pushToast(`✅ 已现场装备【${def.cnName}】至${slotCn}！`);
+    return true;
+  }
+
+  public unequipLoadoutInRaid(slotKey: keyof PlayerSave['loadout']): boolean {
+    const old = this.save.loadout[slotKey];
+    if (!old) return false;
+    const bpD = getBackpackGridDims(this.save);
+    const clean: ItemStack = { ...old, inspected: true, gridX: undefined, gridY: undefined, rotated: false };
+    if (tryStoreInSpatialGrid(this.save.backpackItems, bpD.cols, bpD.rows, clean)) {
+      this.save.loadout[slotKey] = null;
+      this.sound.playUiClick();
+      this.pushToast(`🎒 已卸下【${ITEMS[old.itemId]?.cnName ?? '装备'}】并收入随身背包`);
+      return true;
+    }
+    this.sound.playError();
+    this.pushToast('⚠️ 背包没有足够的连续空格容纳该装备！');
+    return false;
+  }
+
   public useSpecificMedItem(uid: string): void {
     for (const list of [this.save.pocketSlots, this.save.backpackItems, this.save.safeBoxItems]) {
       const found = list.find((i) => i.uid === uid);
@@ -818,17 +948,17 @@ export class RaidEngine {
       this.shieldHp = this.getShieldMax();
       this.shieldRegenTimer = 0;
     } else if (perkId === 'perk_anomaly_attune') {
-      this.radiation = Math.max(0, this.radiation - 35);
+      this.radiation = Math.max(0, this.radiation - 20);
     } else if (perkId === 'perk_demo_expert') {
-      const nadeStack = createItemStack('frag_grenade', 2, true);
+      const nadeStack = createItemStack('frag_grenade', 1, true);
       if (!tryStoreInList(this.save.pocketSlots, 4, nadeStack)) {
         const bpD = getBackpackGridDims(this.save);
         tryStoreInSpatialGrid(this.save.backpackItems, bpD.cols, bpD.rows, nadeStack);
       }
     } else if (perkId === 'perk_golden_eye' && this.map && this.zone) {
-      const bonusMult = this.zone.lootMultiplier * (this.activeEvent?.lootMultBonus ?? 1) * 1.15;
+      const bonusMult = this.zone.lootMultiplier * (this.activeEvent?.lootMultBonus ?? 1);
       for (const c of this.map.containers) {
-        if (!c.openedOnce && (c.kind === 'iron_safe' || c.kind === 'military_box')) {
+        if (!c.openedOnce && c.kind === 'iron_safe') {
           const extra = rollContainerLoot(c.kind, bonusMult);
           if (extra.length > 0) c.items.push(extra[0]);
         }
@@ -843,7 +973,7 @@ export class RaidEngine {
   }
 
   private getShieldMax(): number {
-    return this.perkCount('perk_reactive_shield') * 28;
+    return this.perkCount('perk_reactive_shield') * 16;
   }
 
   private addPerkCharge(amount: number): void {
@@ -852,7 +982,7 @@ export class RaidEngine {
     this.perkCharge += amount;
     if (this.perkCharge >= this.perkChargeMax) {
       this.perkCharge = 0;
-      this.perkChargeMax += 45;
+      this.perkChargeMax += 80;
       this.pendingPerkChoices = rollRoguelikePerkChoices(this.perkStacks, 3);
       if (this.pendingPerkChoices.length > 0) {
         this.openContainer = null;
@@ -950,11 +1080,11 @@ export class RaidEngine {
       return;
     }
 
-    // Reactive Kinetic Shield regen (Roguelike Perk)
+    // Reactive Kinetic Shield regen (Roguelike Perk: 16 shield every 26s)
     const maxShield = this.getShieldMax();
     if (maxShield > 0 && this.shieldHp < maxShield) {
       this.shieldRegenTimer += dt;
-      if (this.shieldRegenTimer >= 13) {
+      if (this.shieldRegenTimer >= 26) {
         this.shieldHp = maxShield;
         this.shieldRegenTimer = 0;
         this.spawnFloatingPopup(this.px, this.py - 24, `🛡️ 护盾充能 +${maxShield}`, '#5cf2ff');
@@ -1014,8 +1144,8 @@ export class RaidEngine {
           const targetStack = this.openContainer.items[searchingIdx];
           const def = ITEMS[targetStack.itemId];
           const searchSpeedMult =
-            Math.pow(0.72, this.perkCount('perk_fast_hands')) *
-            Math.pow(0.65, this.perkCount('perk_golden_eye'));
+            Math.pow(0.84, this.perkCount('perk_fast_hands')) *
+            Math.pow(0.78, this.perkCount('perk_golden_eye'));
           const needSec = Math.max(0.08, (def ? def.searchSec : 0.4) * searchSpeedMult);
           const prevTick = Math.floor(this.searchProgressTimer * 4);
           this.searchProgressTimer += dt;
@@ -1060,7 +1190,7 @@ export class RaidEngine {
     if (envRadRate > 0) {
       const armorDef = this.save.loadout.armor ? ITEMS[this.save.loadout.armor.itemId]?.armor : undefined;
       const radProt = armorDef ? armorDef.radProtection : 0;
-      const perkRadMult = Math.pow(0.55, this.perkCount('perk_anomaly_attune'));
+      const perkRadMult = Math.pow(0.75, this.perkCount('perk_anomaly_attune'));
       this.radiation = Math.min(100, this.radiation + envRadRate * (1 - radProt) * perkRadMult * dt);
       this.geigerTimer -= dt * (1 + envRadRate * 0.8);
       if (this.geigerTimer <= 0) {
@@ -1185,7 +1315,7 @@ export class RaidEngine {
     const ghostStacks = this.perkCount('perk_ghost_step');
     const wantsSprint = inp.sprint && isMoving && this.stamina > 6 && this.medTimer <= 0;
     if (wantsSprint) {
-      const drainRate = 22 * Math.pow(0.65, ghostStacks);
+      const drainRate = 22 * Math.pow(0.82, ghostStacks);
       this.stamina = Math.max(0, this.stamina - drainRate * dt);
     } else {
       this.stamina = Math.min(100, this.stamina + 18 * dt);
@@ -1193,7 +1323,7 @@ export class RaidEngine {
 
     const weaponMobility = activeEff ? activeEff.moveSpeedMult : 1.0;
     const baseSpeed =
-      148 * weaponMobility * (1 + artBonuses.speedBonus + ghostStacks * 0.12) * overWeightPenalty;
+      148 * weaponMobility * (1 + artBonuses.speedBonus + ghostStacks * 0.06) * overWeightPenalty;
     const moveSpeed = (wantsSprint ? baseSpeed * 1.38 : this.medTimer > 0 ? baseSpeed * 0.65 : baseSpeed);
 
     if (isMoving) {
@@ -1246,7 +1376,7 @@ export class RaidEngine {
         this.bigMapOpen = false;
         this.sound.playUiClick();
         if (wasFresh && cont.items.length > 0) {
-          this.addPerkCharge(cont.kind === 'iron_safe' ? 28 : cont.kind === 'artifact_pod' ? 26 : 14);
+          this.addPerkCharge(cont.kind === 'iron_safe' ? 18 : cont.kind === 'artifact_pod' ? 18 : 8);
         }
       }
     }
@@ -1305,7 +1435,7 @@ export class RaidEngine {
       return;
     }
     const fastHands = this.perkCount('perk_fast_hands');
-    const adjReload = Math.max(0.45, eff.reloadTime * Math.pow(0.76, fastHands));
+    const adjReload = Math.max(0.5, eff.reloadTime * Math.pow(0.86, fastHands));
     this.reloadDuration = adjReload;
     this.reloadTimer = adjReload;
     this.sound.playReload(eff.soundKind);
@@ -1323,7 +1453,7 @@ export class RaidEngine {
     }
 
     const saverStacks = this.perkCount('perk_ammo_saver');
-    const freeShotChance = saverStacks >= 2 ? 0.44 : saverStacks === 1 ? 0.25 : 0;
+    const freeShotChance = saverStacks > 0 ? 0.12 : 0;
     if (Math.random() >= freeShotChance) {
       st.mag = curMag - 1;
     }
@@ -1333,11 +1463,11 @@ export class RaidEngine {
     const apStacks = this.perkCount('perk_ap_rounds');
     const berserkStacks = this.perkCount('perk_berserker');
     const missingHpRatio = Math.max(0, 1 - this.hp / Math.max(1, this.maxHp));
-    const dmgMult = (1 + hollowStacks * 0.16) * (1 + berserkStacks * 0.45 * missingHpRatio);
-    const effRange = eff.rangePx * (1 + apStacks * 0.18);
-    const effSpread = eff.spreadDeg * Math.pow(0.88, rapidStacks);
+    const dmgMult = (1 + hollowStacks * 0.08) * (1 + berserkStacks * 0.22 * missingHpRatio);
+    const effRange = eff.rangePx * (1 + apStacks * 0.1);
+    const effSpread = eff.spreadDeg * Math.pow(0.93, rapidStacks);
 
-    this.fireCooldown = Math.max(0.055, eff.fireRate * Math.pow(0.86, rapidStacks));
+    this.fireCooldown = Math.max(0.055, eff.fireRate * Math.pow(0.92, rapidStacks));
     this.muzzleFlashTimer = 0.055;
     this.camShake = Math.min(
       7.5,
@@ -2218,13 +2348,13 @@ export class RaidEngine {
         const baseDmg = a.kind === 'vortex' ? 34 : a.kind === 'electro' ? 32 : 30;
         const anomDmg = Math.max(
           5,
-          Math.round(baseDmg * (1 - Math.min(0.84, resist)) * (perkAttune > 0 ? 0.5 : 1))
+          Math.round(baseDmg * (1 - Math.min(0.84, resist)) * (perkAttune > 0 ? 0.75 : 1))
         );
 
         if (a.kind === 'electro') {
-          this.radiation = Math.min(100, this.radiation + Math.round(16 * (1 - res.rad) * Math.pow(0.55, perkAttune)));
+          this.radiation = Math.min(100, this.radiation + Math.round(16 * (1 - res.rad) * Math.pow(0.75, perkAttune)));
         } else if (a.kind === 'acid') {
-          this.radiation = Math.min(100, this.radiation + Math.round(10 * (1 - res.rad) * Math.pow(0.55, perkAttune)));
+          this.radiation = Math.min(100, this.radiation + Math.round(10 * (1 - res.rad) * Math.pow(0.75, perkAttune)));
           if (Math.random() >= res.poison) {
             this.poisonTimer = Math.max(this.poisonTimer, 9.0);
             this.pushToast('☠️ 触碰强酸异象导致【化学中毒】！按 [3] 或 [6] 解毒！');
@@ -2309,8 +2439,8 @@ export class RaidEngine {
         this.spawnBurst(obj.x, obj.y, '#ffe66d', 16);
         this.alertEnemiesBySound(obj.x, obj.y, 520);
         const demoStacks = this.perkCount('perk_demo_expert');
-        const blastR = 145 * (1 + demoStacks * 0.3);
-        const blastDmg = 210 * (1 + demoStacks * 0.4);
+        const blastR = 145 * (1 + demoStacks * 0.15);
+        const blastDmg = 210 * (1 + demoStacks * 0.2);
         for (const e of [...this.enemies]) {
           const d = Math.hypot(e.x - obj.x, e.y - obj.y);
           if (d < blastR) {
@@ -2391,23 +2521,23 @@ export class RaidEngine {
             }
 
             // 3. Roguelike Crit (Hollow Point), Frost Slow & Explosive Tip AoE!
-            const critChance = this.perkCount('perk_hollow_point') * 0.12;
+            const critChance = this.perkCount('perk_hollow_point') * 0.07;
             const isCrit = critChance > 0 && Math.random() < critChance;
             const finalDmg = Math.max(
               2,
-              Math.round(b.damage * distMult * penMult * (isCrit ? 1.65 : 1.0))
+              Math.round(b.damage * distMult * penMult * (isCrit ? 1.4 : 1.0))
             );
             if (this.perkCount('perk_frost_ammo') > 0) {
-              e.slowTimer = Math.max(e.slowTimer, 2.4);
+              e.slowTimer = Math.max(e.slowTimer, 1.5);
             }
 
             const expStacks = this.perkCount('perk_explosive_tip');
-            const expChance = expStacks >= 2 ? 0.42 : expStacks === 1 ? 0.24 : 0;
+            const expChance = expStacks > 0 ? 0.12 : 0;
             if (expChance > 0 && Math.random() < expChance) {
-              this.spawnBurst(b.x, b.y, '#ff9c38', 11);
-              const splashDmg = Math.max(6, Math.round(finalDmg * 0.48));
+              this.spawnBurst(b.x, b.y, '#ff9c38', 9);
+              const splashDmg = Math.max(4, Math.round(finalDmg * 0.28));
               for (const other of [...this.enemies]) {
-                if (other.id !== e.id && Math.hypot(other.x - b.x, other.y - b.y) <= 78) {
+                if (other.id !== e.id && Math.hypot(other.x - b.x, other.y - b.y) <= 55) {
                   this.damageEnemy(other, splashDmg, true);
                   this.spawnFloatingPopup(other.x, other.y - 14, `-${splashDmg} 💥`, '#ff9c38');
                 }
@@ -2494,19 +2624,15 @@ export class RaidEngine {
       this.save.totalKills += 1;
       const vampStacks = this.perkCount('perk_vampire');
       if (vampStacks > 0) {
-        const healAmt = vampStacks * 8;
+        const healAmt = vampStacks * 4;
         this.hp = Math.min(this.maxHp, this.hp + healAmt);
-        this.spawnFloatingPopup(this.px, this.py - 26, `+${healAmt} 🩸吸血`, '#6bff95');
-        if (this.bleeding && Math.random() < 0.5) {
-          this.bleeding = false;
-          this.pushToast('🩸 噬血细胞生效：已自动凝血止血！');
-        }
+        this.spawnFloatingPopup(this.px, this.py - 26, `+${healAmt} 💉回血`, '#6bff95');
       }
 
       if (e.kind === 'bandit') {
         this.killsBandits += 1;
         this.incrementQuestProgress('kill_bandits', 1);
-        this.addPerkCharge(28);
+        this.addPerkCharge(20);
       } else if (isBoss) {
         this.killsBoss += 1;
         if (e.kind === 'boss_warlord') {
@@ -2516,12 +2642,12 @@ export class RaidEngine {
           this.killsZombies += 1;
           this.incrementQuestProgress('kill_zombies', 1);
         }
-        this.addPerkCharge(100);
+        this.addPerkCharge(75);
         this.pushToast(`🏆 击毙禁区首领【${this.zone?.bossNameCn}】！快搜刮首领遗物箱！`);
       } else {
         this.killsZombies += 1;
         this.incrementQuestProgress('kill_zombies', 1);
-        this.addPerkCharge(e.kind === 'armored_zombie' ? 24 : 18);
+        this.addPerkCharge(e.kind === 'armored_zombie' ? 16 : 12);
       }
     }
 
@@ -2627,7 +2753,7 @@ export class RaidEngine {
       if (e.alertTimer > 0) e.alertTimer -= dt;
       if (e.slowTimer > 0) e.slowTimer = Math.max(0, e.slowTimer - dt);
 
-      const slowMult = e.slowTimer > 0 ? 0.58 : 1.0;
+      const slowMult = e.slowTimer > 0 ? 0.78 : 1.0;
       const isRangedEnemy = e.kind === 'bandit' || e.kind === 'boss_warlord';
 
       const distToPlayer = Math.hypot(this.px - e.x, e.y - this.py);
@@ -2964,7 +3090,7 @@ export class RaidEngine {
     let netLootedValue = Math.max(0, endValue - this.startLootValue);
     const bountyStacks = this.perkCount('perk_smuggler_bounty');
     if (bountyStacks > 0 && netLootedValue > 0) {
-      const bonusRubles = Math.round(netLootedValue * 0.25 * bountyStacks);
+      const bonusRubles = Math.round(netLootedValue * 0.1 * bountyStacks);
       this.save.rubles += bonusRubles;
       netLootedValue += bonusRubles;
     }
@@ -3294,9 +3420,9 @@ export class RaidEngine {
     const activeEff = wStack ? computeWeaponStats(wStack) : null;
     const eagleStacks = this.perkCount('perk_eagle_eye');
     const eventVisionDelta = this.activeEvent?.visionDeltaPx ?? 0;
-    const visionBonus = (activeEff?.visionBonusPx ?? 0) + eagleStacks * 110 + eventVisionDelta;
+    const visionBonus = (activeEff?.visionBonusPx ?? 0) + eagleStacks * 65 + eventVisionDelta;
     const coneMaxDist = Math.max(300, Math.round(490 + visionBonus));
-    const closeSenseDist = 135 + eagleStacks * 35;
+    const closeSenseDist = 135 + eagleStacks * 20;
 
     // 6. Enemies (visible inside vision cone / close sense, OR when actively aiming/firing gunfire at the player!)
     for (const e of this.enemies) {
@@ -3582,8 +3708,8 @@ export class RaidEngine {
       ctx.restore();
     }
 
-    // 13. Scanner Lv.2 (Artifact pulse) / Lv.3+ (Iron Safe pulse) OR Roguelike Eagle Eye!
-    const effectiveScanLv = Math.max(this.save.hideout.scannerLv, eagleStacks > 0 ? 3 : 0);
+    // 13. Scanner Lv.2 (Artifact pulse) / Lv.3+ (Iron Safe pulse); Eagle Eye grants Lv.2 Artifact sense only
+    const effectiveScanLv = Math.max(this.save.hideout.scannerLv, eagleStacks > 0 ? 2 : 0);
     if (effectiveScanLv >= 2) {
       for (const c of this.map.containers) {
         const showArt = c.kind === 'artifact_pod' && effectiveScanLv >= 2;
@@ -3914,8 +4040,8 @@ export class RaidEngine {
       }
     }
 
-    // Scanner Lv.4 OR Roguelike Eagle Eye shows unopened Iron Safes on PDA minimap!
-    if (this.save.hideout.scannerLv >= 4 || this.perkCount('perk_eagle_eye') > 0) {
+    // Scanner Lv.4 shows unopened Iron Safes on PDA minimap!
+    if (this.save.hideout.scannerLv >= 4) {
       for (const c of this.map.containers) {
         if (c.kind === 'iron_safe' && c.items.length > 0) {
           ctx.fillStyle = '#ff5c66';
