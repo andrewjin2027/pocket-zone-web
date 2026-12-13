@@ -1800,15 +1800,59 @@ export class RaidEngine {
     radius: number,
     isPlayer: boolean
   ): { x: number; y: number } {
-    let nx = cx + dx;
+    const r = isPlayer ? Math.min(radius, 11) : radius;
+    let nx = cx;
     let ny = cy;
-    if (this.collidesWorld(nx, ny, radius, isPlayer)) {
-      nx = cx;
+
+    // 1. Auto-open any closed door the player is bumping into FIRST (before testing wall collisions!)
+    if (isPlayer) {
+      this.autoOpenBumpedDoors(cx + dx, cy + dy, r + 2);
     }
-    ny = cy + dy;
-    if (this.collidesWorld(nx, ny, radius, isPlayer)) {
-      ny = cy;
+
+    // 2. Smoothly push out if entity is somehow already clipping a solid corner
+    const unstuck = this.resolveSolidOverlap(nx, ny, r);
+    nx = unstuck.x;
+    ny = unstuck.y;
+
+    // 3. Move along X with smooth doorway corner-slide assist
+    if (dx !== 0) {
+      if (!this.collidesWorld(nx + dx, ny, r)) {
+        nx += dx;
+      } else if (isPlayer && Math.abs(dy) < 0.01) {
+        // Gentle vertical corner funneling into horizontal doorways
+        const nudge = Math.min(Math.abs(dx) * 0.85, 2.8);
+        const upClear = !this.collidesWorld(nx + dx, ny - 14, r);
+        const downClear = !this.collidesWorld(nx + dx, ny + 14, r);
+        if (upClear && !downClear && !this.collidesWorld(nx, ny - nudge, r)) {
+          ny -= nudge;
+        } else if (downClear && !upClear && !this.collidesWorld(nx, ny + nudge, r)) {
+          ny += nudge;
+        }
+      }
     }
+
+    // 4. Move along Y with smooth doorway corner-slide assist
+    if (dy !== 0) {
+      if (!this.collidesWorld(nx, ny + dy, r)) {
+        ny += dy;
+      } else if (isPlayer && Math.abs(dx) < 0.01) {
+        // Gentle horizontal corner funneling into vertical doorways
+        const nudge = Math.min(Math.abs(dy) * 0.85, 2.8);
+        const leftClear = !this.collidesWorld(nx - 14, ny + dy, r);
+        const rightClear = !this.collidesWorld(nx + 14, ny + dy, r);
+        if (leftClear && !rightClear && !this.collidesWorld(nx - nudge, ny, r)) {
+          nx -= nudge;
+        } else if (rightClear && !leftClear && !this.collidesWorld(nx + nudge, ny, r)) {
+          nx += nudge;
+        }
+      }
+    }
+
+    // 5. Final safety penetration push-out so entity never remains stuck in any tile edge
+    const finalPos = this.resolveSolidOverlap(nx, ny, r);
+    nx = finalPos.x;
+    ny = finalPos.y;
+
     if (isPlayer) {
       this.px = nx;
       this.py = ny;
@@ -1816,7 +1860,78 @@ export class RaidEngine {
     return { x: nx, y: ny };
   }
 
-  private collidesWorld(wx: number, wy: number, r: number, autoBumpDoor = false): boolean {
+  private autoOpenBumpedDoors(wx: number, wy: number, r: number): void {
+    if (!this.map) return;
+    const minTx = Math.floor((wx - r) / TILE_SIZE);
+    const maxTx = Math.floor((wx + r) / TILE_SIZE);
+    const minTy = Math.floor((wy - r) / TILE_SIZE);
+    const maxTy = Math.floor((wy + r) / TILE_SIZE);
+    for (let ty = minTy; ty <= maxTy; ty++) {
+      for (let tx = minTx; tx <= maxTx; tx++) {
+        if (this.map.tiles[ty]?.[tx] === 'door_closed') {
+          const closestX = Math.max(tx * TILE_SIZE, Math.min(wx, (tx + 1) * TILE_SIZE));
+          const closestY = Math.max(ty * TILE_SIZE, Math.min(wy, (ty + 1) * TILE_SIZE));
+          const ddx = wx - closestX;
+          const ddy = wy - closestY;
+          if (ddx * ddx + ddy * ddy < r * r) {
+            this.toggleDoorTile(tx, ty);
+          }
+        }
+      }
+    }
+  }
+
+  private resolveSolidOverlap(wx: number, wy: number, r: number): { x: number; y: number } {
+    if (!this.map) return { x: wx, y: wy };
+    let x = wx;
+    let y = wy;
+    for (let iter = 0; iter < 3; iter++) {
+      let pushed = false;
+      const minTx = Math.floor((x - r) / TILE_SIZE);
+      const maxTx = Math.floor((x + r) / TILE_SIZE);
+      const minTy = Math.floor((y - r) / TILE_SIZE);
+      const maxTy = Math.floor((y + r) / TILE_SIZE);
+      for (let ty = minTy; ty <= maxTy; ty++) {
+        for (let tx = minTx; tx <= maxTx; tx++) {
+          const t = this.map.tiles[ty]?.[tx];
+          if (t && isTileWalkable(t)) continue;
+          const left = tx * TILE_SIZE;
+          const right = left + TILE_SIZE;
+          const top = ty * TILE_SIZE;
+          const bottom = top + TILE_SIZE;
+          const closestX = Math.max(left, Math.min(x, right));
+          const closestY = Math.max(top, Math.min(y, bottom));
+          const ddx = x - closestX;
+          const ddy = y - closestY;
+          const distSq = ddx * ddx + ddy * ddy;
+          if (distSq < r * r - 0.01) {
+            if (distSq > 0.0001) {
+              const dist = Math.sqrt(distSq);
+              const push = r - dist + 0.05;
+              x += (ddx / dist) * push;
+              y += (ddy / dist) * push;
+            } else {
+              // Center somehow inside tile: push out along nearest tile face
+              const toL = Math.abs(x - left);
+              const toR = Math.abs(right - x);
+              const toT = Math.abs(y - top);
+              const toB = Math.abs(bottom - y);
+              const m = Math.min(toL, toR, toT, toB);
+              if (m === toL) x = left - r - 0.05;
+              else if (m === toR) x = right + r + 0.05;
+              else if (m === toT) y = top - r - 0.05;
+              else y = bottom + r + 0.05;
+            }
+            pushed = true;
+          }
+        }
+      }
+      if (!pushed) break;
+    }
+    return { x, y };
+  }
+
+  private collidesWorld(wx: number, wy: number, r: number): boolean {
     if (!this.map) return true;
     const minTx = Math.floor((wx - r) / TILE_SIZE);
     const maxTx = Math.floor((wx + r) / TILE_SIZE);
@@ -1827,13 +1942,15 @@ export class RaidEngine {
       for (let tx = minTx; tx <= maxTx; tx++) {
         if (tx < 0 || ty < 0 || tx >= this.map.width || ty >= this.map.height) return true;
         const t = this.map.tiles[ty][tx];
-        if (t === 'door_closed' && autoBumpDoor) {
-          // Smooth mobile-friendly door push: walking directly into a door swings it open!
-          this.toggleDoorTile(tx, ty);
-          return false;
-        }
         if (!isTileWalkable(t)) {
-          return true;
+          // True Circle-vs-Tile-AABB collision (never snags on corners or freezes lateral movement!)
+          const closestX = Math.max(tx * TILE_SIZE, Math.min(wx, (tx + 1) * TILE_SIZE));
+          const closestY = Math.max(ty * TILE_SIZE, Math.min(wy, (ty + 1) * TILE_SIZE));
+          const ddx = wx - closestX;
+          const ddy = wy - closestY;
+          if (ddx * ddx + ddy * ddy < r * r - 0.01) {
+            return true;
+          }
         }
       }
     }
