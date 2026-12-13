@@ -21,12 +21,14 @@ import {
   ensureGridLayout,
   getBackpackGridDims,
   getCombinedArtifactBonuses,
+  getContainerGridDims,
   getCurrentCarryWeightKg,
   getItemGridSize,
   getMaxCarryWeightKg,
   getMaxPlayerHp,
   getSafeBoxGridDims,
   getStackValueRubles,
+  layoutContainerGridRandomly,
   moveItemInSpatialGrid,
   persistSave,
   rotateItemInSpatialGrid,
@@ -585,22 +587,43 @@ export class RaidEngine {
   }
 
   /**
-   * Moves an item within or across SafeBox <-> Backpack spatial 2D grids at exact (gx, gy)!
+   * Moves an item within or across Container <-> SafeBox <-> Backpack spatial 2D grids at exact (gx, gy)!
    */
   public moveGridItem(
-    from: 'safebox' | 'backpack',
+    from: 'container' | 'safebox' | 'backpack',
     uid: string,
-    to: 'safebox' | 'backpack',
+    to: 'container' | 'safebox' | 'backpack',
     gx: number,
     gy: number,
     rotated?: boolean
   ): boolean {
-    const srcList = from === 'safebox' ? this.save.safeBoxItems : this.save.backpackItems;
-    const dstList = to === 'safebox' ? this.save.safeBoxItems : this.save.backpackItems;
-    const dstDims = to === 'safebox' ? getSafeBoxGridDims(this.save) : getBackpackGridDims(this.save);
+    if (from === 'container' && to !== 'container') {
+      return this.lootContainerItemToCell(uid, to, gx, gy, Boolean(rotated));
+    }
+    const getZoneInfo = (z: 'container' | 'safebox' | 'backpack') => {
+      if (z === 'container') {
+        if (!this.openContainer) return null;
+        return { list: this.openContainer.items, dims: getContainerGridDims(this.openContainer.kind) };
+      }
+      return z === 'safebox'
+        ? { list: this.save.safeBoxItems, dims: getSafeBoxGridDims(this.save) }
+        : { list: this.save.backpackItems, dims: getBackpackGridDims(this.save) };
+    };
+
+    const srcInfo = getZoneInfo(from);
+    const dstInfo = getZoneInfo(to);
+    if (!srcInfo || !dstInfo) return false;
+    const srcList = srcInfo.list;
+    const dstList = dstInfo.list;
+    const dstDims = dstInfo.dims;
     ensureGridLayout(dstList, dstDims.cols, dstDims.rows);
 
     if (from === to) {
+      const targetItem = srcList.find((i) => i.uid === uid);
+      if (from === 'container' && targetItem && !targetItem.inspected) {
+        this.sound.playError();
+        return false;
+      }
       const ok = moveItemInSpatialGrid(srcList, dstDims.cols, dstDims.rows, uid, gx, gy, rotated);
       if (ok) {
         this.sound.playUiClick();
@@ -633,12 +656,23 @@ export class RaidEngine {
     item.gridX = gx;
     item.gridY = gy;
     item.rotated = rot;
+    item.inspected = true;
     dstList.push(item);
     this.sound.playPickup(false);
     return true;
   }
 
-  public rotateGridItem(zone: 'safebox' | 'backpack', uid: string): boolean {
+  public rotateGridItem(zone: 'container' | 'safebox' | 'backpack', uid: string): boolean {
+    if (zone === 'container') {
+      if (!this.openContainer) return false;
+      const st = this.openContainer.items.find((i) => i.uid === uid);
+      if (!st || !st.inspected) return false;
+      const dims = getContainerGridDims(this.openContainer.kind);
+      const ok = rotateItemInSpatialGrid(this.openContainer.items, dims.cols, dims.rows, uid);
+      if (ok) this.sound.playUiClick();
+      else this.sound.playError();
+      return ok;
+    }
     const list = zone === 'safebox' ? this.save.safeBoxItems : this.save.backpackItems;
     const dims = zone === 'safebox' ? getSafeBoxGridDims(this.save) : getBackpackGridDims(this.save);
     const ok = rotateItemInSpatialGrid(list, dims.cols, dims.rows, uid);
@@ -709,7 +743,19 @@ export class RaidEngine {
     if (idx === -1) return;
     const [removed] = list.splice(idx, 1);
     if (this.openContainer) {
-      this.openContainer.items.push({ ...removed, inspected: true });
+      const cDims = getContainerGridDims(this.openContainer.kind);
+      const dropCopy = { ...removed, inspected: true, gridX: undefined, gridY: undefined };
+      if (!tryStoreInSpatialGrid(this.openContainer.items, cDims.cols, cDims.rows, dropCopy) && this.map) {
+        this.map.containers.push({
+          id: `drop_${Date.now()}`,
+          kind: 'corpse_bag',
+          nameCn: '丢弃的物资袋',
+          x: this.px + 14,
+          y: this.py + 14,
+          items: [{ ...removed, inspected: true, gridX: 0, gridY: 0 }],
+          openedOnce: true
+        });
+      }
     } else if (this.map) {
       this.map.containers.push({
         id: `drop_${Date.now()}`,
@@ -717,7 +763,7 @@ export class RaidEngine {
         nameCn: '丢弃的物资袋',
         x: this.px + 14,
         y: this.py + 14,
-        items: [{ ...removed, inspected: true }],
+        items: [{ ...removed, inspected: true, gridX: 0, gridY: 0 }],
         openedOnce: true
       });
     }
@@ -1193,6 +1239,8 @@ export class RaidEngine {
         }
         this.openContainer = cont;
         this.openContainer.openedOnce = true;
+        const cDims = getContainerGridDims(cont.kind);
+        layoutContainerGridRandomly(cont.items, cDims.cols, cDims.rows);
         this.searchProgressTimer = 0;
         this.bagOpen = false;
         this.bigMapOpen = false;

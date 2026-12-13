@@ -1,5 +1,5 @@
 import { ITEMS } from '../data/items';
-import { ItemStack, PlayerSave } from '../types/game';
+import { ContainerKind, ItemStack, PlayerSave } from '../types/game';
 
 export interface GridDims {
   cols: number;
@@ -116,6 +116,97 @@ export function getBackpackGridDims(save: PlayerSave): GridDims {
   if (bpId === 'hunter_pack') return { cols: 5, rows: 4 }; // 20 cells
   if (bpId === 'sling_bag') return { cols: 5, rows: 3 }; // 15 cells
   return { cols: 4, rows: 3 }; // 12 cells base
+}
+
+/**
+ * 2D Spatial Grid dimensions for every Raid Loot Container!
+ * Unsearched mystery silhouettes & revealed items occupy their real w×h cells inside this grid.
+ */
+export function getContainerGridDims(kind: ContainerKind): GridDims {
+  switch (kind) {
+    case 'iron_safe':
+      return { cols: 5, rows: 4 }; // 20格保险箱（可容纳外骨骼/机枪/黑匣子绝密连出）
+    case 'military_box':
+      return { cols: 6, rows: 4 }; // 24格军火箱（可装4×2长枪/机枪）
+    case 'corpse_bag':
+      return { cols: 5, rows: 4 }; // 20格强盗/潜行者背包
+    case 'med_cabinet':
+      return { cols: 4, rows: 3 }; // 12格医疗急救柜
+    case 'artifact_pod':
+      return { cols: 3, rows: 2 }; // 6格异象神器核
+    case 'wood_crate':
+    default:
+      return { cols: 4, rows: 3 }; // 12格废土物资箱
+  }
+}
+
+/**
+ * Lays out loot container items onto non-overlapping cells inside `cols × rows`
+ * with slight natural scatter (so items sit organically across the crate's cells instead of clumping at 0,0).
+ */
+export function layoutContainerGridRandomly(list: ItemStack[], cols: number, rows: number): void {
+  const placed: ItemStack[] = [];
+  const needsPlacement: ItemStack[] = [];
+
+  for (const st of list) {
+    if (st.gridX !== undefined && st.gridY !== undefined) {
+      const { w, h } = getItemGridSize(st.itemId, st.rotated);
+      if (canPlaceInGrid(placed, cols, rows, st.gridX, st.gridY, w, h)) {
+        placed.push(st);
+        continue;
+      }
+    }
+    needsPlacement.push(st);
+  }
+
+  // Place larger items first so big rifles/blackboxes never get boxed out!
+  needsPlacement.sort((a, b) => {
+    const sa = getItemBaseGridSize(a.itemId);
+    const sb = getItemBaseGridSize(b.itemId);
+    return sb.w * sb.h - sa.w * sa.h;
+  });
+
+  for (const st of needsPlacement) {
+    const base = getItemBaseGridSize(st.itemId);
+    let placedOk = false;
+
+    // Try 24 natural scattered positions inside the container grid first
+    for (let attempt = 0; attempt < 24; attempt++) {
+      const rot = base.w !== base.h && base.w <= rows && base.h <= cols ? Math.random() < 0.25 : false;
+      const w = rot ? base.h : base.w;
+      const h = rot ? base.w : base.h;
+      if (w > cols || h > rows) continue;
+      const rx = Math.floor(Math.random() * (cols - w + 1));
+      const ry = Math.floor(Math.random() * (rows - h + 1));
+      if (canPlaceInGrid(placed, cols, rows, rx, ry, w, h)) {
+        st.gridX = rx;
+        st.gridY = ry;
+        st.rotated = rot;
+        placed.push(st);
+        placedOk = true;
+        break;
+      }
+    }
+
+    if (!placedOk) {
+      const spot = findFreeGridSpot(placed, cols, rows, st.itemId);
+      if (spot) {
+        st.gridX = spot.x;
+        st.gridY = spot.y;
+        st.rotated = spot.rotated;
+        placed.push(st);
+      } else {
+        // Fragmentation prevented fitting an item -> cleanly tight-pack the whole container with zero overlap!
+        for (const it of list) {
+          it.gridX = undefined;
+          it.gridY = undefined;
+          it.rotated = false;
+        }
+        autoPackSpatialGrid(list, cols, rows);
+        return;
+      }
+    }
+  }
 }
 
 export function buildOccupancyMatrix(

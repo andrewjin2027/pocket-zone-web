@@ -6,9 +6,11 @@ import {
   ensureGridLayout,
   findFreeGridSpot,
   getBackpackGridDims,
+  getContainerGridDims,
   getItemBaseGridSize,
   getItemGridSize,
   getSafeBoxGridDims,
+  layoutContainerGridRandomly,
   moveItemInSpatialGrid,
   rotateItemInSpatialGrid
 } from './SpatialGrid';
@@ -21,9 +23,11 @@ export {
   ensureGridLayout,
   findFreeGridSpot,
   getBackpackGridDims,
+  getContainerGridDims,
   getItemBaseGridSize,
   getItemGridSize,
   getSafeBoxGridDims,
+  layoutContainerGridRandomly,
   moveItemInSpatialGrid,
   rotateItemInSpatialGrid
 };
