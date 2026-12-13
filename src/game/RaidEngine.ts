@@ -2550,11 +2550,11 @@ export class RaidEngine {
       if (e.groanTimer <= 0) {
         e.groanTimer = 3.5 + Math.random() * 5.0;
         if (distToPlayer < 430) {
-          if (e.kind !== 'bandit') {
+          if (!isRangedEnemy) {
             this.sound.playZombieGroan(Math.max(0.2, 1 - distToPlayer / 450));
           }
           if (!seesPlayer) {
-            this.addSoundBlip(e.x, e.y, e.kind === 'bandit' ? '#ffd24c' : '#ff5c66');
+            this.addSoundBlip(e.x, e.y, isRangedEnemy ? '#ffd24c' : '#ff5c66');
           }
         }
       }
@@ -2650,9 +2650,10 @@ export class RaidEngine {
       } else {
         e.aimWindupTimer = 0;
         e.burstLeft = 0;
-        // Melee chase (Zombies, Mutant Hounds, Boss Butcher) or advancing toward last heard gunshot
+        // Melee chase (Zombies, Mutant Hounds, Boss Butcher) or ranged enemies repositioning toward last heard sound
         const activeSpd = (hasActiveTarget ? e.speed : e.speed * 0.38) * slowMult;
-        if (d > e.attackRange * 0.8) {
+        const stopDist = isRangedEnemy ? 70 : e.attackRange * 0.8;
+        if (d > stopDist) {
           const step = activeSpd * dt;
           const prevX = e.x;
           const prevY = e.y;
@@ -2672,7 +2673,7 @@ export class RaidEngine {
             );
             e.x = alt.x;
             e.y = alt.y;
-            // Zombies banging on a closed door eventually bash it open!
+            // Enemies banging on a closed door eventually bash it open!
             const ftx = Math.floor((prevX + (dx / d) * 22) / TILE_SIZE);
             const fty = Math.floor((prevY + (dy / d) * 22) / TILE_SIZE);
             if (this.map?.tiles[fty]?.[ftx] === 'door_closed' && Math.random() < 0.04) {
@@ -2682,8 +2683,13 @@ export class RaidEngine {
           e.walkPhase += dt * (activeSpd * 0.12);
         }
 
-        // Melee strike against Player!
-        if (distToPlayer <= e.attackRange + 5 && e.attackCooldown <= 0) {
+        // Strict Melee strike against Player: ONLY true melee enemies, within real melee reach AND unobstructed line of sight!
+        if (
+          !isRangedEnemy &&
+          distToPlayer <= e.attackRange + 5 &&
+          e.attackCooldown <= 0 &&
+          this.hasLineOfSight(e.x, e.y, this.px, this.py)
+        ) {
           e.attackCooldown = e.kind === 'fast_hound' ? 0.85 : 1.1;
           const causesBleed = e.kind === 'fast_hound' ? Math.random() < 0.45 : Math.random() < 0.22;
           const deathLabel =
