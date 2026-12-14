@@ -383,7 +383,7 @@ export class GameUI {
       <div class="raid-layout">
         <div class="zone-cards">
           <div class="roguelike-intro-banner">
-            <strong>🎲 超巨型全随机禁区（低阶 2× · 中阶 4× · 高阶 9× 面积！最高 312×312）</strong>
+            <strong>🎲 超巨型全随机禁区（低阶 128/192 · 中阶 256×256 · 高阶 320×320！）</strong>
             <span>每局随机出生角 + 多干道/河道断桥/多房间建筑群 + 中段战术撤离点 + 6 种随机事件 + 局内肉鸽三选一！</span>
           </div>
           ${RAID_ZONES.map((z) => {
