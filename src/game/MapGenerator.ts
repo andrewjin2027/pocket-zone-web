@@ -1,5 +1,12 @@
 import { TILE_SIZE } from '../assets/PixelSprites';
 import { canAttachMod, computeWeaponStats, createItemStack } from '../core/SaveManager';
+import {
+  DistrictRole,
+  MapDistrictRect,
+  ZONE_DISTRICT_BLUEPRINTS,
+  buildMapDistricts,
+  getDistrictAtTile
+} from '../data/districts';
 import { ITEMS } from '../data/items';
 import {
   AnomalyKind,
@@ -46,6 +53,7 @@ export interface GeneratedRaidMap {
   playerStart: { x: number; y: number };
   archetypeNameCn: string;
   poiLabels: MapPoiLabel[];
+  districts: MapDistrictRect[];
 }
 
 function pickWeighted<T>(entries: Array<{ item: T; weight: number }>): T {
@@ -832,7 +840,18 @@ export function generateRaidMap(zone: RaidZoneConfig, eventMod?: RaidEventModifi
     clearPad(Math.floor(ext.x / TILE_SIZE), Math.floor(ext.y / TILE_SIZE), 3);
   }
 
-  // 4. Dynamic Procedural Building Placement (11 to 18 buildings, with multi-room interiors!)
+  // 4. Functional District Blueprints (Fixed Macro Roles + Local Procedural Randomness!)
+  const districts = buildMapDistricts(zone.id, S);
+  const districtBlueprints = ZONE_DISTRICT_BLUEPRINTS[zone.id];
+  const blueprintBySlot = new Map(districtBlueprints.map((bp) => [bp.slot, bp]));
+  const districtNameCursors: Record<string, number> = {};
+  const districtShuffledNames: Record<string, string[]> = {};
+  for (const bp of districtBlueprints) {
+    districtNameCursors[bp.slot] = 0;
+    districtShuffledNames[bp.slot] = [...bp.buildingNames].sort(() => Math.random() - 0.5);
+  }
+  const coreDistrict = districts.find((d) => d.slot === 'core') ?? districts[0];
+
   const rooms: BuildingRoom[] = [];
   const containers: LootContainer[] = [];
   const poiLabels: MapPoiLabel[] = [];
@@ -842,7 +861,6 @@ export function generateRaidMap(zone: RaidZoneConfig, eventMod?: RaidEventModifi
   let containerSeq = 1;
 
   const pool = THEME_BUILDING_POOLS[zone.theme];
-  const shuffledNames = [...pool.names].sort(() => Math.random() - 0.5);
   const totalLootMult = zone.lootMultiplier * (eventMod?.lootMultBonus ?? 1);
   // Low-tier maps (safeCount === 0) stay strictly safe-free for learning mechanics, even during convoy/blood-moon events!
   const targetSafes = zone.safeCount > 0 ? zone.safeCount + (eventMod?.extraSafes ?? 0) : 0;
@@ -882,7 +900,8 @@ export function generateRaidMap(zone: RaidZoneConfig, eventMod?: RaidEventModifi
     bh: number,
     nameCn: string,
     highValue: boolean,
-    concrete: boolean
+    concrete: boolean,
+    districtRole: DistrictRole
   ) => {
     const roomId = rooms.length;
     const wallKind: TileKind = concrete || zone.theme === 'laboratory' || zone.theme === 'sarcophagus'
@@ -1014,18 +1033,45 @@ export function generateRaidMap(zone: RaidZoneConfig, eventMod?: RaidEventModifi
     }
     validFloorSpots.sort(() => Math.random() - 0.5);
 
-    const canHaveSafe = highValue && placedSafes < targetSafes;
+    const canHaveSafe =
+      highValue &&
+      placedSafes < targetSafes &&
+      (districtRole === 'core' || districtRole === 'military' || districtRole === 'hazard');
     if (canHaveSafe) placedSafes += 1;
 
+    // District-driven functional loot specialization!
     const boxKinds: ContainerKind[] = canHaveSafe
       ? ['iron_safe', 'military_box', 'med_cabinet']
-      : highValue
-        ? ['military_box', 'military_box', 'wood_crate']
-        : nameCn.includes('医') || nameCn.includes('急救') || nameCn.includes('药')
-          ? ['med_cabinet', 'wood_crate']
-          : Math.random() < 0.55
-            ? ['military_box', 'wood_crate']
-            : ['wood_crate', 'wood_crate'];
+      : districtRole === 'medical'
+        ? Math.random() < 0.6
+          ? ['med_cabinet', 'med_cabinet']
+          : ['med_cabinet', 'wood_crate']
+        : districtRole === 'military'
+          ? Math.random() < 0.65
+            ? ['military_box', 'military_box']
+            : ['military_box', 'wood_crate']
+          : districtRole === 'hazard'
+            ? ['military_box', 'med_cabinet']
+            : districtRole === 'core'
+              ? ['military_box', 'military_box', 'med_cabinet']
+              : districtRole === 'industrial'
+                ? Math.random() < 0.55
+                  ? ['military_box', 'wood_crate']
+                  : ['wood_crate', 'wood_crate']
+                : Math.random() < 0.35
+                  ? ['wood_crate', 'med_cabinet']
+                  : ['wood_crate', 'wood_crate'];
+
+    const roleLootMult =
+      districtRole === 'core'
+        ? 1.32
+        : districtRole === 'hazard'
+          ? 1.2
+          : districtRole === 'military'
+            ? 1.12
+            : highValue
+              ? 1.18
+              : 1.0;
 
     const nameMap: Record<ContainerKind, string> = {
       iron_safe: '机密铁皮保险箱',
@@ -1049,22 +1095,22 @@ export function generateRaidMap(zone: RaidZoneConfig, eventMod?: RaidEventModifi
         nameCn: nameMap[cKind],
         x: (spot[0] + 0.5) * TILE_SIZE,
         y: (spot[1] + 0.5) * TILE_SIZE,
-        items: rollContainerLoot(cKind, totalLootMult * (highValue ? 1.3 : 1.0), zone.id),
+        items: rollContainerLoot(cKind, totalLootMult * roleLootMult, zone.id),
         openedOnce: false
       });
     });
   };
 
-  // 4A. Place Core High-Value Boss/Vault Facility near central zone!
+  // 4A. Place Core High-Value Boss/Vault Facility inside the Center Core District!
   let corePlaced = false;
-  for (let tries = 0; tries < 220 && !corePlaced; tries++) {
+  for (let tries = 0; tries < 240 && !corePlaced; tries++) {
     const bw = randInt(11, 13);
     const bh = randInt(9, 10);
-    const bx = Math.floor(S * 0.5) + randInt(-16, 16) - Math.floor(bw * 0.5);
-    const by = Math.floor(S * 0.5) + randInt(-16, 16) - Math.floor(bh * 0.5);
-    if (Math.hypot(bx + bw * 0.5 - startTileX, by + bh * 0.5 - startTileY) < 20) continue;
+    const bx = randInt(coreDistrict.x0 + 2, Math.max(coreDistrict.x0 + 2, coreDistrict.x1 - bw - 2));
+    const by = randInt(coreDistrict.y0 + 2, Math.max(coreDistrict.y0 + 2, coreDistrict.y1 - bh - 2));
+    if (Math.hypot(bx + bw * 0.5 - startTileX, by + bh * 0.5 - startTileY) < 18) continue;
     if (canPlaceBuildingRect(bx, by, bw, bh)) {
-      buildRoomAt(bx, by, bw, bh, pool.core, true, true);
+      buildRoomAt(bx, by, bw, bh, pool.core, true, true, 'core');
       corePlaced = true;
     }
   }
@@ -1076,36 +1122,70 @@ export function generateRaidMap(zone: RaidZoneConfig, eventMod?: RaidEventModifi
       const bx = randInt(8, S - bw - 8);
       const by = randInt(8, S - bh - 8);
       if (canPlaceBuildingRect(bx, by, bw, bh)) {
-        buildRoomAt(bx, by, bw, bh, pool.core, true, true);
+        buildRoomAt(bx, by, bw, bh, pool.core, true, true, 'core');
         corePlaced = true;
       }
     }
   }
 
-  // 4B. Place Remaining Dynamic Procedural Buildings across the map (scales to 18..66 buildings!)
+  // 4B. Place Remaining Buildings with District-Balanced Quotas + Local Procedural Variety!
   const targetBldgs = zone.buildingCount;
-  const maxBldgTries = Math.max(2000, targetBldgs * 140);
-  let nameCursor = 0;
-  for (let tries = 0; tries < maxBldgTries && rooms.length < targetBldgs; tries++) {
-    const isHigh = rooms.length <= targetSafes + 1 || (rooms.length % 5 === 0);
-    const bw = isHigh ? randInt(10, 13) : randInt(7, 11);
-    const bh = isHigh ? randInt(8, 11) : randInt(6, 9);
+  const remainingBldgs = Math.max(0, targetBldgs - rooms.length);
+  const perQuadQuota = Math.floor(remainingBldgs * 0.22);
+  const coreQuota = Math.max(1, remainingBldgs - perQuadQuota * 4);
+  const districtQuotas: Array<{ d: MapDistrictRect; quota: number }> = [
+    { d: coreDistrict, quota: coreQuota },
+    ...districts.filter((d) => d.slot !== 'core').map((d) => ({ d, quota: perQuadQuota }))
+  ];
+
+  const pickNameForDistrict = (d: MapDistrictRect): string => {
+    const list = districtShuffledNames[d.slot];
+    const cur = districtNameCursors[d.slot] ?? 0;
+    districtNameCursors[d.slot] = cur + 1;
+    return list[cur % list.length];
+  };
+
+  for (const { d, quota } of districtQuotas) {
+    const bp = blueprintBySlot.get(d.slot);
+    let placedInDistrict = 0;
+    const triesBudget = Math.max(260, quota * 95);
+    for (let tries = 0; tries < triesBudget && placedInDistrict < quota && rooms.length < targetBldgs; tries++) {
+      const isHigh =
+        (d.role === 'core' && placedInDistrict < 2) ||
+        ((d.role === 'military' || d.role === 'hazard') && placedInDistrict === 0) ||
+        (placedInDistrict > 0 && placedInDistrict % 5 === 0);
+      const bw = isHigh ? randInt(10, 13) : randInt(7, 11);
+      const bh = isHigh ? randInt(8, 11) : randInt(6, 9);
+      const minX = Math.max(5, d.x0 + 1);
+      const maxX = Math.min(S - bw - 6, d.x1 - bw - 1);
+      const minY = Math.max(5, d.y0 + 1);
+      const maxY = Math.min(S - bh - 6, d.y1 - bh - 1);
+      if (maxX <= minX || maxY <= minY) continue;
+      const bx = randInt(minX, maxX);
+      const by = randInt(minY, maxY);
+
+      if (!canPlaceBuildingRect(bx, by, bw, bh)) continue;
+
+      const bName = pickNameForDistrict(d);
+      const concrete = isHigh || Math.random() < (bp?.concretePref ?? 0.5);
+      buildRoomAt(bx, by, bw, bh, bName, isHigh, concrete, d.role);
+      placedInDistrict++;
+    }
+  }
+
+  // Fill any remaining building deficit anywhere valid, inheriting the district at its coordinates!
+  const maxFallbackTries = Math.max(600, (targetBldgs - rooms.length) * 140);
+  for (let tries = 0; tries < maxFallbackTries && rooms.length < targetBldgs; tries++) {
+    const bw = randInt(7, 11);
+    const bh = randInt(6, 9);
     const bx = randInt(5, S - bw - 6);
     const by = randInt(5, S - bh - 6);
-
     if (!canPlaceBuildingRect(bx, by, bw, bh)) continue;
-
-    const bName = shuffledNames[nameCursor % shuffledNames.length];
-    nameCursor++;
-    const concrete =
-      isHigh ||
-      zone.theme === 'urban' ||
-      zone.theme === 'industrial' ||
-      zone.theme === 'laboratory' ||
-      zone.theme === 'sarcophagus' ||
-      Math.random() < 0.35;
-
-    buildRoomAt(bx, by, bw, bh, bName, isHigh, concrete);
+    const d = getDistrictAtTile(districts, bx + Math.floor(bw * 0.5), by + Math.floor(bh * 0.5)) ?? coreDistrict;
+    const bp = blueprintBySlot.get(d.slot);
+    const bName = pickNameForDistrict(d);
+    const concrete = Math.random() < (bp?.concretePref ?? 0.5);
+    buildRoomAt(bx, by, bw, bh, bName, false, concrete, d.role);
   }
 
   // Guarantee minimum Safe count even if lucky RNG placed fewer highValue buildings
@@ -1256,7 +1336,7 @@ export function generateRaidMap(zone: RaidZoneConfig, eventMod?: RaidEventModifi
     sandbagClusters++;
   }
 
-  // 6B. Tactical Special Terrain Zones (scales dramatically from Mid-Tier 256×256 & High-Tier 320×320!)
+  // 6B. District-Driven Tactical Special Terrain Zones (Fixed Macro Biomes + Local Procedural Shapes!)
   // Every special terrain is walkable and never overwrites spawn/extraction pads, doors, roads, bridges, or water.
   const canPaintTerrain = (tx: number, ty: number): boolean => {
     if (tx < 4 || ty < 4 || tx >= S - 4 || ty >= S - 4) return false;
@@ -1271,10 +1351,21 @@ export function generateRaidMap(zone: RaidZoneConfig, eventMod?: RaidEventModifi
     return true;
   };
 
-  const stampOrganicPatch = (kind: TileKind, count: number, minR: number, maxR: number) => {
+  const stampOrganicPatchInRect = (
+    d: MapDistrictRect,
+    kind: TileKind,
+    count: number,
+    minR: number,
+    maxR: number
+  ) => {
+    const minX = Math.max(6, d.x0 + 2);
+    const maxX = Math.min(S - 7, d.x1 - 2);
+    const minY = Math.max(6, d.y0 + 2);
+    const maxY = Math.min(S - 7, d.y1 - 2);
+    if (maxX <= minX || maxY <= minY) return;
     for (let i = 0; i < count; i++) {
-      const cx = randInt(8, S - 9);
-      const cy = randInt(8, S - 9);
+      const cx = randInt(minX, maxX);
+      const cy = randInt(minY, maxY);
       const rx = randInt(minR, maxR);
       const ry = randInt(minR, maxR);
       for (let dy = -ry; dy <= ry; dy++) {
@@ -1283,7 +1374,7 @@ export function generateRaidMap(zone: RaidZoneConfig, eventMod?: RaidEventModifi
           if (norm <= 0.85 + Math.random() * 0.4) {
             const tx = cx + dx;
             const ty = cy + dy;
-            if (canPaintTerrain(tx, ty)) {
+            if (tx >= d.x0 && tx < d.x1 && ty >= d.y0 && ty < d.y1 && canPaintTerrain(tx, ty)) {
               tiles[ty][tx] = kind;
             }
           }
@@ -1292,10 +1383,15 @@ export function generateRaidMap(zone: RaidZoneConfig, eventMod?: RaidEventModifi
     }
   };
 
-  const stampWireStrip = (count: number) => {
+  const stampWireStripInRect = (d: MapDistrictRect, count: number) => {
+    const minX = Math.max(7, d.x0 + 2);
+    const maxX = Math.min(S - 10, d.x1 - 5);
+    const minY = Math.max(7, d.y0 + 2);
+    const maxY = Math.min(S - 10, d.y1 - 5);
+    if (maxX <= minX || maxY <= minY) return;
     for (let i = 0; i < count; i++) {
-      const cx = randInt(10, S - 11);
-      const cy = randInt(10, S - 11);
+      const cx = randInt(minX, maxX);
+      const cy = randInt(minY, maxY);
       const horiz = Math.random() < 0.5;
       const len = randInt(4, 8);
       const thick = Math.random() < 0.35 ? 2 : 1;
@@ -1303,7 +1399,7 @@ export function generateRaidMap(zone: RaidZoneConfig, eventMod?: RaidEventModifi
         for (let w = 0; w < thick; w++) {
           const tx = horiz ? cx + step : cx + w;
           const ty = horiz ? cy + w : cy + step;
-          if (canPaintTerrain(tx, ty)) {
+          if (tx >= d.x0 && tx < d.x1 && ty >= d.y0 && ty < d.y1 && canPaintTerrain(tx, ty)) {
             tiles[ty][tx] = 'barbed_wire';
           }
         }
@@ -1311,40 +1407,15 @@ export function generateRaidMap(zone: RaidZoneConfig, eventMod?: RaidEventModifi
     }
   };
 
-  if (zone.id === 'cordon') {
-    // Low-tier 128×128: gentle stealth bushes to introduce concealment mechanics
-    stampOrganicPatch('tall_grass', 14, 2, 4);
-  } else if (zone.id === 'swamp') {
-    // Low-tier 192×192: marsh reeds & boggy mudflats
-    stampOrganicPatch('tall_grass', 28, 3, 5);
-    stampOrganicPatch('mud', 26, 3, 6);
-  } else if (zone.id === 'depot') {
-    // Mid-tier 256×256: military industrial terrain mix!
-    stampOrganicPatch('tall_grass', 26, 3, 5);
-    stampOrganicPatch('mud', 24, 3, 6);
-    stampOrganicPatch('rubble', 30, 3, 5);
-    stampWireStrip(28);
-    stampOrganicPatch('toxic_sludge', 14, 2, 4);
-  } else if (zone.id === 'pripyat') {
-    // Mid-tier 256×256: ruined urban cityscape!
-    stampOrganicPatch('tall_grass', 30, 3, 5);
-    stampOrganicPatch('rubble', 36, 3, 6);
-    stampWireStrip(26);
-    stampOrganicPatch('rad_hotspot', 14, 2, 4);
-  } else if (zone.id === 'lab_x4') {
-    // High-tier 320×320: deep biochem & nuclear research complex!
-    stampOrganicPatch('rubble', 38, 3, 6);
-    stampWireStrip(34);
-    stampOrganicPatch('toxic_sludge', 32, 3, 5);
-    stampOrganicPatch('rad_hotspot', 30, 3, 5);
-    stampOrganicPatch('mud', 18, 3, 5);
-  } else {
-    // High-tier 320×320 CNPP Sarcophagus: full apocalyptic wasteland!
-    stampOrganicPatch('mud', 26, 3, 6);
-    stampOrganicPatch('rubble', 42, 3, 6);
-    stampWireStrip(38);
-    stampOrganicPatch('toxic_sludge', 24, 3, 5);
-    stampOrganicPatch('rad_hotspot', 42, 3, 6);
+  for (const d of districts) {
+    const bp = blueprintBySlot.get(d.slot);
+    if (!bp) continue;
+    for (const rule of bp.terrains) {
+      stampOrganicPatchInRect(d, rule.kind, rule.density, rule.minR, rule.maxR);
+    }
+    if (bp.wireStrips && bp.wireStrips > 0) {
+      stampWireStripInRect(d, bp.wireStrips);
+    }
   }
 
   // 7. Fast Uint8Array/Int32Array BFS Flood-Fill Connectivity Guarantee!
@@ -1459,13 +1530,21 @@ export function generateRaidMap(zone: RaidZoneConfig, eventMod?: RaidEventModifi
     targetAnomalies = 1;
   }
 
+  const hazardDistricts = districts.filter((d) => d.role === 'hazard' || d.role === 'core');
   let placedAnom = 0;
-  for (let tries = 0; tries < 450 && placedAnom < targetAnomalies; tries++) {
-    const tx = randInt(6, S - 7);
-    const ty = randInt(6, S - 7);
+  for (let tries = 0; tries < 520 && placedAnom < targetAnomalies; tries++) {
+    // 75% of anomalies preferentially spawn inside Hazard/Core districts (so artifact hunters know where to look!)
+    let tx = randInt(6, S - 7);
+    let ty = randInt(6, S - 7);
+    if (hazardDistricts.length > 0 && tries < 340 && Math.random() < 0.78) {
+      const hd = hazardDistricts[placedAnom % hazardDistricts.length];
+      tx = randInt(Math.max(6, hd.x0 + 2), Math.min(S - 7, hd.x1 - 2));
+      ty = randInt(Math.max(6, hd.y0 + 2), Math.min(S - 7, hd.y1 - 2));
+    }
     if (reachable[ty * S + tx] === 0) continue;
     if (roomIds[ty][tx] !== -1) continue;
-    if (tiles[ty][tx] !== 'grass' && tiles[ty][tx] !== 'dirt') continue;
+    const tAnom = tiles[ty][tx];
+    if (tAnom !== 'grass' && tAnom !== 'dirt' && tAnom !== 'mud' && tAnom !== 'rad_hotspot' && tAnom !== 'rubble') continue;
     if (doorClearTiles.has(keyTile(tx, ty))) continue;
 
     const wx = (tx + 0.5) * TILE_SIZE;
@@ -1514,12 +1593,24 @@ export function generateRaidMap(zone: RaidZoneConfig, eventMod?: RaidEventModifi
     placedAnom += 1;
   }
 
-  // 9. Spawn Zombies, Mutant Blind-Hounds, Armed Scav Bandits & Zone Boss!
+  // 9. Spawn Zombies, Mutant Blind-Hounds, Armed Scav Bandits & Zone Boss (District-Aware Ecology!)
   const enemySeeds: SpawnedEnemySeed[] = [];
-  const findEnemySpot = (minDistFromStart: number, preferIndoors = false): { x: number; y: number } => {
-    for (let attempt = 0; attempt < 220; attempt++) {
-      const tx = randInt(4, S - 5);
-      const ty = randInt(4, S - 5);
+  const militaryAndCore = districts.filter((d) => d.role === 'military' || d.role === 'core');
+  const nonMilDistricts = districts.filter((d) => d.role !== 'military');
+
+  const findEnemySpot = (
+    minDistFromStart: number,
+    preferIndoors = false,
+    preferDistricts?: MapDistrictRect[]
+  ): { x: number; y: number } => {
+    for (let attempt = 0; attempt < 240; attempt++) {
+      let tx = randInt(4, S - 5);
+      let ty = randInt(4, S - 5);
+      if (preferDistricts && preferDistricts.length > 0 && attempt < 135) {
+        const pd = preferDistricts[attempt % preferDistricts.length];
+        tx = randInt(Math.max(4, pd.x0 + 1), Math.min(S - 5, pd.x1 - 2));
+        ty = randInt(Math.max(4, pd.y0 + 1), Math.min(S - 5, pd.y1 - 2));
+      }
       if (reachable[ty * S + tx] === 0) continue;
       if (!isTileWalkable(tiles[ty][tx]) || tiles[ty][tx] === 'bridge') continue;
       if (preferIndoors && roomIds[ty][tx] === -1 && attempt < 120) continue;
@@ -1534,21 +1625,24 @@ export function generateRaidMap(zone: RaidZoneConfig, eventMod?: RaidEventModifi
   };
 
   for (let i = 0; i < zone.zombieCount; i++) {
-    const pt = findEnemySpot(400, i % 3 === 0);
     const kind: EnemyKind =
       zone.id !== 'cordon' && i % 4 === 0 ? 'armored_zombie' : 'zombie';
+    const pref = kind === 'armored_zombie' && hazardDistricts.length > 0 && i % 2 === 0 ? hazardDistricts : nonMilDistricts;
+    const pt = findEnemySpot(400, i % 3 === 0, pref);
     enemySeeds.push({ kind, x: pt.x, y: pt.y, patrolCenterX: pt.x, patrolCenterY: pt.y });
   }
 
   const totalHounds = zone.houndCount + (eventMod?.extraHounds ?? 0);
   for (let i = 0; i < totalHounds; i++) {
-    const pt = findEnemySpot(440, false);
+    const pt = findEnemySpot(440, false, nonMilDistricts);
     enemySeeds.push({ kind: 'fast_hound', x: pt.x, y: pt.y, patrolCenterX: pt.x, patrolCenterY: pt.y });
   }
 
   const totalBandits = zone.banditCount + (eventMod?.extraBandits ?? 0);
   for (let i = 0; i < totalBandits; i++) {
-    const pt = findEnemySpot(500, i % 2 === 0);
+    // 65% of armed bandits garrison Military Barracks & Core Vault districts!
+    const pref = i % 3 !== 0 && militaryAndCore.length > 0 ? militaryAndCore : undefined;
+    const pt = findEnemySpot(500, i % 2 === 0, pref);
     enemySeeds.push({ kind: 'bandit', x: pt.x, y: pt.y, patrolCenterX: pt.x, patrolCenterY: pt.y });
   }
 
@@ -1602,6 +1696,7 @@ export function generateRaidMap(zone: RaidZoneConfig, eventMod?: RaidEventModifi
     enemySeeds,
     playerStart,
     archetypeNameCn: archetype.nameCn,
-    poiLabels
+    poiLabels,
+    districts
   };
 }

@@ -36,6 +36,7 @@ import {
   tryStoreInList,
   tryStoreInSpatialGrid
 } from '../core/SaveManager';
+import { ZONE_DISTRICT_BLUEPRINTS } from '../data/districts';
 import { ITEMS, QUESTS, RAID_ZONES, RARITY_META } from '../data/items';
 import { RaidEngine, RaidHudState } from '../game/RaidEngine';
 import {
@@ -180,6 +181,7 @@ export class GameUI {
     perkBarLabel?: HTMLElement;
     perkStrip?: HTMLElement;
     terrainBanner?: HTMLElement;
+    districtBanner?: HTMLElement;
   } = {};
 
   private lastModalKey = '';
@@ -384,11 +386,17 @@ export class GameUI {
       <div class="raid-layout">
         <div class="zone-cards">
           <div class="roguelike-intro-banner">
-            <strong>🎲 超巨型全随机禁区（低阶 128/192 · 中阶 256×256 · 高阶 320×320！）</strong>
-            <span>每局随机出生角 + 多干道/河道断桥/多房间建筑群 + 中段战术撤离点 + 6 种随机事件 + 局内肉鸽三选一！</span>
+            <strong>🗺️ 分区功能规划 + 局部全随机禁区（128 / 192 / 256 / 320）</strong>
+            <span>每张图固定 5 大功能分区（中央核心 + 医疗/军营/民居工业/高危异象区），局内建筑、路网、地貌与容器格子全随机！</span>
           </div>
           ${RAID_ZONES.map((z) => {
             const locked = this.save.level < z.unlockLevel;
+            const dChips = (ZONE_DISTRICT_BLUEPRINTS[z.id] ?? [])
+              .map(
+                (d) =>
+                  `<span style="display:inline-flex; align-items:center; gap:3px; padding:2px 6px; border-radius:4px; background:rgba(255,255,255,0.05); border:1px solid ${d.accentColor}55; color:${d.accentColor}; font-size:10px; font-weight:700;">${d.icon} ${d.nameCn}</span>`
+              )
+              .join('');
             return `
               <div class="zone-card ${locked ? 'locked' : ''}" style="border-left-color:${z.dangerColor};">
                 <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px; flex-wrap:wrap;">
@@ -401,6 +409,7 @@ export class GameUI {
                   </span>
                 </div>
                 <div style="font-size:13px; color:#c8d4cb; line-height:1.5;">${z.description}</div>
+                <div style="display:flex; gap:5px; flex-wrap:wrap; margin-top:2px;">${dChips}</div>
                 <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-top:4px; padding-top:8px; border-top:1px solid rgba(255,255,255,0.08);">
                   <div style="font-size:12px; color:var(--pz-muted);">
                     推荐战备：<strong style="color:#e6efe8;">${z.recommendedGear}</strong> ｜ 爆率：<strong style="color:var(--pz-amber);">×${z.lootMultiplier.toFixed(1)}</strong>
@@ -2749,6 +2758,8 @@ export class GameUI {
             🟢 撤离点指引计算中...
           </div>
 
+          <div class="hud-box" id="r-district-banner" style="display:none; font-size:11px; font-weight:800; line-height:1.35;"></div>
+
           <div class="hud-box" id="r-terrain-banner" style="display:none; font-size:11px; font-weight:800; line-height:1.35;"></div>
 
           <div class="hud-box roguelike-hud-box">
@@ -2862,7 +2873,8 @@ export class GameUI {
       perkBarFill: this.root.querySelector('#r-perk-fill') as HTMLElement | undefined,
       perkBarLabel: this.root.querySelector('#r-perk-lbl') as HTMLElement | undefined,
       perkStrip: this.root.querySelector('#r-perk-strip') as HTMLElement | undefined,
-      terrainBanner: this.root.querySelector('#r-terrain-banner') as HTMLElement | undefined
+      terrainBanner: this.root.querySelector('#r-terrain-banner') as HTMLElement | undefined,
+      districtBanner: this.root.querySelector('#r-district-banner') as HTMLElement | undefined
     };
 
     this.root.querySelector('#r-btn-mute')?.addEventListener('click', (e) => {
@@ -3108,6 +3120,17 @@ export class GameUI {
       const norm = ((h.nearestExtractInfo.angle + Math.PI * 2) % (Math.PI * 2));
       const arrow = arrows[Math.round(norm / (Math.PI / 4)) % 8];
       d.extractCompass.textContent = `🟢 ${arrow} ${h.nearestExtractInfo.name} (${h.nearestExtractInfo.distMeters}m)`;
+    }
+
+    if (d.districtBanner) {
+      if (h.districtInfo) {
+        d.districtBanner.style.display = 'block';
+        d.districtBanner.style.color = h.districtInfo.color;
+        d.districtBanner.style.borderColor = `${h.districtInfo.color}99`;
+        d.districtBanner.textContent = `📍 ${h.districtInfo.icon} ${h.districtInfo.name}（${h.districtInfo.shortTag}）`;
+      } else {
+        d.districtBanner.style.display = 'none';
+      }
     }
 
     if (d.terrainBanner) {
@@ -3570,6 +3593,56 @@ export class GameUI {
             g.fillRect(x * sc, y * sc, Math.ceil(sc), Math.ceil(sc));
           }
         }
+      }
+
+      // Draw Functional District Boundaries & Tactical Region Banners!
+      if (m.districts && m.districts.length > 0) {
+        g.save();
+        for (const d of m.districts) {
+          const rx = d.x0 * sc;
+          const ry = d.y0 * sc;
+          const rw = (d.x1 - d.x0) * sc;
+          const rh = (d.y1 - d.y0) * sc;
+          g.strokeStyle = `${d.accentColor}66`;
+          g.lineWidth = d.slot === 'core' ? 1.8 : 1.1;
+          g.setLineDash(d.slot === 'core' ? [5, 3] : [3, 4]);
+          g.strokeRect(rx, ry, rw, rh);
+          if (d.slot === 'core') {
+            g.fillStyle = `${d.accentColor}14`;
+            g.fillRect(rx, ry, rw, rh);
+          }
+        }
+        g.setLineDash([]);
+        for (const d of m.districts) {
+          const lx =
+            d.slot === 'core'
+              ? ((d.x0 + d.x1) * 0.5) * sc
+              : d.slot === 'nw' || d.slot === 'sw'
+                ? (d.x0 + (d.x1 - d.x0) * 0.42) * sc
+                : (d.x0 + (d.x1 - d.x0) * 0.58) * sc;
+          const ly =
+            d.slot === 'core'
+              ? d.y0 * sc + 14
+              : d.slot === 'nw' || d.slot === 'ne'
+                ? d.y0 * sc + 18
+                : d.y1 * sc - 22;
+          const clampX = Math.max(76, Math.min(cvs.width - 76, lx));
+          g.textAlign = 'center';
+          g.font = 'bold 11px "Segoe UI", "PingFang SC", sans-serif';
+          const titleText = `${d.icon} ${d.nameCn}`;
+          const tw = Math.max(g.measureText(titleText).width, 92) + 12;
+          g.fillStyle = 'rgba(8, 13, 10, 0.78)';
+          g.fillRect(clampX - tw * 0.5, ly - 11, tw, 24);
+          g.strokeStyle = `${d.accentColor}88`;
+          g.lineWidth = 1;
+          g.strokeRect(clampX - tw * 0.5, ly - 11, tw, 24);
+          g.fillStyle = d.accentColor;
+          g.fillText(titleText, clampX, ly);
+          g.font = '9px "Segoe UI", "PingFang SC", sans-serif';
+          g.fillStyle = '#d4e2d8';
+          g.fillText(d.shortTag, clampX, ly + 10);
+        }
+        g.restore();
       }
 
       // On mega-maps (>24 buildings), label High-Value Vaults/Core Facilities to avoid text clutter!

@@ -36,6 +36,7 @@ import {
   tryStoreInList,
   tryStoreInSpatialGrid
 } from '../core/SaveManager';
+import { getDistrictAtTile } from '../data/districts';
 import { ITEMS, QUESTS, RARITY_META } from '../data/items';
 import { RAID_EVENT_MODIFIERS, ROGUELIKE_PERKS, rollRoguelikePerkChoices } from '../data/roguelike';
 import {
@@ -216,6 +217,7 @@ export interface RaidHudState {
   shieldHp: number;
   shieldMax: number;
   terrainInfo: { icon: string; name: string; effect: string; color: string } | null;
+  districtInfo: { icon: string; name: string; shortTag: string; color: string } | null;
 }
 
 export class RaidEngine {
@@ -3520,7 +3522,16 @@ export class RaidEngine {
       pendingPerkChoices: this.pendingPerkChoices,
       shieldHp: Math.ceil(this.shieldHp),
       shieldMax: this.getShieldMax(),
-      terrainInfo: this.getTerrainHudInfo(this.currentFootTile)
+      terrainInfo: this.getTerrainHudInfo(this.currentFootTile),
+      districtInfo: (() => {
+        if (!this.map) return null;
+        const d = getDistrictAtTile(
+          this.map.districts,
+          Math.floor(this.px / TILE_SIZE),
+          Math.floor(this.py / TILE_SIZE)
+        );
+        return d ? { icon: d.icon, name: d.nameCn, shortTag: d.shortTag, color: d.accentColor } : null;
+      })()
     });
   }
 
