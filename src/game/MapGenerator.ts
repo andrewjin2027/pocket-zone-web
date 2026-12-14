@@ -327,6 +327,12 @@ export function isTileWalkable(t: TileKind): boolean {
     t === 'dirt' ||
     t === 'road' ||
     t === 'bridge' ||
+    t === 'mud' ||
+    t === 'tall_grass' ||
+    t === 'rubble' ||
+    t === 'barbed_wire' ||
+    t === 'toxic_sludge' ||
+    t === 'rad_hotspot' ||
     t === 'floor_wood' ||
     t === 'floor_tile' ||
     t === 'door_open'
@@ -1248,6 +1254,97 @@ export function generateRaidMap(zone: RaidZoneConfig, eventMod?: RaidEventModifi
       });
     }
     sandbagClusters++;
+  }
+
+  // 6B. Tactical Special Terrain Zones (scales dramatically from Mid-Tier 256×256 & High-Tier 320×320!)
+  // Every special terrain is walkable and never overwrites spawn/extraction pads, doors, roads, bridges, or water.
+  const canPaintTerrain = (tx: number, ty: number): boolean => {
+    if (tx < 4 || ty < 4 || tx >= S - 4 || ty >= S - 4) return false;
+    if (roomIds[ty][tx] !== -1) return false;
+    const cur = tiles[ty][tx];
+    if (cur !== 'grass' && cur !== 'dirt') return false;
+    if (doorClearTiles.has(keyTile(tx, ty))) return false;
+    if (Math.hypot(tx - startTileX, ty - startTileY) < 7) return false;
+    for (const ext of extractions) {
+      if (Math.hypot(tx - ext.x / TILE_SIZE, ty - ext.y / TILE_SIZE) < 7) return false;
+    }
+    return true;
+  };
+
+  const stampOrganicPatch = (kind: TileKind, count: number, minR: number, maxR: number) => {
+    for (let i = 0; i < count; i++) {
+      const cx = randInt(8, S - 9);
+      const cy = randInt(8, S - 9);
+      const rx = randInt(minR, maxR);
+      const ry = randInt(minR, maxR);
+      for (let dy = -ry; dy <= ry; dy++) {
+        for (let dx = -rx; dx <= rx; dx++) {
+          const norm = (dx * dx) / (rx * rx + 0.5) + (dy * dy) / (ry * ry + 0.5);
+          if (norm <= 0.85 + Math.random() * 0.4) {
+            const tx = cx + dx;
+            const ty = cy + dy;
+            if (canPaintTerrain(tx, ty)) {
+              tiles[ty][tx] = kind;
+            }
+          }
+        }
+      }
+    }
+  };
+
+  const stampWireStrip = (count: number) => {
+    for (let i = 0; i < count; i++) {
+      const cx = randInt(10, S - 11);
+      const cy = randInt(10, S - 11);
+      const horiz = Math.random() < 0.5;
+      const len = randInt(4, 8);
+      const thick = Math.random() < 0.35 ? 2 : 1;
+      for (let step = 0; step < len; step++) {
+        for (let w = 0; w < thick; w++) {
+          const tx = horiz ? cx + step : cx + w;
+          const ty = horiz ? cy + w : cy + step;
+          if (canPaintTerrain(tx, ty)) {
+            tiles[ty][tx] = 'barbed_wire';
+          }
+        }
+      }
+    }
+  };
+
+  if (zone.id === 'cordon') {
+    // Low-tier 128×128: gentle stealth bushes to introduce concealment mechanics
+    stampOrganicPatch('tall_grass', 14, 2, 4);
+  } else if (zone.id === 'swamp') {
+    // Low-tier 192×192: marsh reeds & boggy mudflats
+    stampOrganicPatch('tall_grass', 28, 3, 5);
+    stampOrganicPatch('mud', 26, 3, 6);
+  } else if (zone.id === 'depot') {
+    // Mid-tier 256×256: military industrial terrain mix!
+    stampOrganicPatch('tall_grass', 26, 3, 5);
+    stampOrganicPatch('mud', 24, 3, 6);
+    stampOrganicPatch('rubble', 30, 3, 5);
+    stampWireStrip(28);
+    stampOrganicPatch('toxic_sludge', 14, 2, 4);
+  } else if (zone.id === 'pripyat') {
+    // Mid-tier 256×256: ruined urban cityscape!
+    stampOrganicPatch('tall_grass', 30, 3, 5);
+    stampOrganicPatch('rubble', 36, 3, 6);
+    stampWireStrip(26);
+    stampOrganicPatch('rad_hotspot', 14, 2, 4);
+  } else if (zone.id === 'lab_x4') {
+    // High-tier 320×320: deep biochem & nuclear research complex!
+    stampOrganicPatch('rubble', 38, 3, 6);
+    stampWireStrip(34);
+    stampOrganicPatch('toxic_sludge', 32, 3, 5);
+    stampOrganicPatch('rad_hotspot', 30, 3, 5);
+    stampOrganicPatch('mud', 18, 3, 5);
+  } else {
+    // High-tier 320×320 CNPP Sarcophagus: full apocalyptic wasteland!
+    stampOrganicPatch('mud', 26, 3, 6);
+    stampOrganicPatch('rubble', 42, 3, 6);
+    stampWireStrip(38);
+    stampOrganicPatch('toxic_sludge', 24, 3, 5);
+    stampOrganicPatch('rad_hotspot', 42, 3, 6);
   }
 
   // 7. Fast Uint8Array/Int32Array BFS Flood-Fill Connectivity Guarantee!

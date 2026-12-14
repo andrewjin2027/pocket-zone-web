@@ -57,7 +57,8 @@ import {
   RaidEventModifier,
   RaidSummary,
   RaidZoneConfig,
-  RoguelikePerkDef
+  RoguelikePerkDef,
+  TileKind
 } from '../types/game';
 
 interface ActiveEnemy {
@@ -214,6 +215,7 @@ export interface RaidHudState {
   pendingPerkChoices: RoguelikePerkDef[];
   shieldHp: number;
   shieldMax: number;
+  terrainInfo: { icon: string; name: string; effect: string; color: string } | null;
 }
 
 export class RaidEngine {
@@ -251,6 +253,10 @@ export class RaidEngine {
   private radSicknessWarned = false;
   private radPopupTimer = 0;
   private anomTrailTick = 0;
+  private currentFootTile: TileKind = 'grass';
+  private terrainHazardTimer = 0;
+  private rubbleNoiseCooldown = 0;
+  private lastShotTime = -10;
   private activeWeaponSlot: 'primary' | 'secondary' = 'primary';
   private fireCooldown = 0;
   private reloadTimer = 0;
@@ -380,6 +386,10 @@ export class RaidEngine {
     this.poisonTickTimer = 0;
     this.radSicknessWarned = false;
     this.radPopupTimer = 0;
+    this.currentFootTile = 'grass';
+    this.terrainHazardTimer = 0;
+    this.rubbleNoiseCooldown = 0;
+    this.lastShotTime = -10;
     this.activeWeaponSlot = this.save.loadout.primary ? 'primary' : 'secondary';
     this.fireCooldown = 0;
     this.reloadTimer = 0;
@@ -1190,10 +1200,18 @@ export class RaidEngine {
     }
     this.radiation = Math.max(0, Math.min(100, this.radiation + artBonuses.radPerSec * dt));
 
-    // Ambient radiation in high-tier zones, Rad Fog event, or right at the edge of active anomalies
+    // Sample current foot terrain for special biome & hazard effects!
+    const footTx = Math.floor(this.px / TILE_SIZE);
+    const footTy = Math.floor(this.py / TILE_SIZE);
+    const footTile: TileKind = this.map.tiles[footTy]?.[footTx] ?? 'grass';
+    this.currentFootTile = footTile;
+    if (this.rubbleNoiseCooldown > 0) this.rubbleNoiseCooldown -= dt;
+
+    // Ambient radiation in high-tier zones, Rad Fog event, Radioactive Hotspots, or near active anomalies
     let envRadRate =
       (this.zone.id === 'cnpp' ? 0.55 : this.zone.id === 'lab_x4' ? 0.45 : this.zone.id === 'swamp' ? 0.14 : 0) +
-      (this.activeEvent?.ambientRadBonus ?? 0);
+      (this.activeEvent?.ambientRadBonus ?? 0) +
+      (footTile === 'rad_hotspot' ? 4.2 : 0);
     for (const anom of this.map.anomalies) {
       if (anom.disabledTimer > 0) continue;
       const d = Math.hypot(anom.x - this.px, anom.y - this.py);
@@ -1334,16 +1352,108 @@ export class RaidEngine {
     const isMoving = Math.hypot(inp.moveX, inp.moveY) > 0.05;
     const ghostStacks = this.perkCount('perk_ghost_step');
     const wantsSprint = inp.sprint && isMoving && this.stamina > 6 && this.medTimer <= 0;
+
+    // Terrain speed & sprint stamina modifiers
+    const terrainSpeedMult =
+      footTile === 'road'
+        ? 1.1
+        : footTile === 'tall_grass'
+          ? 0.9
+          : footTile === 'rubble'
+            ? 0.82
+            : footTile === 'toxic_sludge'
+              ? 0.8
+              : footTile === 'mud'
+                ? 0.7
+                : footTile === 'barbed_wire'
+                  ? 0.55
+                  : 1.0;
+    const terrainStaminaMult =
+      footTile === 'road' ? 0.85 : footTile === 'mud' ? 1.35 : footTile === 'barbed_wire' ? 1.25 : 1.0;
+
     if (wantsSprint) {
-      const drainRate = 22 * Math.pow(0.82, ghostStacks);
+      const drainRate = 22 * Math.pow(0.82, ghostStacks) * terrainStaminaMult;
       this.stamina = Math.max(0, this.stamina - drainRate * dt);
     } else {
       this.stamina = Math.min(100, this.stamina + 18 * dt);
     }
 
+    // Active terrain hazards (Barbed Wire tearing, Toxic Sludge corrosion/poison, Rubble sprint noise)
+    if (footTile === 'barbed_wire' && isMoving) {
+      this.terrainHazardTimer -= dt;
+      if (this.terrainHazardTimer <= 0) {
+        const res = this.getActiveArmorResists();
+        if (wantsSprint) {
+          this.terrainHazardTimer = 0.65;
+          const wireDmg = Math.max(1, Math.round(7 * (1 - res.bleed * 0.7 - res.dmg * 0.25)));
+          this.applyPlayerDamage(
+            wireDmg,
+            false,
+            '强行冲刺铁丝网被尖刺划伤失血（经过铁丝网请松开 Shift 慢走或绕行！）',
+            '⛓️铁丝网刮伤[请慢走]',
+            this.px,
+            this.py
+          );
+          if (Math.random() < (1 - res.bleed) * 0.45) {
+            this.bleeding = true;
+          }
+        } else {
+          this.terrainHazardTimer = 1.15;
+          const gentleDmg = Math.max(0, Math.round(2 * (1 - res.bleed * 0.85 - res.dmg * 0.25)));
+          if (gentleDmg > 0) {
+            this.applyPlayerDamage(
+              gentleDmg,
+              false,
+              '穿过铁丝网被锈刺划伤',
+              '⛓️铁丝网轻刮',
+              this.px,
+              this.py
+            );
+          }
+        }
+        if (this.hp <= 0) return;
+      }
+    } else if (footTile === 'toxic_sludge') {
+      this.terrainHazardTimer -= dt;
+      if (this.terrainHazardTimer <= 0) {
+        this.terrainHazardTimer = 0.85;
+        const res = this.getActiveArmorResists();
+        const perkAttune = this.perkCount('perk_anomaly_attune');
+        const acidMit = Math.min(0.92, res.poison * 0.82 + res.rad * 0.15 + perkAttune * 0.15);
+        const dmg = Math.round(6 * (1 - acidMit));
+        this.spawnBurst(this.px, this.py, '#b8ff47', 4);
+        if (dmg > 0) {
+          this.applyPlayerDamage(
+            dmg,
+            false,
+            '涉过化学毒液泄区被强酸腐蚀（穿防化服可强效减免，或绕行！）',
+            '☣️毒泥腐蚀',
+            this.px,
+            this.py
+          );
+          if (this.hp <= 0) return;
+        }
+        if (Math.random() > res.poison + 0.35) {
+          this.poisonTimer = Math.max(this.poisonTimer, 4.5);
+        }
+      }
+    } else {
+      this.terrainHazardTimer = Math.min(this.terrainHazardTimer, 0.2);
+    }
+
+    if (footTile === 'rubble' && wantsSprint && isMoving && this.rubbleNoiseCooldown <= 0) {
+      this.rubbleNoiseCooldown = 1.05;
+      this.alertEnemiesBySound(this.px, this.py, 210);
+      this.spawnFloatingPopup(this.px, this.py - 20, '🪨碎石响动[惊动近敌]', '#d9e0e3');
+    }
+
     const weaponMobility = activeEff ? activeEff.moveSpeedMult : 1.0;
     const baseSpeed =
-      148 * weaponMobility * (1 + artBonuses.speedBonus + ghostStacks * 0.06) * overWeightPenalty;
+      148 *
+      weaponMobility *
+      terrainSpeedMult *
+      (1 + artBonuses.speedBonus + ghostStacks * 0.06) *
+      overWeightPenalty;
     const moveSpeed = (wantsSprint ? baseSpeed * 1.38 : this.medTimer > 0 ? baseSpeed * 0.65 : baseSpeed);
 
     if (isMoving) {
@@ -1576,6 +1686,7 @@ export class RaidEngine {
     }
 
     // Gunfire noise alerts nearby zombies & bandits (suppressors shrink noise radius drastically!)
+    this.lastShotTime = this.elapsed;
     this.alertEnemiesBySound(this.px, this.py, eff.noiseRadiusPx);
   }
 
@@ -2815,13 +2926,19 @@ export class RaidEngine {
       // 60FPS mega-map optimization: sleep distant unalerted enemies (>1150px away) until player approaches!
       if (distToPlayer > 1150 && e.alertTimer <= 0) continue;
 
-      const slowMult = e.slowTimer > 0 ? 0.78 : 1.0;
+      const eTile = this.map?.tiles[Math.floor(e.y / TILE_SIZE)]?.[Math.floor(e.x / TILE_SIZE)];
+      const eTerrainSlow = eTile === 'barbed_wire' ? 0.6 : eTile === 'mud' ? 0.78 : 1.0;
+      const slowMult = (e.slowTimer > 0 ? 0.78 : 1.0) * eTerrainSlow;
       const isRangedEnemy = e.kind === 'bandit' || e.kind === 'boss_warlord';
       const angFromPlayer = Math.abs(
         this.normalizeAngle(Math.atan2(e.y - this.py, e.x - this.px) - this.aimAngle)
       );
+      // Tall-grass stealth concealment (-42% enemy sight distance while player hasn't fired recently!)
+      const playerConcealed =
+        this.currentFootTile === 'tall_grass' && this.elapsed - this.lastShotTime > 2.2;
       // Ranged enemies outside player's vision cone have shorter awareness so they don't snipe from deep off-cone fog!
-      const sightLimit = isRangedEnemy && angFromPlayer >= 1.15 ? 245 : 355;
+      const baseSightLimit = isRangedEnemy && angFromPlayer >= 1.15 ? 245 : 355;
+      const sightLimit = playerConcealed ? baseSightLimit * 0.58 : baseSightLimit;
       const seesPlayer = distToPlayer < sightLimit && this.hasLineOfSight(e.x, e.y, this.px, this.py);
 
       // Enemies focus strictly on the Player (no off-screen AI-vs-AI skirmishes leaving mysterious half-HP enemies!)
@@ -3402,8 +3519,40 @@ export class RaidEngine {
       perksPickedCount: this.perksPickedCount,
       pendingPerkChoices: this.pendingPerkChoices,
       shieldHp: Math.ceil(this.shieldHp),
-      shieldMax: this.getShieldMax()
+      shieldMax: this.getShieldMax(),
+      terrainInfo: this.getTerrainHudInfo(this.currentFootTile)
     });
+  }
+
+  private getTerrainHudInfo(tile: TileKind): RaidHudState['terrainInfo'] {
+    if (tile === 'road') {
+      return { icon: '🛣️', name: '柏油公路', effect: '移速+10% · 冲刺省力', color: '#8ad8ff' };
+    }
+    if (tile === 'tall_grass') {
+      const hidden = this.elapsed - this.lastShotTime > 2.2;
+      return {
+        icon: '🌿',
+        name: hidden ? '隐蔽灌木(潜行中)' : '隐蔽灌木(开枪暴露)',
+        effect: hidden ? '敌侦测-42% · 移速-10%' : '刚开枪暂暴露 · 移速-10%',
+        color: hidden ? '#6bf29c' : '#ffd24c'
+      };
+    }
+    if (tile === 'mud') {
+      return { icon: '🥾', name: '泥泞浅滩', effect: '移速-30% · 冲刺耗力+35% (可减速敌人)', color: '#d4a674' };
+    }
+    if (tile === 'rubble') {
+      return { icon: '🪨', name: '碎石瓦砾', effect: '移速-18% · 冲刺惊动近敌(慢走无声)', color: '#c4d0d4' };
+    }
+    if (tile === 'barbed_wire') {
+      return { icon: '⛓️', name: '铁丝网阵', effect: '移速-45% · 冲刺刮伤流血(可绊住敌人)', color: '#ff9452' };
+    }
+    if (tile === 'toxic_sludge') {
+      return { icon: '☣️', name: '毒液泄区', effect: '移速-20% · 腐蚀中毒(防毒护甲减免)', color: '#b8ff47' };
+    }
+    if (tile === 'rad_hotspot') {
+      return { icon: '☢️', name: '核尘热斑', effect: '强辐射+4.2/s(抗辐护甲减免)', color: '#ffd24c' };
+    }
+    return null;
   }
 
   // ===================== 2D TOP-DOWN PIXEL RENDERER =====================
@@ -4080,6 +4229,30 @@ export class RaidEngine {
           r = 66;
           gr = 56;
           b = 43;
+        } else if (t === 'mud') {
+          r = 76;
+          gr = 58;
+          b = 38;
+        } else if (t === 'tall_grass') {
+          r = 40;
+          gr = 92;
+          b = 46;
+        } else if (t === 'rubble') {
+          r = 98;
+          gr = 104;
+          b = 108;
+        } else if (t === 'barbed_wire') {
+          r = 152;
+          gr = 112;
+          b = 76;
+        } else if (t === 'toxic_sludge') {
+          r = 122;
+          gr = 194;
+          b = 42;
+        } else if (t === 'rad_hotspot') {
+          r = 196;
+          gr = 154;
+          b = 44;
         } else if (t === 'wall_brick' || t === 'wall_concrete') {
           r = 154;
           gr = 168;

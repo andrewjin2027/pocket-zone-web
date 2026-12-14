@@ -228,6 +228,110 @@ export function getTileSprite(
         g.fillStyle = '#4d7c8a'; // river ripple
         g.fillRect(6 + v * 2, 8, 3, 1);
       }
+    } else if (kind === 'mud') {
+      // Deep boggy mud & waterlogged ruts (slows movement & increases sprint fatigue)
+      g.fillStyle = theme === 'swamp' ? '#2c271b' : '#362c22';
+      g.fillRect(0, 0, 20, 20);
+      g.fillStyle = theme === 'swamp' ? '#211e14' : '#261e17';
+      g.fillRect(2, 3 + v, 11, 5);
+      g.fillRect(7, 11 + (v & 1), 11, 5);
+      g.fillStyle = '#4d4131';
+      g.fillRect(4 + v, 5, 4, 1);
+      g.fillRect(10, 13, 5, 1);
+      // Wet puddle sheen
+      g.fillStyle = theme === 'swamp' ? '#3d5442' : '#4a5a59';
+      g.fillRect(5, 6 + (v & 1), 3, 1);
+      g.fillRect(12 - v, 14, 3, 1);
+    } else if (kind === 'tall_grass') {
+      // Dense reeds / waist-high wasteland shrubs (grants stealth concealment!)
+      g.fillStyle = theme === 'swamp' ? '#203322' : theme === 'urban' ? '#2c3329' : '#2a3622';
+      g.fillRect(0, 0, 20, 20);
+      const bladeA = theme === 'swamp' ? '#3e6e42' : theme === 'grassland' ? '#576b36' : '#4a5e3c';
+      const bladeB = theme === 'swamp' ? '#5e9656' : theme === 'grassland' ? '#7a8a46' : '#657a4d';
+      const dark = '#192418';
+      for (let i = 0; i < 6; i++) {
+        const bx = (i * 3 + v * 2) % 17 + 1;
+        const by = (i * 5 + v * 3) % 13 + 2;
+        g.fillStyle = dark;
+        g.fillRect(bx, by + 3, 2, 2);
+        g.fillStyle = i % 2 === 0 ? bladeA : bladeB;
+        g.fillRect(bx, by, 1, 4);
+        g.fillRect(bx + 1, by + 1, 1, 3);
+      }
+      g.fillStyle = bladeB;
+      g.fillRect(3 + v * 3, 2, 1, 3);
+      g.fillRect(14 - v * 2, 12, 1, 4);
+    } else if (kind === 'rubble') {
+      // Broken concrete slabs, rebar & shattered glass (slows slightly & loud when sprinting!)
+      g.fillStyle = theme === 'sarcophagus' ? '#2e2b2d' : '#353738';
+      g.fillRect(0, 0, 20, 20);
+      g.fillStyle = '#535759';
+      g.fillRect(2 + v, 3, 5, 4);
+      g.fillRect(11 - v, 11, 6, 4);
+      g.fillStyle = '#6c7275';
+      g.fillRect(3 + v, 3, 3, 2);
+      g.fillRect(12 - v, 11, 4, 2);
+      // Cracked brick / rust rebar
+      g.fillStyle = '#7a4536';
+      g.fillRect(12, 4 + v, 4, 3);
+      g.fillRect(4, 13, 3, 3);
+      // Glinting shattered glass shards
+      g.fillStyle = '#9fe2f0';
+      g.fillRect(8 + v, 8, 2, 1);
+      g.fillRect(15, 16 - v, 1, 2);
+    } else if (kind === 'barbed_wire') {
+      // Coiled Soviet concertina razor wire over dirt (heavy slow; sprinting tears & causes bleed!)
+      g.fillStyle = theme === 'sarcophagus' ? '#302b2a' : '#3a342c';
+      g.fillRect(0, 0, 20, 20);
+      // Wooden stakes
+      g.fillStyle = '#5c4128';
+      g.fillRect(2, 2, 2, 4);
+      g.fillRect(16, 14, 2, 4);
+      // Coiled wire diagonals
+      g.fillStyle = '#8b9599';
+      for (let i = 0; i < 16; i += 2) {
+        g.fillRect(2 + i, 2 + ((i + v * 2) % 14), 2, 1);
+        g.fillRect(17 - i, 3 + ((i + 5) % 13), 2, 1);
+      }
+      // Rust barbs & metallic glint
+      g.fillStyle = '#b55f3c';
+      g.fillRect(5, 7 + v, 2, 2);
+      g.fillRect(13, 10 - v, 2, 2);
+      g.fillStyle = '#cfd8dc';
+      g.fillRect(9, 5, 1, 1);
+      g.fillRect(11, 13, 1, 1);
+    } else if (kind === 'toxic_sludge') {
+      // Bubbling chemical waste / acid spill (walkable shortcut, corrodes & poisons unless wearing Hazmat!)
+      g.fillStyle = '#1b2618';
+      g.fillRect(0, 0, 20, 20);
+      g.fillStyle = '#2e4a1f';
+      g.fillRect(1, 2, 18, 16);
+      g.fillStyle = '#598f28';
+      g.fillRect(3, 4 + (v & 1), 13, 11);
+      g.fillStyle = '#a4e838'; // glowing chemical swirls
+      g.fillRect(5 + v * 2, 6, 4, 2);
+      g.fillRect(10 - v, 11, 5, 2);
+      g.fillStyle = '#dcff66'; // bright acid bubbles
+      g.fillRect(6 + v * 3, 7, 1, 1);
+      g.fillRect(12 - v * 2, 12, 2, 1);
+    } else if (kind === 'rad_hotspot') {
+      // Scorched graphite & nuclear fallout dust (high Geiger radiation hotspot!)
+      g.fillStyle = '#242124';
+      g.fillRect(0, 0, 20, 20);
+      g.fillStyle = '#383033';
+      g.fillRect(2, 2, 16, 16);
+      // Dark graphite chunks
+      g.fillStyle = '#161417';
+      g.fillRect(3 + v, 4, 4, 3);
+      g.fillRect(11, 12 - v, 5, 4);
+      // Glowing radioactive amber/yellow-green fallout dust & Cherenkov specks
+      g.fillStyle = '#c8d63a';
+      g.fillRect(5, 9 + v, 2, 1);
+      g.fillRect(14 - v, 5, 2, 2);
+      g.fillStyle = '#ffae38';
+      g.fillRect(9 + v, 14, 2, 1);
+      g.fillStyle = '#5cf2ff';
+      g.fillRect(4 + v * 2, 15, 1, 1);
     }
   });
 

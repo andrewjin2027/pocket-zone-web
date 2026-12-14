@@ -179,6 +179,7 @@ export class GameUI {
     perkBarFill?: HTMLElement;
     perkBarLabel?: HTMLElement;
     perkStrip?: HTMLElement;
+    terrainBanner?: HTMLElement;
   } = {};
 
   private lastModalKey = '';
@@ -449,6 +450,7 @@ export class GameUI {
             <strong style="color:#fff; font-size:13px;">📖 禁区「搜·打·撤」生存法则：</strong><br>
             • <strong>🔍 读条搜刮大红</strong>：推门进入建筑搜刮<strong>铁皮保险箱、军火箱与强盗背包</strong>，放大镜鉴定出<span style="color:#ff5c66; font-weight:700;">【绝密大红 / 神器】</span>立刻塞入 <strong>🔒安全箱</strong>，就算撤离失败也稳赚不赔！<br>
             • <strong>🔩 异象抗性与摸神器</strong>：禁区稀有移动异象（⚡电弧 / ☣️强酸 / 🌀引力）会造成辐射、中毒与流血！强采神器核需消耗 <strong>35 体力</strong>并依靠护甲的<strong>抗辐射/抗流血/抗中毒</strong>减伤扛住反噬（穿 <strong>SSP-99 防化服</strong> 或先按 <strong>B 扔螺母</strong>可大幅减伤）！<br>
+            • <strong>🛣️ 特殊战术地形</strong>：中/高阶大地图新增 6 种地貌——<strong>🛣️柏油公路</strong>(移速+10%省力)、<strong>🌿隐蔽灌木</strong>(潜行降敌侦测-42%)、<strong>🥾泥泞浅滩</strong>(双方减速)、<strong>🪨碎石瓦砾</strong>(冲刺惊怪/慢走无声)、<strong>⛓️铁丝网</strong>(重减速/冲刺刮伤流血)、<strong>☣️毒液泄区</strong>(腐蚀中毒/防化减免)、<strong>☢️核尘热斑</strong>(高辐射/抗辐减免)！<br>
             • <strong>🟢 装甲车撤离</strong>：右上角雷达与左上角罗盘实时指引<strong>绿色撤离点</strong>，踏入绿圈坚守 5.5 秒即可携带满包战利品撤回地堡！<br>
             • <strong>💻 电脑键鼠</strong>：WASD 移动 / Shift 冲刺 / 鼠标瞄准射击 / <strong>F 或 E</strong> 开门搜刮 / R 换弹 / <strong>3 智能急救</strong>（自动适配止血/回血/降辐）或独立 <strong>4 止血 / 5 回血 / 6 抗辐</strong> / G 手雷 / B 扔螺母 / M 战术大地图。<br>
             • <strong>📱 手机触控</strong>：左摇杆走位（撞门自动推开），<strong>右摇杆拖动 360° 瞄准连射（轻点自动锁敌点射！）</strong>，右侧大按钮一键开箱舔包。
@@ -2747,6 +2749,8 @@ export class GameUI {
             🟢 撤离点指引计算中...
           </div>
 
+          <div class="hud-box" id="r-terrain-banner" style="display:none; font-size:11px; font-weight:800; line-height:1.35;"></div>
+
           <div class="hud-box roguelike-hud-box">
             <div id="r-event-banner" style="font-size:11px; font-weight:800; color:#ffd24c;">🎲 随机禁区事件加载中...</div>
             <div class="bar-row" style="margin-top:4px; margin-bottom:2px;">
@@ -2857,7 +2861,8 @@ export class GameUI {
       eventBanner: this.root.querySelector('#r-event-banner') as HTMLElement | undefined,
       perkBarFill: this.root.querySelector('#r-perk-fill') as HTMLElement | undefined,
       perkBarLabel: this.root.querySelector('#r-perk-lbl') as HTMLElement | undefined,
-      perkStrip: this.root.querySelector('#r-perk-strip') as HTMLElement | undefined
+      perkStrip: this.root.querySelector('#r-perk-strip') as HTMLElement | undefined,
+      terrainBanner: this.root.querySelector('#r-terrain-banner') as HTMLElement | undefined
     };
 
     this.root.querySelector('#r-btn-mute')?.addEventListener('click', (e) => {
@@ -3103,6 +3108,17 @@ export class GameUI {
       const norm = ((h.nearestExtractInfo.angle + Math.PI * 2) % (Math.PI * 2));
       const arrow = arrows[Math.round(norm / (Math.PI / 4)) % 8];
       d.extractCompass.textContent = `🟢 ${arrow} ${h.nearestExtractInfo.name} (${h.nearestExtractInfo.distMeters}m)`;
+    }
+
+    if (d.terrainBanner) {
+      if (h.terrainInfo) {
+        d.terrainBanner.style.display = 'block';
+        d.terrainBanner.style.color = h.terrainInfo.color;
+        d.terrainBanner.style.borderColor = h.terrainInfo.color;
+        d.terrainBanner.textContent = `${h.terrainInfo.icon} ${h.terrainInfo.name} · ${h.terrainInfo.effect}`;
+      } else {
+        d.terrainBanner.style.display = 'none';
+      }
     }
 
     if (d.extractBanner && d.extractBannerTitle && d.extractBannerFill) {
@@ -3506,7 +3522,7 @@ export class GameUI {
             <button class="pz-btn pz-btn-green" id="btn-close-map">关闭地图 (M)</button>
           </div>
           <canvas id="big-map-canvas" width="520" height="520" style="width:min(520px, 86vw); height:min(520px, 86vw); border:2px solid var(--pz-border-bright); border-radius:4px; background:#0d1410;"></canvas>
-          <div style="display:flex; justify-content:center; gap:12px; flex-wrap:wrap; font-size:11px; margin-top:10px; color:#c8d4cb;">
+          <div style="display:flex; justify-content:center; gap:10px; flex-wrap:wrap; font-size:11px; margin-top:10px; color:#c8d4cb;">
             <span>🔵 你的位置</span>
             <span style="color:#4dff88;">🟢 免费撤离点</span>
             <span style="color:#ffd24c;">🟡 付费撤离(₽3000)</span>
@@ -3514,6 +3530,14 @@ export class GameUI {
             <span style="color:#78c8ff;">🌊 河道/沼泽</span>
             <span style="color:#c9985c;">🪵 木桥</span>
             <span style="color:#5cf2ff;">⚡ 异象</span>
+          </div>
+          <div style="display:flex; justify-content:center; gap:10px; flex-wrap:wrap; font-size:10px; margin-top:5px; color:#aab8ae;">
+            <span style="color:#6bf29c;">■ 灌木(潜行)</span>
+            <span style="color:#c49a6c;">■ 泥泞(减速)</span>
+            <span style="color:#b8c4c9;">■ 瓦砾(冲刺响)</span>
+            <span style="color:#d69964;">■ 铁丝网(刮伤)</span>
+            <span style="color:#a4e838;">■ 毒液泄区(腐蚀)</span>
+            <span style="color:#e6c04c;">■ 核尘热斑(强辐)</span>
           </div>
         </div>
       </div>
