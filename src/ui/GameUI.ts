@@ -383,8 +383,8 @@ export class GameUI {
       <div class="raid-layout">
         <div class="zone-cards">
           <div class="roguelike-intro-banner">
-            <strong>🎲 肉鸽全随机超大禁区（6 大战区 · 84×84 ~ 104×104 超大地形）</strong>
-            <span>每局随机出生角 + 随机河道/断桥/街区建筑布局 + 6 种禁区随机事件 + 局内击杀/开箱充能【三选一战术突变】！</span>
+            <strong>🎲 超巨型全随机禁区（低阶 2× · 中阶 4× · 高阶 9× 面积！最高 312×312）</strong>
+            <span>每局随机出生角 + 多干道/河道断桥/多房间建筑群 + 中段战术撤离点 + 6 种随机事件 + 局内肉鸽三选一！</span>
           </div>
           ${RAID_ZONES.map((z) => {
             const locked = this.save.level < z.unlockLevel;
@@ -3500,19 +3500,20 @@ export class GameUI {
 
     host.innerHTML = `
       <div class="raid-overlay-modal">
-        <div class="loot-window" style="max-width:580px; text-align:center;">
+        <div class="loot-window" style="max-width:620px; text-align:center;">
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; gap:8px; flex-wrap:wrap;">
             <strong style="font-size:15px; color:var(--pz-green);">📟 КПК 战术全域地图${archTitle}</strong>
             <button class="pz-btn pz-btn-green" id="btn-close-map">关闭地图 (M)</button>
           </div>
-          <canvas id="big-map-canvas" width="440" height="440" style="width:min(440px, 84vw); height:min(440px, 84vw); border:2px solid var(--pz-border-bright); border-radius:4px; background:#0d1410;"></canvas>
+          <canvas id="big-map-canvas" width="520" height="520" style="width:min(520px, 86vw); height:min(520px, 86vw); border:2px solid var(--pz-border-bright); border-radius:4px; background:#0d1410;"></canvas>
           <div style="display:flex; justify-content:center; gap:12px; flex-wrap:wrap; font-size:11px; margin-top:10px; color:#c8d4cb;">
             <span>🔵 你的位置</span>
             <span style="color:#4dff88;">🟢 免费撤离点</span>
             <span style="color:#ffd24c;">🟡 付费撤离(₽3000)</span>
+            <span style="color:#ffd24c;">★ 高价值建筑</span>
             <span style="color:#78c8ff;">🌊 河道/沼泽</span>
-            <span style="color:#c9985c;">🪵 木桥通道</span>
-            <span style="color:#5cf2ff;">⚡ 移动异象</span>
+            <span style="color:#c9985c;">🪵 木桥</span>
+            <span style="color:#5cf2ff;">⚡ 异象</span>
           </div>
         </div>
       </div>
@@ -3525,32 +3526,49 @@ export class GameUI {
       const g = cvs.getContext('2d')!;
       const m = info.map;
       const sc = cvs.width / m.width;
+      g.imageSmoothingEnabled = false;
       g.fillStyle = '#121a15';
       g.fillRect(0, 0, cvs.width, cvs.height);
 
-      for (let y = 0; y < m.height; y++) {
-        for (let x = 0; x < m.width; x++) {
-          const t = m.tiles[y][x];
-          if (t === 'water') g.fillStyle = '#1e4a57';
-          else if (t === 'bridge') g.fillStyle = '#a87d4b';
-          else if (t === 'road') g.fillStyle = '#43494d';
-          else if (t === 'dirt') g.fillStyle = '#473c2e';
-          else if (t === 'wall_brick' || t === 'wall_concrete') g.fillStyle = '#9aa89e';
-          else if (t === 'floor_wood' || t === 'floor_tile') g.fillStyle = '#2d3830';
-          else continue;
-          g.fillRect(x * sc, y * sc, Math.ceil(sc), Math.ceil(sc));
+      if (info.terrainCanvas) {
+        g.drawImage(info.terrainCanvas, 0, 0, cvs.width, cvs.height);
+      } else {
+        for (let y = 0; y < m.height; y++) {
+          for (let x = 0; x < m.width; x++) {
+            const t = m.tiles[y][x];
+            if (t === 'water') g.fillStyle = '#1e4a57';
+            else if (t === 'bridge') g.fillStyle = '#a87d4b';
+            else if (t === 'road') g.fillStyle = '#43494d';
+            else if (t === 'dirt') g.fillStyle = '#473c2e';
+            else if (t === 'wall_brick' || t === 'wall_concrete') g.fillStyle = '#9aa89e';
+            else if (t === 'floor_wood' || t === 'floor_tile') g.fillStyle = '#2d3830';
+            else continue;
+            g.fillRect(x * sc, y * sc, Math.ceil(sc), Math.ceil(sc));
+          }
         }
       }
 
+      // On mega-maps (>24 buildings), label High-Value Vaults/Core Facilities to avoid text clutter!
+      const highOnly = m.rooms.length > 24;
+      const drawnLabels: Array<{ x: number; y: number }> = [];
       for (const r of m.rooms) {
-        const lx = Math.max(46, Math.min(cvs.width - 46, (r.x + r.w * 0.5) * sc));
-        const ly = (r.y + r.h * 0.5) * sc + 3;
-        g.font = 'bold 8px "Segoe UI", "PingFang SC", sans-serif';
+        const cx = (r.x + r.w * 0.5) * sc;
+        const cy = (r.y + r.h * 0.5) * sc;
+        if (r.highValue) {
+          g.fillStyle = '#ffd24c';
+          g.fillRect(cx - 2, cy - 2, 4, 4);
+        }
+        if (highOnly && !r.highValue) continue;
+        if (drawnLabels.some((p) => Math.abs(p.x - cx) < 58 && Math.abs(p.y - cy) < 14)) continue;
+        drawnLabels.push({ x: cx, y: cy });
+        const lx = Math.max(46, Math.min(cvs.width - 46, cx));
+        const ly = cy + 3;
+        g.font = 'bold 9px "Segoe UI", "PingFang SC", sans-serif';
         g.textAlign = 'center';
-        g.fillStyle = 'rgba(0, 0, 0, 0.78)';
-        g.fillText(r.nameCn, lx + 1, ly + 1);
+        g.fillStyle = 'rgba(0, 0, 0, 0.82)';
+        g.fillText(r.highValue ? `★${r.nameCn}` : r.nameCn, lx + 1, ly + 1);
         g.fillStyle = r.highValue ? '#ffd24c' : '#d8e8dc';
-        g.fillText(r.nameCn, lx, ly);
+        g.fillText(r.highValue ? `★${r.nameCn}` : r.nameCn, lx, ly);
       }
 
       // Draw Special Outdoor POI Crash Sites / Convoys!
