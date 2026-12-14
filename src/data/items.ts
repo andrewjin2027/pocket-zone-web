@@ -1845,7 +1845,7 @@ export const RAID_ZONES: RaidZoneConfig[] = [
     raidDurationSec: 600,
     mapSizeTiles: 120,
     buildingCount: 18,
-    safeCount: 2,
+    safeCount: 0,
     zombieCount: 38,
     houndCount: 10,
     banditCount: 9,
@@ -1854,7 +1854,7 @@ export const RAID_ZONES: RaidZoneConfig[] = [
     anomalyCount: 1,
     lootMultiplier: 0.8,
     theme: 'grassland',
-    description: '120×120（原面积 2 倍）广袤荒野农庄与公路哨卡！18 栋随机建筑、坠毁车队与 2 座保险箱，开荒练手与自由探索搜打撤。'
+    description: '120×120（原面积 2 倍）广袤荒野农庄与公路哨卡！18 栋随机建筑与野战车队残骸，无保险箱，专供新手开荒熟悉搜刮、枪械维护与撤离机制。'
   },
   {
     id: 'swamp',
@@ -1868,7 +1868,7 @@ export const RAID_ZONES: RaidZoneConfig[] = [
     raidDurationSec: 660,
     mapSizeTiles: 128,
     buildingCount: 20,
-    safeCount: 3,
+    safeCount: 0,
     zombieCount: 44,
     houndCount: 16,
     banditCount: 11,
@@ -1877,7 +1877,7 @@ export const RAID_ZONES: RaidZoneConfig[] = [
     anomalyCount: 2,
     lootMultiplier: 1.05,
     theme: 'swamp',
-    description: '128×128（原面积 2 倍）毒水纵横的湿地与木桥渔村！20 栋渔村建筑与 3 座保险箱，沼泽疫医潜伏在核心水闸！'
+    description: '128×128（原面积 2 倍）毒水纵横的湿地与木桥渔村！20 栋渔村建筑，无保险箱（湿地进阶练手区，熟悉毒水、异象与首领战斗）。'
   },
   {
     id: 'depot',
@@ -1891,7 +1891,7 @@ export const RAID_ZONES: RaidZoneConfig[] = [
     raidDurationSec: 840,
     mapSizeTiles: 184,
     buildingCount: 34,
-    safeCount: 4,
+    safeCount: 1,
     zombieCount: 70,
     houndCount: 20,
     banditCount: 22,
@@ -1900,7 +1900,7 @@ export const RAID_ZONES: RaidZoneConfig[] = [
     anomalyCount: 3,
     lootMultiplier: 1.4,
     theme: 'industrial',
-    description: '184×184（原面积 4 倍）超大型苏军废弃编组站！34 栋多房间重工厂房与 4 座保险箱，配备多处中段撤离点，重甲屠夫镇守核心金库。'
+    description: '184×184（原面积 4 倍）超大型苏军废弃编组站！34 栋多房间重工厂房与仅 1 座核心保险箱，配备中段撤离点，重甲屠夫镇守核心金库。'
   },
   {
     id: 'pripyat',
@@ -1914,7 +1914,7 @@ export const RAID_ZONES: RaidZoneConfig[] = [
     raidDurationSec: 900,
     mapSizeTiles: 192,
     buildingCount: 38,
-    safeCount: 5,
+    safeCount: 2,
     zombieCount: 76,
     houndCount: 22,
     banditCount: 28,
@@ -1923,7 +1923,7 @@ export const RAID_ZONES: RaidZoneConfig[] = [
     anomalyCount: 3,
     lootMultiplier: 1.75,
     theme: 'urban',
-    description: '192×192（原面积 4 倍）庞大破败苏式鬼城！38 栋医院、百货楼、警局与居民公寓纵横交错，黑鸦上校武装精锐巡逻全城！'
+    description: '192×192（原面积 4 倍）庞大破败苏式鬼城！38 栋医院、百货楼、警局与公寓藏有 2 座稀缺保险箱，黑鸦上校武装精锐巡逻全城！'
   },
   {
     id: 'lab_x4',
@@ -1937,7 +1937,7 @@ export const RAID_ZONES: RaidZoneConfig[] = [
     raidDurationSec: 1200,
     mapSizeTiles: 282,
     buildingCount: 58,
-    safeCount: 7,
+    safeCount: 2,
     zombieCount: 110,
     houndCount: 32,
     banditCount: 36,
@@ -1946,7 +1946,7 @@ export const RAID_ZONES: RaidZoneConfig[] = [
     anomalyCount: 4,
     lootMultiplier: 2.2,
     theme: 'laboratory',
-    description: '282×282（原面积 9 倍！）史诗级地下核子科研迷宫！58 座实验机房、7 座绝密保险箱与多处战术撤离点，深探高辐禁区夺取顶级大红！'
+    description: '282×282（原面积 9 倍！）史诗级地下核子科研迷宫！58 座实验机房中深藏 2 座绝密保险箱，多处战术撤离点助你深探高辐禁区夺取顶级大红！'
   },
   {
     id: 'cnpp',
@@ -1960,7 +1960,7 @@ export const RAID_ZONES: RaidZoneConfig[] = [
     raidDurationSec: 1320,
     mapSizeTiles: 312,
     buildingCount: 66,
-    safeCount: 9,
+    safeCount: 3,
     zombieCount: 126,
     houndCount: 36,
     banditCount: 44,
@@ -1969,7 +1969,7 @@ export const RAID_ZONES: RaidZoneConfig[] = [
     anomalyCount: 4,
     lootMultiplier: 2.85,
     theme: 'sarcophagus',
-    description: '312×312（原面积 9 倍！近十万格超巨型核爆禁区）！66 座核电设施、冷却水渠与 9 座绝密保险箱，终极远征挑战石棺守望者！'
+    description: '312×312（原面积 9 倍！近十万格超巨型核爆禁区）！66 座核电设施、冷却水渠与 3 座绝密保险箱，终极远征挑战石棺守望者！'
   }
 ];
 

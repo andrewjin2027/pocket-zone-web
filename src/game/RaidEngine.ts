@@ -996,7 +996,8 @@ export class RaidEngine {
     if (this.perkCharge >= this.perkChargeMax) {
       this.perkCharge = 0;
       this.perkChargeMax += 80;
-      this.pendingPerkChoices = rollRoguelikePerkChoices(this.perkStacks, 3);
+      const excludePerks = this.zone && this.zone.safeCount <= 0 ? ['perk_golden_eye'] : [];
+      this.pendingPerkChoices = rollRoguelikePerkChoices(this.perkStacks, 3, excludePerks);
       if (this.pendingPerkChoices.length > 0) {
         this.openContainer = null;
         this.bagOpen = false;
@@ -2738,7 +2739,7 @@ export class RaidEngine {
       }
       this.map.containers.push({
         id: `boss_loot_${e.id}`,
-        kind: 'iron_safe',
+        kind: this.zone.safeCount > 0 ? 'iron_safe' : 'military_box',
         nameCn: '首领重装战利品箱',
         x: e.x,
         y: e.y,

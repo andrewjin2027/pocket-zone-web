@@ -185,7 +185,7 @@ export const RAID_EVENT_MODIFIERS: RaidEventModifier[] = [
     cnName: '走私军火车队遇袭',
     icon: '🚚',
     color: '#ffd24c',
-    description: '地图额外刷新 +1 座机密保险箱与残骸补给，但强盗增援 +4 人！',
+    description: '中/高阶地图额外刷新 +1 座机密保险箱，全图新增军火残骸补给，但强盗增援 +4 人！',
     lootMultBonus: 1.18,
     xpMultBonus: 1.12,
     visionDeltaPx: 0,
@@ -248,9 +248,12 @@ export const RAID_EVENT_MODIFIERS: RaidEventModifier[] = [
 
 export function rollRoguelikePerkChoices(
   currentStacks: Record<string, number>,
-  count = 3
+  count = 3,
+  excludeIds: string[] = []
 ): RoguelikePerkDef[] {
-  const eligible = ROGUELIKE_PERKS.filter((p) => (currentStacks[p.id] ?? 0) < p.maxStacks);
+  const eligible = ROGUELIKE_PERKS.filter(
+    (p) => (currentStacks[p.id] ?? 0) < p.maxStacks && !excludeIds.includes(p.id)
+  );
   const pool = [...eligible];
   const chosen: RoguelikePerkDef[] = [];
   while (chosen.length < count && pool.length > 0) {

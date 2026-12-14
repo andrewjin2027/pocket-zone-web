@@ -838,7 +838,8 @@ export function generateRaidMap(zone: RaidZoneConfig, eventMod?: RaidEventModifi
   const pool = THEME_BUILDING_POOLS[zone.theme];
   const shuffledNames = [...pool.names].sort(() => Math.random() - 0.5);
   const totalLootMult = zone.lootMultiplier * (eventMod?.lootMultBonus ?? 1);
-  const targetSafes = zone.safeCount + (eventMod?.extraSafes ?? 0);
+  // Low-tier maps (safeCount === 0) stay strictly safe-free for learning mechanics, even during convoy/blood-moon events!
+  const targetSafes = zone.safeCount > 0 ? zone.safeCount + (eventMod?.extraSafes ?? 0) : 0;
   let placedSafes = 0;
 
   const canPlaceBuildingRect = (bx: number, by: number, bw: number, bh: number): boolean => {
@@ -1198,20 +1199,18 @@ export function generateRaidMap(zone: RaidZoneConfig, eventMod?: RaidEventModifi
         items: rollContainerLoot(def.kind1, totalLootMult * 1.35, zone.id),
         openedOnce: false
       });
+      const convoyBonusBoxKind: ContainerKind =
+        eventMod?.id === 'ev_convoy_wreck' && p === 0 ? 'military_box' : def.kind2;
       containers.push({
         id: `cnt_${containerSeq++}`,
-        kind: eventMod?.id === 'ev_convoy_wreck' && p === 0 ? 'iron_safe' : def.kind2,
+        kind: convoyBonusBoxKind,
         nameCn:
           eventMod?.id === 'ev_convoy_wreck' && p === 0
-            ? '🚚 车队军用保险箱'
+            ? '🚚 车队重装军火箱'
             : `${def.icon} 遗落战术补给`,
         x: (px + 1.5) * TILE_SIZE,
         y: (py + 0.5) * TILE_SIZE,
-        items: rollContainerLoot(
-          eventMod?.id === 'ev_convoy_wreck' && p === 0 ? 'iron_safe' : def.kind2,
-          totalLootMult * 1.3,
-          zone.id
-        ),
+        items: rollContainerLoot(convoyBonusBoxKind, totalLootMult * 1.3, zone.id),
         openedOnce: false
       });
 

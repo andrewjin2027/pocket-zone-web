@@ -392,7 +392,7 @@ export class GameUI {
               <div class="zone-card ${locked ? 'locked' : ''}" style="border-left-color:${z.dangerColor};">
                 <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px; flex-wrap:wrap;">
                   <div>
-                    <div style="font-size:11px; color:var(--pz-muted); font-weight:700;">${z.ruName} · 🗺️ ${z.mapSizeTiles}×${z.mapSizeTiles} · 🏠 ${z.buildingCount}栋建筑 · 🔐 ${z.safeCount}保险箱</div>
+                    <div style="font-size:11px; color:var(--pz-muted); font-weight:700;">${z.ruName} · 🗺️ ${z.mapSizeTiles}×${z.mapSizeTiles} · 🏠 ${z.buildingCount}栋建筑 · ${z.safeCount > 0 ? `🔐 ${z.safeCount}座保险箱` : '🔰 无保险箱(机制熟悉)'}</div>
                     <div style="font-size:18px; font-weight:900; margin-top:2px;">${z.cnName}</div>
                   </div>
                   <span class="stat-chip" style="color:${z.dangerColor}; border-color:${z.dangerColor}; font-size:12px;">
