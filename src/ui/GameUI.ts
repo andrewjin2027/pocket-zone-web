@@ -387,7 +387,7 @@ export class GameUI {
       const modIcons = eff.installedMods.map((m) => m.icon).join('');
       return `<strong>${def.icon} ${def.cnName}</strong> ${modIcons ? `<span style="color:var(--pz-cyan); font-size:12px;">[${modIcons}]</span>` : ''}
         <div style="font-size:11px; color:#aec0b3; margin-top:2px;">
-          ${eff.classCn} · 💥${eff.pellets > 1 ? `${eff.damage}×${eff.pellets}` : eff.damage} ｜ ⚡${eff.rpm}发/分 ｜ 📏射程${eff.rangeMeters}m ｜ 🔊${eff.silenced ? `🔇消音${eff.noiseMeters}m` : `噪音${eff.noiseMeters}m`} ｜ 🛡️穿甲Lv.${eff.armorPen}
+          ${eff.classCn} · 💥${eff.pellets > 1 ? `${eff.damage}×${eff.pellets}` : eff.damage} ｜ ⚡${eff.rpm}发/分 ｜ 📏射程${eff.rangeMeters}m ｜ 👁️视野${Math.round(eff.visionRangePx / 18)}m/${eff.visionFovDeg}° ｜ 🔊${eff.silenced ? `🔇消音${eff.noiseMeters}m` : `噪音${eff.noiseMeters}m`} ｜ 🛡️穿甲Lv.${eff.armorPen}
         </div>`;
     };
 
@@ -1944,7 +1944,7 @@ export class GameUI {
                     <div class="weapon-mini-specs" style="margin-top:5px;">
                       <div><strong>${eff.classCn}</strong> · ${eff.automatic ? '全自动' : '半自动'} · 弹匣 ${eff.magSize}发</div>
                       <div>💥威力 ${eff.pellets > 1 ? `${eff.damage}×${eff.pellets}` : eff.damage} ｜ ⚡${eff.rpm}发/分 ｜ 🛡️穿甲Lv.${eff.armorPen}</div>
-                      <div>📏射程 ${eff.rangeMeters}m ｜ 🔊${eff.silenced ? `<span style="color:#7df7ff;">🔇消音${eff.noiseMeters}m</span>` : `噪音${eff.noiseMeters}m`} ｜ 🎯精准${eff.accuracyPct}%</div>
+                      <div>📏射程 ${eff.rangeMeters}m ｜ 👁️视野 ${Math.round(eff.visionRangePx / 18)}m·${eff.visionFovDeg}° ｜ 🔊${eff.silenced ? `<span style="color:#7df7ff;">🔇消音${eff.noiseMeters}m</span>` : `噪音${eff.noiseMeters}m`} ｜ 🎯精准${eff.accuracyPct}%</div>
                     </div>
                   `
                   : it.armor

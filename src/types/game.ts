@@ -62,6 +62,7 @@ export interface AttachmentStats {
   grantsOpticVisual?: boolean;
   grantsThermal?: boolean;
   visionBonusPx?: number;
+  visionFovDeltaDeg?: number; // Negative = tighter scope tunnel vision; positive = wider reflex peripheral view!
 }
 
 export interface ArmorStats {

@@ -385,6 +385,10 @@ export interface EffectiveWeaponStats {
   hasOpticVisual: boolean;
   hasThermal: boolean;
   visionBonusPx: number;
+  visionRangePx: number; // Final forward vision distance shaped by weapon class + optic!
+  visionFovDeg: number; // Full forward vision cone angle in degrees (wider for pistol/SMG, tighter for sniper/4x!)
+  visionHalfFovRad: number;
+  camLeadPx: number; // Forward aim look-ahead camera shift (higher for sniper/long scopes!)
   installedMods: ItemDef[];
 }
 
@@ -409,6 +413,7 @@ export function computeWeaponStats(stackOrId: ItemStack | string): EffectiveWeap
   let hasOpticVisual = w.spriteStyle === 'sniper' || w.spriteStyle === 'vss';
   let hasThermal = false;
   let visionBonusPx = 0;
+  let visionFovDeltaDeg = 0;
   const installedMods: ItemDef[] = [];
 
   if (mods) {
@@ -434,6 +439,7 @@ export function computeWeaponStats(stackOrId: ItemStack | string): EffectiveWeap
       if (att.grantsOpticVisual) hasOpticVisual = true;
       if (att.grantsThermal) hasThermal = true;
       if (att.visionBonusPx) visionBonusPx += att.visionBonusPx;
+      if (att.visionFovDeltaDeg) visionFovDeltaDeg += att.visionFovDeltaDeg;
     }
   }
 
@@ -450,6 +456,21 @@ export function computeWeaponStats(stackOrId: ItemStack | string): EffectiveWeap
   const noiseMeters = Math.max(3, Math.round(noiseRadiusPx / 18));
   const armorPen = Math.min(6, Math.max(1, w.armorPen + penBonus));
   const moveSpeedMult = +(w.moveSpeedMult + moveBonus).toFixed(2);
+
+  // Weapon-class + Optic Vision Geometry (Snipers see far with tight FOV & camera lead; Pistols/SMGs/Shotguns see wide!)
+  const classVisionBase: Record<WeaponClass, { range: number; fovDeg: number; lead: number }> = {
+    pistol: { range: 410, fovDeg: 144, lead: 14 },
+    shotgun: { range: 425, fovDeg: 138, lead: 20 },
+    smg: { range: 435, fovDeg: 134, lead: 26 },
+    ar: { range: 500, fovDeg: 112, lead: 54 },
+    lmg: { range: 520, fovDeg: 100, lead: 66 },
+    sniper: { range: 640, fovDeg: 72, lead: 115 }
+  };
+  const cv = classVisionBase[w.weaponClass];
+  const visionRangePx = Math.max(320, Math.min(820, Math.round(cv.range + visionBonusPx)));
+  const visionFovDeg = Math.max(44, Math.min(160, Math.round(cv.fovDeg + visionFovDeltaDeg)));
+  const visionHalfFovRad = (visionFovDeg * 0.5 * Math.PI) / 180;
+  const camLeadPx = Math.max(10, Math.min(175, Math.round(cv.lead + Math.max(0, visionBonusPx * 0.42))));
 
   return {
     weaponClass: w.weaponClass,
@@ -480,6 +501,10 @@ export function computeWeaponStats(stackOrId: ItemStack | string): EffectiveWeap
     hasOpticVisual,
     hasThermal,
     visionBonusPx,
+    visionRangePx,
+    visionFovDeg,
+    visionHalfFovRad,
+    camLeadPx,
     installedMods
   };
 }

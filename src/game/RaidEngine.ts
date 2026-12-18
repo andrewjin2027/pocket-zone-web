@@ -1707,9 +1707,15 @@ export class RaidEngine {
       }
     }
 
-    // Smooth camera follow
-    this.camX += (this.px - this.camX) * Math.min(1, dt * 10);
-    this.camY += (this.py - this.camY) * Math.min(1, dt * 10);
+    // Smooth camera follow with weapon/optic forward look-ahead (snipers & 4x optics pan further downrange!)
+    const modalBlockingCam = Boolean(
+      this.openContainer || this.bagOpen || this.bigMapOpen || this.pendingPerkChoices.length > 0
+    );
+    const camLead = modalBlockingCam ? 0 : activeEff ? activeEff.camLeadPx : 12;
+    const desiredCamX = this.px + Math.cos(this.aimAngle) * camLead;
+    const desiredCamY = this.py + Math.sin(this.aimAngle) * camLead;
+    this.camX += (desiredCamX - this.camX) * Math.min(1, dt * 7.5);
+    this.camY += (desiredCamY - this.camY) * Math.min(1, dt * 7.5);
 
     // Update Explored Fog-of-War & Building Roof Cutaway Alphas
     this.updateVisionAndRoofs(dt);
@@ -4168,18 +4174,19 @@ export class RaidEngine {
     const activeEff = wStack ? computeWeaponStats(wStack) : null;
     const eagleStacks = this.perkCount('perk_eagle_eye');
     const eventVisionDelta = this.activeEvent?.visionDeltaPx ?? 0;
-    const visionBonus = (activeEff?.visionBonusPx ?? 0) + eagleStacks * 65 + eventVisionDelta;
-    const coneMaxDist = Math.max(300, Math.round(490 + visionBonus));
-    const closeSenseDist = 135 + eagleStacks * 20;
+    const baseWeaponVision = activeEff ? activeEff.visionRangePx : 400;
+    const coneMaxDist = Math.max(290, Math.round(baseWeaponVision + eagleStacks * 65 + eventVisionDelta));
+    const coneHalfFov = activeEff ? activeEff.visionHalfFovRad : (136 * 0.5 * Math.PI) / 180;
+    const closeSenseDist = 128 + eagleStacks * 20;
 
-    // 6. Enemies (visible inside vision cone / close sense, OR when actively aiming/firing gunfire at the player!)
+    // 6. Enemies (visible inside weapon/optic vision cone / close sense, OR when actively aiming/firing gunfire!)
     for (const e of this.enemies) {
-      if (Math.abs(e.x - this.camX) > W * 0.65 || Math.abs(e.y - this.camY) > H * 0.65) continue;
+      if (Math.abs(e.x - this.camX) > W * 0.72 || Math.abs(e.y - this.camY) > H * 0.72) continue;
       const d = Math.hypot(e.x - this.px, e.y - this.py);
       if (d > coneMaxDist + 40) continue;
       const angDiff = Math.abs(this.normalizeAngle(Math.atan2(e.y - this.py, e.x - this.px) - this.aimAngle));
       const inCloseSense = d < closeSenseDist;
-      const inCone = angDiff < 1.15 && d < coneMaxDist;
+      const inCone = angDiff < coneHalfFov + 0.08 && d < coneMaxDist;
       const revealedByGunfire = e.firingRevealTimer > 0 && d < 370;
       const hiddenInGrass = this.isEnemyHiddenInGrassFromPlayer(e, Boolean(activeEff?.hasThermal));
       if (
@@ -4374,14 +4381,15 @@ export class RaidEngine {
       ctx.restore();
     }
 
-    // 11. Tactical Raycast Flashlight Cone & Fog-of-War Shroud
+    // 11. Tactical Raycast Vision Cone & Fog-of-War Shroud (dynamically shaped by weapon class & optic!)
     this.renderTacticalVisionOverlay(
       ctx,
       viewLeft,
       viewTop,
       W,
       H,
-      Math.max(280, Math.round(470 + visionBonus)),
+      coneMaxDist,
+      coneHalfFov,
       Boolean(activeEff?.hasThermal)
     );
 
@@ -4747,11 +4755,11 @@ export class RaidEngine {
     W: number,
     H: number,
     maxDist = 470,
+    halfFov = 1.04,
     hasThermal = false
   ): void {
     // Subtle tactical darkness outside raycasted vision cone (readable on mobile screens, never pitch-black!)
     const rayCount = 68;
-    const halfFov = 1.04; // ~120 degrees wide tactical cone
 
     const poly: Array<{ x: number; y: number }> = [];
     // Rear 360° close awareness perimeter (118px)
@@ -5183,11 +5191,15 @@ export class RaidEngine {
       }
     }
 
-    // 11. Center Player Beacon & Aim FOV Wedge
-    ctx.fillStyle = 'rgba(92, 242, 255, 0.18)';
+    // 11. Center Player Beacon & Live Weapon/Optic Aim FOV Wedge!
+    const activeWStack = this.getActiveWeaponStack();
+    const radarEff = activeWStack ? computeWeaponStats(activeWStack) : null;
+    const radarHalfFov = radarEff ? radarEff.visionHalfFovRad : 1.05;
+    const radarWedgeLen = Math.min(radius * 0.58, ((radarEff ? radarEff.visionRangePx : 400) / TILE_SIZE) * scale);
+    ctx.fillStyle = 'rgba(92, 242, 255, 0.2)';
     ctx.beginPath();
     ctx.moveTo(cx, cy);
-    ctx.arc(cx, cy, 20, this.aimAngle - 0.65, this.aimAngle + 0.65);
+    ctx.arc(cx, cy, radarWedgeLen, this.aimAngle - radarHalfFov, this.aimAngle + radarHalfFov);
     ctx.closePath();
     ctx.fill();
 

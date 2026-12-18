@@ -943,8 +943,8 @@ export const ITEMS: Record<string, ItemDef> = {
     maxStack: 1,
     searchSec: 0.4,
     icon: '🎯',
-    shortTag: '瞄具 · 射程+14%',
-    description: '【瞄具配件】经典俄式开放红点镜，射击散布 -16%，有效射程 +14%。',
+    shortTag: '瞄具 · 射程+14% · 视野+20/+8°',
+    description: '【瞄具配件】经典俄式开放红点镜，射击散布 -16%、射程 +14%，视野距离 +20px 且视野开角 +8°（更宽广）！',
     shopUnlockedLevel: 1,
     attachment: {
       slot: 'optic',
@@ -952,6 +952,8 @@ export const ITEMS: Record<string, ItemDef> = {
       compatibleClasses: ['pistol', 'smg', 'shotgun', 'ar', 'sniper', 'lmg'],
       spreadMult: 0.84,
       rangeMult: 1.14,
+      visionBonusPx: 20,
+      visionFovDeltaDeg: 8,
       grantsOpticVisual: true
     }
   },
@@ -966,8 +968,8 @@ export const ITEMS: Record<string, ItemDef> = {
     maxStack: 1,
     searchSec: 0.55,
     icon: '🎯',
-    shortTag: '瞄具 · 射程+22%',
-    description: '【瞄具配件】宽视场军用全息镜，散布 -24%、有效射程 +22%，视野探测距离 +35px。',
+    shortTag: '瞄具 · 射程+22% · 视野+45/-6°',
+    description: '【瞄具配件】军规全息镜，散布 -24%、有效射程 +22%，视野距离 +45px（开角微收 -6°）。',
     shopUnlockedLevel: 4,
     attachment: {
       slot: 'optic',
@@ -975,7 +977,8 @@ export const ITEMS: Record<string, ItemDef> = {
       compatibleClasses: ['smg', 'shotgun', 'ar', 'sniper', 'lmg'],
       spreadMult: 0.76,
       rangeMult: 1.22,
-      visionBonusPx: 35,
+      visionBonusPx: 45,
+      visionFovDeltaDeg: -6,
       grantsOpticVisual: true
     }
   },
@@ -990,8 +993,8 @@ export const ITEMS: Record<string, ItemDef> = {
     maxStack: 1,
     searchSec: 0.75,
     icon: '🔭',
-    shortTag: '4倍镜 · 射程+36%',
-    description: '【高倍光学镜】有效射程大幅提升 +36%、散布 -32%，且局内扇形视野探测距离延伸 +80px！',
+    shortTag: '4倍镜 · 视野+120/-26°',
+    description: '【高倍光学镜】有效射程 +36%、散布 -32%，前向视野大幅延伸 +120px 且镜头前探，但高倍视场角收窄 -26°！',
     shopUnlockedLevel: 5,
     attachment: {
       slot: 'optic',
@@ -999,7 +1002,8 @@ export const ITEMS: Record<string, ItemDef> = {
       compatibleClasses: ['ar', 'sniper', 'lmg'],
       spreadMult: 0.68,
       rangeMult: 1.36,
-      visionBonusPx: 80,
+      visionBonusPx: 120,
+      visionFovDeltaDeg: -26,
       grantsOpticVisual: true
     }
   },
@@ -1014,8 +1018,8 @@ export const ITEMS: Record<string, ItemDef> = {
     maxStack: 1,
     searchSec: 1.3,
     icon: '👁️',
-    shortTag: '大红热成像 · 透视热源',
-    description: '【绝密大红级配件】射程 +40%、散布 -35%、视野 +105px，并在局内实时以橙红热成像框高亮锁定视野内的所有敌人！',
+    shortTag: '大红热成像 · 视野+145/-30°',
+    description: '【绝密大红级配件】射程 +40%、散布 -35%、超远视野 +145px（热成像窄角 -30°），可透视草丛并以橙红热源框锁定敌人！',
     shopUnlockedLevel: 9,
     attachment: {
       slot: 'optic',
@@ -1023,7 +1027,8 @@ export const ITEMS: Record<string, ItemDef> = {
       compatibleClasses: ['smg', 'shotgun', 'ar', 'sniper', 'lmg'],
       spreadMult: 0.65,
       rangeMult: 1.4,
-      visionBonusPx: 105,
+      visionBonusPx: 145,
+      visionFovDeltaDeg: -30,
       grantsOpticVisual: true,
       grantsThermal: true
     }
