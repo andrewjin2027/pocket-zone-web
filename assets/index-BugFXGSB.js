@@ -651,9 +651,9 @@ var Di=Object.defineProperty;var Hi=(r,e,t)=>e in r?Di(r,e,{enumerable:!0,config
         <div id="r-minimap-hotspot" class="pointer-auto" title="点击展开战术大地图 [M]"
           style="position:fixed; right:12px; top:52px; width:148px; height:164px; border-radius:50%; cursor:pointer;"></div>
 
-        <div id="r-autopilot-banner" style="display:none; position:fixed; top:12px; left:50%; transform:translateX(-50%); z-index:26; padding:5px 14px; border-radius:999px; font-size:12px; font-weight:800; background:rgba(10,32,38,0.92); border:1.5px solid #5cf2ff; color:#8cf8ff; box-shadow:0 0 16px rgba(92,242,255,0.35); pointer-events:none; white-space:nowrap;"></div>
+        <div id="r-autopilot-banner" style="display:none; position:fixed; top:50px; left:50%; transform:translateX(-50%); z-index:26; padding:5px 14px; border-radius:999px; font-size:12px; font-weight:800; background:rgba(10,32,38,0.92); border:1.5px solid #5cf2ff; color:#8cf8ff; box-shadow:0 0 16px rgba(92,242,255,0.35); pointer-events:none; white-space:nowrap;"></div>
 
-        <div id="r-alarm-banner" style="display:none; position:fixed; top:56px; left:50%; transform:translateX(-50%); z-index:25; padding:6px 16px; border-radius:6px; font-size:12px; font-weight:900; background:rgba(48,8,12,0.92); border:2px solid #ff4252; color:#ff9ca4; box-shadow:0 0 18px rgba(255,48,68,0.45); pointer-events:none; white-space:nowrap;"></div>
+        <div id="r-alarm-banner" style="display:none; position:fixed; top:84px; left:50%; transform:translateX(-50%); z-index:25; padding:6px 16px; border-radius:6px; font-size:12px; font-weight:900; background:rgba(48,8,12,0.92); border:2px solid #ff4252; color:#ff9ca4; box-shadow:0 0 18px rgba(255,48,68,0.45); pointer-events:none; white-space:nowrap;"></div>
 
         <div class="toast-stack" id="r-toasts"></div>
 
