@@ -93,6 +93,9 @@ export class RaidAutoPilot {
   private corpsesLootedCount = 0;
   private packedAtFill = false;
   private lastOpenContId: string | null = null;
+  private lootReviewTimer = 0;
+  private safeStashCooldown = 0;
+  private lootedAndReadyToClose = false;
   private fireTapToggle = false;
   private fireTapTimer = 0;
   private throwCooldown = 0;
@@ -116,6 +119,9 @@ export class RaidAutoPilot {
     this.corpsesLootedCount = 0;
     this.packedAtFill = false;
     this.lastOpenContId = null;
+    this.lootReviewTimer = 0;
+    this.safeStashCooldown = 0;
+    this.lootedAndReadyToClose = false;
     this.fireTapToggle = false;
     this.fireTapTimer = 0;
     this.throwCooldown = 0;
@@ -199,48 +205,91 @@ export class RaidAutoPilot {
     const immediateThreat = visibleEnemies.find((x) => x.d < 390)?.e ?? null;
     const closeDanger = visibleEnemies.find((x) => x.d < 195)?.e ?? null;
 
-    // 2. Smart Open Container Looting (stashes Mythic Reds / Legendaries / Keycards into Safe Box first!)
+    // 2. Smart Open Container Looting (paced deliberately so viewer can clearly see every looted item!)
     if (ctx.openContainer) {
       if (closeDanger) {
+        this.lootReviewTimer = 0;
+        this.lootedAndReadyToClose = false;
         ctx.closeOverlays();
       } else {
         const cont = ctx.openContainer;
         if (this.lastOpenContId !== cont.id) {
           this.lastOpenContId = cont.id;
+          this.lootReviewTimer = 0;
+          this.safeStashCooldown = 0.45;
+          this.lootedAndReadyToClose = false;
           this.lootedCount++;
           if (cont.kind === 'corpse_bag' || cont.id.startsWith('boss_loot_')) {
             this.corpsesLootedCount++;
           }
         }
-        // Automatically move revealed Mythic/Legendary/Keycard/Artifact items into Safe Box!
-        for (const st of [...cont.items]) {
-          if (!st.inspected) continue;
-          const def = ITEMS[st.itemId];
-          if (
-            def &&
-            (def.rarity === 'mythic' ||
-              def.rarity === 'legendary' ||
-              def.category === 'keycard' ||
-              def.category === 'artifact')
-          ) {
-            ctx.lootSafeItem(st.uid);
+        this.safeStashCooldown = Math.max(0, this.safeStashCooldown - ctx.dt);
+
+        // Move revealed Mythic/Legendary/Keycard/Artifact items into Safe Box one at a time so viewer sees it!
+        if (this.safeStashCooldown <= 0) {
+          const rareItem = cont.items.find((st) => {
+            if (!st.inspected) return false;
+            const def = ITEMS[st.itemId];
+            return Boolean(
+              def &&
+                (def.rarity === 'mythic' ||
+                  def.rarity === 'legendary' ||
+                  def.category === 'keycard' ||
+                  def.category === 'artifact')
+            );
+          });
+          if (rareItem) {
+            const def = ITEMS[rareItem.itemId];
+            this.statusText = `🔒 存入安全箱：${def?.cnName ?? '珍稀物资'}`;
+            ctx.lootSafeItem(rareItem.uid);
+            this.safeStashCooldown = 0.45;
+            return { input: out, aimAngle, statusText: this.statusText };
           }
         }
+
         const allRevealed = cont.items.every((i) => i.inspected);
         if (cont.items.length === 0) {
-          ctx.closeOverlays();
-          this.ignoredContainerIds.add(cont.id);
+          this.lootReviewTimer += ctx.dt;
+          this.statusText = `✅ 已搜空：${cont.nameCn}`;
+          if (this.lootReviewTimer >= 0.45) {
+            this.lootReviewTimer = 0;
+            this.lootedAndReadyToClose = false;
+            ctx.closeOverlays();
+            this.ignoredContainerIds.add(cont.id);
+          }
+        } else if (this.lootedAndReadyToClose) {
+          this.lootReviewTimer += ctx.dt;
+          this.statusText = `📦 背包已满，保留剩余物资：${cont.nameCn}`;
+          if (this.lootReviewTimer >= 0.55) {
+            this.lootReviewTimer = 0;
+            this.lootedAndReadyToClose = false;
+            this.ignoredContainerIds.add(cont.id);
+            ctx.closeOverlays();
+          }
         } else if (allRevealed) {
-          this.statusText = `⚡ 一键全拿：${cont.nameCn}`;
-          ctx.autoPackBackpack();
-          ctx.lootAllContainer();
-          this.ignoredContainerIds.add(cont.id);
-          if (ctx.openContainer) ctx.closeOverlays();
+          this.lootReviewTimer += ctx.dt;
+          const remain = Math.max(0, 1.25 - this.lootReviewTimer);
+          this.statusText = `👀 查看物资：${cont.nameCn} (${remain.toFixed(1)}s后拿取)`;
+          if (this.lootReviewTimer >= 1.25) {
+            this.lootReviewTimer = 0;
+            this.statusText = `⚡ 一键全拿：${cont.nameCn}`;
+            ctx.autoPackBackpack();
+            ctx.lootAllContainer();
+            if (!ctx.openContainer || ctx.openContainer.items.length === 0) {
+              this.ignoredContainerIds.add(cont.id);
+            } else {
+              this.lootedAndReadyToClose = true;
+            }
+          }
         } else {
+          this.lootReviewTimer = 0;
           this.statusText = `🔍 鉴定搜刮：${cont.nameCn}`;
         }
         return { input: out, aimAngle, statusText: this.statusText };
       }
+    } else {
+      this.lootReviewTimer = 0;
+      this.lootedAndReadyToClose = false;
     }
 
     // 3. Survival Priority: Smart Healing (Bleeding / Poison / High Rad / Low HP)
@@ -301,14 +350,27 @@ export class RaidAutoPilot {
 
       const isRanged = immediateThreat.kind === 'bandit' || immediateThreat.kind === 'boss_warlord';
       const isBoss = immediateThreat.kind === 'boss_butcher' || immediateThreat.kind === 'boss_warlord';
-      this.statusText = isBoss
-        ? '☠️ 战术风筝首领交火!'
-        : isRanged
-          ? '🔫 侧移对枪武装强盗'
-          : '🔫 走位风筝清剿变异体';
 
-      // Fire weapon cleanly (auto holds trigger, semi-auto taps smoothly!)
-      if (ctx.reloadTimer <= 0 && !ctx.weaponJammed && ctx.medTimer <= 0 && ctx.activeMag > 0) {
+      // Strict Aim-Before-Fire Lock: NEVER pull the trigger while barrel is still turning onto target!
+      let aimDiff = targetAng - ctx.aimAngle;
+      while (aimDiff > Math.PI) aimDiff -= Math.PI * 2;
+      while (aimDiff < -Math.PI) aimDiff += Math.PI * 2;
+      const absAimErr = Math.abs(aimDiff);
+      const wClass = ctx.activeEff?.weaponClass;
+      const lockThreshold =
+        wClass === 'sniper' ? 0.08 : wClass === 'shotgun' || wClass === 'smg' ? 0.16 : 0.11;
+      const isAimLocked = absAimErr <= lockThreshold;
+
+      this.statusText = !isAimLocked
+        ? '🎯 转身锁定目标中...'
+        : isBoss
+          ? '☠️ 战术风筝首领交火!'
+          : isRanged
+            ? '🔫 侧移对枪武装强盗'
+            : '🔫 走位风筝清剿变异体';
+
+      // Only fire once the barrel/crosshair is truly aligned with the enemy!
+      if (isAimLocked && ctx.reloadTimer <= 0 && !ctx.weaponJammed && ctx.medTimer <= 0 && ctx.activeMag > 0) {
         if (ctx.activeEff?.automatic) {
           out.firingHeld = true;
         } else if (this.fireTapTimer <= 0) {
