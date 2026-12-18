@@ -22,6 +22,7 @@ import {
   RaidEventModifier,
   RaidZoneConfig,
   TileKind,
+  WorldProp,
   ZoneId
 } from '../types/game';
 
@@ -55,6 +56,7 @@ export interface GeneratedRaidMap {
   archetypeNameCn: string;
   poiLabels: MapPoiLabel[];
   districts: MapDistrictRect[];
+  props: WorldProp[];
 }
 
 function pickWeighted<T>(entries: Array<{ item: T; weight: number }>): T {
@@ -1794,6 +1796,145 @@ export function generateRaidMap(zone: RaidZoneConfig, eventMod?: RaidEventModifi
     });
   }
 
+  // 10. Generate 2.5D Scenic Environmental Props (Pine Groves, Autumn Maples, Roadside Lamps, Wrecked Cars & Billboards!)
+  // Purely scenic foliage/roadside atmosphere with canopy-fade occlusion — never blocks BFS or traps players!
+  const props: WorldProp[] = [];
+  let propSeq = 1;
+  const occupiedPropGrid = new Set<string>();
+  const propBucketKey = (tx: number, ty: number) => `${Math.floor(tx / 3)},${Math.floor(ty / 3)}`;
+
+  const isRoadAdjacent = (tx: number, ty: number): boolean => {
+    return (
+      tiles[ty - 1]?.[tx] === 'road' ||
+      tiles[ty + 1]?.[tx] === 'road' ||
+      tiles[ty]?.[tx - 1] === 'road' ||
+      tiles[ty]?.[tx + 1] === 'road'
+    );
+  };
+
+  const canPlacePropAt = (tx: number, ty: number, minRoomPad = 2): boolean => {
+    if (tx < 4 || ty < 4 || tx >= S - 4 || ty >= S - 4) return false;
+    if (roomIds[ty][tx] !== -1) return false;
+    const t = tiles[ty][tx];
+    if (t !== 'grass' && t !== 'dirt' && t !== 'tall_grass') return false;
+    if (doorClearTiles.has(keyTile(tx, ty))) return false;
+    if (Math.hypot(tx - startTileX, ty - startTileY) < 6) return false;
+    for (const ext of extractions) {
+      if (Math.hypot(tx - ext.x / TILE_SIZE, ty - ext.y / TILE_SIZE) < 6) return false;
+    }
+    if (minRoomPad > 0) {
+      for (let oy = -minRoomPad; oy <= minRoomPad; oy++) {
+        for (let ox = -minRoomPad; ox <= minRoomPad; ox++) {
+          if (roomIds[ty + oy]?.[tx + ox] !== -1) return false;
+        }
+      }
+    }
+    return true;
+  };
+
+  // 10A. Roadside Soviet Street Lamps, Wrecked Cars & Overgrown Billboards!
+  const targetLamps = Math.min(48, Math.max(10, Math.round(S * 0.14)));
+  const targetCars = Math.min(26, Math.max(6, Math.round(S * 0.08)));
+  const targetSigns = Math.min(12, Math.max(3, Math.round(S * 0.035)));
+  let placedLamps = 0;
+  let placedCars = 0;
+  let placedSigns = 0;
+
+  for (let tries = 0; tries < S * 26 && (placedLamps < targetLamps || placedCars < targetCars || placedSigns < targetSigns); tries++) {
+    const tx = randInt(6, S - 7);
+    const ty = randInt(6, S - 7);
+    if (!isRoadAdjacent(tx, ty)) continue;
+    if (!canPlacePropAt(tx, ty, 1)) continue;
+    const bKey = propBucketKey(tx, ty);
+    if (occupiedPropGrid.has(bKey)) continue;
+
+    const wx = (tx + 0.5) * TILE_SIZE;
+    const wy = (ty + 0.5) * TILE_SIZE;
+    if (placedLamps < targetLamps && Math.random() < 0.55) {
+      props.push({
+        id: `prop_${propSeq++}`,
+        kind: 'street_lamp',
+        x: wx,
+        y: wy,
+        variant: propSeq & 3,
+        scale: 1,
+        lightOn: Math.random() < 0.62
+      });
+      occupiedPropGrid.add(bKey);
+      placedLamps++;
+    } else if (placedCars < targetCars && Math.random() < 0.55) {
+      props.push({
+        id: `prop_${propSeq++}`,
+        kind: 'wrecked_car',
+        x: wx,
+        y: wy,
+        variant: propSeq & 3,
+        scale: 0.95 + Math.random() * 0.12,
+        lightOn: Math.random() < 0.32
+      });
+      occupiedPropGrid.add(bKey);
+      placedCars++;
+    } else if (placedSigns < targetSigns) {
+      props.push({
+        id: `prop_${propSeq++}`,
+        kind: 'ruin_sign',
+        x: wx,
+        y: wy,
+        variant: propSeq & 3,
+        scale: 1
+      });
+      occupiedPropGrid.add(bKey);
+      placedSigns++;
+    }
+  }
+
+  // 10B. Towering Pine Groves & Vibrant Autumn Maple Accent Trees (Liminaut Forest Vibe!)
+  const areaScale = (S * S) / (128 * 128);
+  const forestDensity =
+    zone.theme === 'grassland'
+      ? 1.15
+      : zone.theme === 'swamp'
+        ? 0.95
+        : zone.theme === 'urban'
+          ? 0.8
+          : zone.theme === 'industrial'
+            ? 0.65
+            : 0.35;
+  const targetTrees = Math.min(440, Math.round(78 * areaScale * forestDensity));
+  const mapleShare =
+    zone.theme === 'grassland'
+      ? 0.28
+      : zone.theme === 'urban'
+        ? 0.32
+        : zone.theme === 'industrial'
+          ? 0.22
+          : zone.theme === 'swamp'
+            ? 0.14
+            : 0.08;
+
+  let placedTrees = 0;
+  for (let tries = 0; tries < targetTrees * 7 && placedTrees < targetTrees; tries++) {
+    const tx = randInt(5, S - 6);
+    const ty = randInt(5, S - 6);
+    if (!canPlacePropAt(tx, ty, 2)) continue;
+    const bKey = propBucketKey(tx, ty);
+    if (occupiedPropGrid.has(bKey)) continue;
+    occupiedPropGrid.add(bKey);
+    const isMaple = Math.random() < mapleShare;
+    props.push({
+      id: `prop_${propSeq++}`,
+      kind: isMaple ? 'autumn_maple' : 'pine_tree',
+      x: (tx + 0.25 + Math.random() * 0.5) * TILE_SIZE,
+      y: (ty + 0.25 + Math.random() * 0.5) * TILE_SIZE,
+      variant: propSeq & 3,
+      scale: 0.88 + Math.random() * 0.28
+    });
+    placedTrees++;
+  }
+
+  // Pre-sort props by Y anchor so 2.5D painter's order renders cleanly at 60FPS!
+  props.sort((a, b) => a.y - b.y);
+
   return {
     width: S,
     height: S,
@@ -1808,6 +1949,7 @@ export function generateRaidMap(zone: RaidZoneConfig, eventMod?: RaidEventModifi
     playerStart,
     archetypeNameCn: archetype.nameCn,
     poiLabels,
-    districts
+    districts,
+    props
   };
 }

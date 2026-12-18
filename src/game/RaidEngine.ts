@@ -4,6 +4,7 @@ import {
   drawPixelEnemy,
   drawPixelExtractionZone,
   drawPixelStalker,
+  getPropSprite,
   getTileSprite
 } from '../assets/PixelSprites';
 import { SoundManager } from '../audio/SoundManager';
@@ -230,6 +231,7 @@ export interface RaidHudState {
   districtInfo: { icon: string; name: string; shortTag: string; color: string } | null;
   activeAlarm: { level: AlarmLevel; label: string; timeLeft: number } | null;
   radarJammed: boolean;
+  weatherClock: { timeStr: string; icon: string; label: string; tempC: number };
 }
 
 export class RaidEngine {
@@ -281,6 +283,12 @@ export class RaidEngine {
   private radarSweepAngle = 0;
   private radarJamStrength = 0;
   private radarJamSoundTimer = 0;
+  // Liminaut-inspired Atmospheric Lighting, Volumetric Fog & Ambient Life (leaves + flying crows!)
+  private raidStartMinutes = 8 * 60 + 15; // In-raid starting clock minutes (0..1440)
+  private fogTileCanvas: HTMLCanvasElement | null = null;
+  private ambientMotes: Array<{ x: number; y: number; vx: number; vy: number; size: number; color: string; phase: number; kind: 'leaf' | 'dust' }> = [];
+  private ambientCrows: Array<{ x: number; y: number; vx: number; vy: number; flapPhase: number; size: number }> = [];
+  private crowSpawnTimer = 14;
   private activeWeaponSlot: 'primary' | 'secondary' = 'primary';
   private fireCooldown = 0;
   private reloadTimer = 0;
@@ -422,6 +430,20 @@ export class RaidEngine {
     this.radarSweepAngle = 0;
     this.radarJamStrength = 0;
     this.radarJamSoundTimer = 0;
+
+    // Roll atmospheric starting time-of-day (Overcast Morning / Misty Dusk / Deep Atmospheric Night!)
+    if (this.activeEvent?.id === 'ev_clear_patrol') {
+      this.raidStartMinutes = 7 * 60 + 45; // Crisp morning overcast 07:45
+    } else if (this.activeEvent?.id === 'ev_rad_fog') {
+      this.raidStartMinutes = 17 * 60 + 15; // Eerie misty dusk 17:15
+    } else if (this.activeEvent?.id === 'ev_blood_moon') {
+      this.raidStartMinutes = 20 * 60 + 30; // Deep atmospheric night 20:30
+    } else {
+      const presets = [8 * 60 + 10, 16 * 60 + 45, 20 * 60 + 10];
+      this.raidStartMinutes = presets[Math.floor(Math.random() * presets.length)];
+    }
+    this.initAmbientLife();
+    this.ensureFogTexture();
     this.activeWeaponSlot = this.save.loadout.primary ? 'primary' : 'secondary';
     this.fireCooldown = 0;
     this.reloadTimer = 0;
@@ -1777,6 +1799,7 @@ export class RaidEngine {
     this.updateBullets(dt);
     this.updateEnemies(dt);
     this.updateParticles(dt);
+    this.updateAmbientLife(dt);
     this.updateExtraction(dt);
 
     this.emitHudSnapshot(nearbyAction, searchingIdx, searchRatio);
@@ -4066,8 +4089,148 @@ export class RaidEngine {
             timeLeft: Math.ceil(this.activeAlarm.timer)
           }
         : null,
-      radarJammed: this.radarJamStrength > 0.12
+      radarJammed: this.radarJamStrength > 0.12,
+      weatherClock: this.getWeatherClockInfo()
     });
+  }
+
+  private getCurrentRaidHour(): number {
+    // 1 real minute advances ~20 in-game minutes so raids transition organically from overcast -> dusk -> night!
+    const totalMin = (this.raidStartMinutes + (this.elapsed / 60) * 20) % (24 * 60);
+    return totalMin / 60;
+  }
+
+  private getNightFactor(): number {
+    const h = this.getCurrentRaidHour();
+    // 0.0 = bright overcast day (07:30..16:00), smoothly transitions across dusk (16:00..20:00) -> 1.0 deep night (20:00..05:00)
+    if (h >= 7.5 && h <= 16.0) return 0.05;
+    if (h > 16.0 && h < 20.0) return 0.05 + ((h - 16.0) / 4.0) * 0.95;
+    if (h >= 5.0 && h < 7.5) return 1.0 - ((h - 5.0) / 2.5) * 0.95;
+    return 1.0;
+  }
+
+  private getWeatherClockInfo(): RaidHudState['weatherClock'] {
+    const h = this.getCurrentRaidHour();
+    const hh = String(Math.floor(h)).padStart(2, '0');
+    const mm = String(Math.floor((h % 1) * 60)).padStart(2, '0');
+    const night = this.getNightFactor();
+    const isFogEvent = this.activeEvent?.id === 'ev_rad_fog' || this.zone?.theme === 'swamp';
+    const isNight = night >= 0.72;
+    const isDusk = night >= 0.25 && night < 0.72;
+    const icon = isNight ? '🌙' : isFogEvent ? '🌫️' : isDusk ? '🌇' : '☁️';
+    const label = isNight
+      ? isFogEvent
+        ? '夜雾'
+        : '深夜'
+      : isDusk
+        ? '黄昏薄雾'
+        : isFogEvent
+          ? '阴雾'
+          : '多云';
+    const tempC = Math.round(isNight ? 9 : isDusk ? 12 : 14);
+    return { timeStr: `${hh}:${mm}`, icon, label, tempC };
+  }
+
+  private ensureFogTexture(): void {
+    if (this.fogTileCanvas) return;
+    const sz = 256;
+    const c = document.createElement('canvas');
+    c.width = sz;
+    c.height = sz;
+    const g = c.getContext('2d')!;
+    // Seamless wrap-around drifting mist puffs (drawn wrapped across edges so tiling has ZERO seams!)
+    const puffs = [
+      { x: 48, y: 54, r: 72, a: 0.2 },
+      { x: 176, y: 82, r: 84, a: 0.18 },
+      { x: 112, y: 178, r: 78, a: 0.22 },
+      { x: 220, y: 210, r: 66, a: 0.16 },
+      { x: 28, y: 196, r: 62, a: 0.15 }
+    ];
+    for (const p of puffs) {
+      for (const ox of [-sz, 0, sz]) {
+        for (const oy of [-sz, 0, sz]) {
+          const px = p.x + ox;
+          const py = p.y + oy;
+          if (px + p.r < 0 || px - p.r > sz || py + p.r < 0 || py - p.r > sz) continue;
+          const grad = g.createRadialGradient(px, py, 6, px, py, p.r);
+          grad.addColorStop(0, `rgba(182, 204, 200, ${p.a})`);
+          grad.addColorStop(0.55, `rgba(148, 174, 176, ${p.a * 0.45})`);
+          grad.addColorStop(1, 'rgba(130, 155, 160, 0)');
+          g.fillStyle = grad;
+          g.beginPath();
+          g.arc(px, py, p.r, 0, Math.PI * 2);
+          g.fill();
+        }
+      }
+    }
+    this.fogTileCanvas = c;
+  }
+
+  private initAmbientLife(): void {
+    this.ambientMotes = [];
+    this.ambientCrows = [];
+    this.crowSpawnTimer = 10 + Math.random() * 14;
+    const isAutumn =
+      this.zone?.theme === 'grassland' || this.zone?.theme === 'urban' || this.zone?.theme === 'industrial';
+    for (let i = 0; i < 34; i++) {
+      const isLeaf = isAutumn && i < 14;
+      this.ambientMotes.push({
+        x: Math.random() * 1400,
+        y: Math.random() * 900,
+        vx: isLeaf ? 18 + Math.random() * 20 : 7 + Math.random() * 10,
+        vy: isLeaf ? 12 + Math.random() * 14 : 4 + Math.random() * 8,
+        size: isLeaf ? 3 : 2,
+        color: isLeaf
+          ? i % 2 === 0
+            ? '#d47c31'
+            : '#e8aa46'
+          : this.zone?.theme === 'sarcophagus'
+            ? '#d9c4a3'
+            : '#c7ddd4',
+        phase: Math.random() * Math.PI * 2,
+        kind: isLeaf ? 'leaf' : 'dust'
+      });
+    }
+  }
+
+  private updateAmbientLife(dt: number): void {
+    const W = Math.max(800, this.canvas.width);
+    const H = Math.max(600, this.canvas.height);
+    for (const m of this.ambientMotes) {
+      m.phase += dt * (m.kind === 'leaf' ? 3.2 : 1.4);
+      m.x += (m.vx + Math.sin(m.phase) * (m.kind === 'leaf' ? 12 : 4)) * dt;
+      m.y += (m.vy + Math.cos(m.phase * 0.8) * (m.kind === 'leaf' ? 6 : 3)) * dt;
+      if (m.x > W + 16) m.x = -12;
+      if (m.y > H + 16) m.y = -12;
+    }
+
+    // Occasional overhead crow flock gliding diagonally across the ruins (just like Liminaut!)
+    this.crowSpawnTimer -= dt;
+    if (this.crowSpawnTimer <= 0 && this.ambientCrows.length === 0) {
+      this.crowSpawnTimer = 18 + Math.random() * 18;
+      const fromLeft = Math.random() < 0.5;
+      const baseY = 60 + Math.random() * (H * 0.55);
+      const count = 4 + Math.floor(Math.random() * 3);
+      for (let i = 0; i < count; i++) {
+        this.ambientCrows.push({
+          x: fromLeft ? -30 - i * 26 - Math.random() * 18 : W + 30 + i * 26 + Math.random() * 18,
+          y: baseY + (Math.random() - 0.5) * 65,
+          vx: (fromLeft ? 1 : -1) * (125 + Math.random() * 35),
+          vy: (Math.random() - 0.5) * 28 - 10,
+          flapPhase: Math.random() * Math.PI * 2,
+          size: 4 + Math.random() * 2
+        });
+      }
+    }
+    for (let i = this.ambientCrows.length - 1; i >= 0; i--) {
+      const c = this.ambientCrows[i];
+      c.x += c.vx * dt;
+      c.y += c.vy * dt;
+      c.flapPhase += dt * 13;
+      if (c.x < -120 || c.x > W + 120 || c.y < -120 || c.y > H + 120) {
+        this.ambientCrows.splice(i, 1);
+      }
+    }
   }
 
   private getTerrainHudInfo(tile: TileKind): RaidHudState['terrainInfo'] {
@@ -4137,6 +4300,24 @@ export class RaidEngine {
       }
     }
 
+    // 1.5 Crisp 2.5D Wall Ground Drop-Shadows (gives buildings instant 3D depth over grass & floors!)
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.32)';
+    for (let ty = minTy; ty <= maxTy; ty++) {
+      for (let tx = minTx; tx <= maxTx; tx++) {
+        const t = this.map.tiles[ty][tx];
+        if (t === 'wall_brick' || t === 'wall_concrete') {
+          const south = this.map.tiles[ty + 1]?.[tx];
+          if (south && south !== 'wall_brick' && south !== 'wall_concrete') {
+            ctx.fillRect(tx * TILE_SIZE, (ty + 1) * TILE_SIZE, TILE_SIZE, 10);
+          }
+          const east = this.map.tiles[ty]?.[tx + 1];
+          if (east && east !== 'wall_brick' && east !== 'wall_concrete') {
+            ctx.fillRect((tx + 1) * TILE_SIZE, ty * TILE_SIZE + 6, 7, TILE_SIZE);
+          }
+        }
+      }
+    }
+
     // 2. Blood Decals (viewport culled)
     for (const d of this.decals) {
       if (Math.abs(d.x - this.camX) > W * 0.65 || Math.abs(d.y - this.camY) > H * 0.65) continue;
@@ -4184,6 +4365,9 @@ export class RaidEngine {
     const coneMaxDist = Math.max(290, Math.round(baseWeaponVision + eagleStacks * 65 + eventVisionDelta));
     const coneHalfFov = activeEff ? activeEff.visionHalfFovRad : (136 * 0.5 * Math.PI) / 180;
     const closeSenseDist = 128 + eagleStacks * 20;
+
+    // 5.5 2.5D Scenic Props BEHIND Player (Wrecked Cars + Trees/Lamps/Signs with y <= playerY!)
+    this.drawWorldPropsPass(ctx, viewLeft, viewTop, W, H, 'behind');
 
     // 6. Enemies (visible inside weapon/optic vision cone / close sense, OR when actively aiming/firing gunfire!)
     for (const e of this.enemies) {
@@ -4346,6 +4530,9 @@ export class RaidEngine {
     }
     ctx.globalAlpha = 1;
 
+    // 9.5 2.5D Foreground Tall Props IN FRONT OF Player (overhanging Pine Spires & Autumn Maples with canopy fade!)
+    this.drawWorldPropsPass(ctx, viewLeft, viewTop, W, H, 'front');
+
     // 10. Building Roof Cutaways (viewport culled for 60FPS on 66-building mega-maps!)
     for (let i = 0; i < this.map.rooms.length; i++) {
       const alpha = this.roomRoofAlpha[i];
@@ -4391,7 +4578,8 @@ export class RaidEngine {
       ctx.restore();
     }
 
-    // 11. Tactical Raycast Vision Cone & Fog-of-War Shroud (dynamically shaped by weapon class & optic!)
+    // 11. Tactical Raycast Vision Cone & Fog-of-War Shroud (dynamically shaped by weapon class & optic + Day/Dusk/Night!)
+    const nightFactor = this.getNightFactor();
     this.renderTacticalVisionOverlay(
       ctx,
       viewLeft,
@@ -4400,8 +4588,36 @@ export class RaidEngine {
       H,
       coneMaxDist,
       coneHalfFov,
-      Boolean(activeEff?.hasThermal)
+      Boolean(activeEff?.hasThermal),
+      nightFactor
     );
+
+    // 11.2 Warm Practical Street Lamp & Wrecked Car Headlight Pools (glow richly at Dusk & Night!)
+    if (nightFactor > 0.16 && this.map.props.length > 0) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'screen';
+      const lampIntensity = Math.min(1, (nightFactor - 0.12) * 1.15);
+      for (const p of this.map.props) {
+        if (!p.lightOn) continue;
+        if (p.x < viewLeft - 140 || p.x > viewLeft + W + 140 || p.y < viewTop - 140 || p.y > viewTop + H + 140) continue;
+        const flicker = 0.92 + 0.08 * Math.sin(this.elapsed * 9 + p.x * 0.13);
+        const lx = p.kind === 'street_lamp' ? p.x + 12 : p.x + 36;
+        const ly = p.kind === 'street_lamp' ? p.y - 12 : p.y - 4;
+        const rad = p.kind === 'street_lamp' ? 128 : 92;
+        const lg = ctx.createRadialGradient(lx, ly, 4, lx, ly, rad);
+        lg.addColorStop(0, `rgba(255, 214, 128, ${0.42 * lampIntensity * flicker})`);
+        lg.addColorStop(0.45, `rgba(245, 178, 86, ${0.18 * lampIntensity * flicker})`);
+        lg.addColorStop(1, 'rgba(245, 178, 86, 0)');
+        ctx.fillStyle = lg;
+        ctx.beginPath();
+        ctx.arc(lx, ly, rad, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    // 11.3 Multi-Layer Seamless Drifting Volumetric Fog (Liminaut Forest & Ruin Mist!)
+    this.renderVolumetricFog(ctx, viewLeft, viewTop, W, H, nightFactor);
 
     // 11.5 Self-Illuminating Roaming Anomaly Glow (never invisible in peripheral darkness!)
     for (const a of this.map.anomalies) {
@@ -4544,6 +4760,9 @@ export class RaidEngine {
     }
 
     ctx.restore();
+
+    // 13.2 Ambient Wind-Blown Autumn Leaves, Dust Motes & Overhead Passing Crow Flocks!
+    this.renderAmbientLife(ctx);
 
     // 13.5 Flashbang Double-Vision Afterimage Ghosting + Peak Whiteout Blind Overlay!
     if (this.flashGhostTimer > 0 || this.flashBlindTimer > 0) {
@@ -4758,6 +4977,126 @@ export class RaidEngine {
     ctx.restore();
   }
 
+  private drawWorldPropsPass(
+    ctx: CanvasRenderingContext2D,
+    viewLeft: number,
+    viewTop: number,
+    W: number,
+    H: number,
+    pass: 'behind' | 'front'
+  ): void {
+    if (!this.map || !this.zone || this.map.props.length === 0) return;
+    const theme = this.zone.theme;
+    for (const p of this.map.props) {
+      const isGroundProp = p.kind === 'wrecked_car';
+      const inBehindPass = isGroundProp || p.y <= this.py + 4;
+      if (pass === 'behind' && !inBehindPass) continue;
+      if (pass === 'front' && inBehindPass) continue;
+
+      if (p.x < viewLeft - 120 || p.x > viewLeft + W + 120 || p.y < viewTop - 135 || p.y > viewTop + H + 110) {
+        continue;
+      }
+
+      const sp = getPropSprite(p.kind, theme, p.variant);
+      const drawW = Math.round(sp.width * 1.48 * p.scale);
+      const drawH = Math.round(sp.height * 1.48 * p.scale);
+      const dx = Math.round(p.x - drawW * 0.5);
+      const dy = Math.round(p.y - drawH + (isGroundProp ? 14 : 12));
+
+      // Smooth 2.5D Canopy Fade when Player walks behind/under a towering pine or autumn maple!
+      let alpha = 1.0;
+      if (
+        pass === 'front' &&
+        (p.kind === 'pine_tree' || p.kind === 'autumn_maple' || p.kind === 'ruin_sign') &&
+        Math.abs(this.px - p.x) < drawW * 0.46 &&
+        this.py < p.y + 8 &&
+        this.py > dy - 8
+      ) {
+        alpha = 0.36;
+      }
+
+      if (alpha < 1) {
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.drawImage(sp, dx, dy, drawW, drawH);
+        ctx.restore();
+      } else {
+        ctx.drawImage(sp, dx, dy, drawW, drawH);
+      }
+    }
+  }
+
+  private renderVolumetricFog(
+    ctx: CanvasRenderingContext2D,
+    viewLeft: number,
+    viewTop: number,
+    W: number,
+    H: number,
+    nightFactor: number
+  ): void {
+    if (!this.fogTileCanvas) return;
+    const isFoggyZone = this.zone?.theme === 'swamp' || this.activeEvent?.id === 'ev_rad_fog';
+    const baseOpacity = isFoggyZone
+      ? 0.42 + nightFactor * 0.2
+      : 0.16 + nightFactor * 0.26;
+    const tileW = 460;
+    const tileH = 460;
+
+    ctx.save();
+    ctx.imageSmoothingEnabled = true;
+    // Layer 1: Slow northeast drifting low mist
+    const offX1 = (this.elapsed * 16) % tileW;
+    const offY1 = (this.elapsed * 6) % tileH;
+    ctx.globalAlpha = baseOpacity;
+    const startX1 = Math.floor((viewLeft - offX1) / tileW) * tileW + offX1;
+    const startY1 = Math.floor((viewTop - offY1) / tileH) * tileH + offY1;
+    for (let y = startY1 - tileH; y < viewTop + H + tileH; y += tileH) {
+      for (let x = startX1 - tileW; x < viewLeft + W + tileW; x += tileW) {
+        ctx.drawImage(this.fogTileCanvas, x, y, tileW, tileH);
+      }
+    }
+
+    // Layer 2: Counter-drifting wispy upper fog layer
+    const offX2 = ((-this.elapsed * 11) % tileW + tileW) % tileW;
+    const offY2 = (this.elapsed * 4) % tileH;
+    ctx.globalAlpha = baseOpacity * 0.65;
+    const startX2 = Math.floor((viewLeft - offX2) / tileW) * tileW + offX2;
+    const startY2 = Math.floor((viewTop - offY2) / tileH) * tileH + offY2;
+    for (let y = startY2 - tileH; y < viewTop + H + tileH; y += tileH) {
+      for (let x = startX2 - tileW; x < viewLeft + W + tileW; x += tileW) {
+        ctx.drawImage(this.fogTileCanvas, x, y, tileW, tileH);
+      }
+    }
+    ctx.restore();
+  }
+
+  private renderAmbientLife(ctx: CanvasRenderingContext2D): void {
+    ctx.save();
+    // 1. Drifting Autumn Leaves & Atmospheric Dust Motes
+    for (const m of this.ambientMotes) {
+      ctx.globalAlpha = m.kind === 'leaf' ? 0.72 : 0.3;
+      ctx.fillStyle = m.color;
+      if (m.kind === 'leaf') {
+        ctx.fillRect(Math.round(m.x), Math.round(m.y), 3, 2);
+      } else {
+        ctx.fillRect(Math.round(m.x), Math.round(m.y), 2, 2);
+      }
+    }
+
+    // 2. Animated Flapping Silhouette Crow Flock gliding overhead!
+    ctx.globalAlpha = 0.78;
+    ctx.fillStyle = '#0e1316';
+    for (const c of this.ambientCrows) {
+      const wing = Math.round(Math.sin(c.flapPhase) * 3.5);
+      const cx = Math.round(c.x);
+      const cy = Math.round(c.y);
+      ctx.fillRect(cx - 2, cy - 1, 4, 2); // body
+      ctx.fillRect(cx - 6, cy - 2 + wing, 4, 2); // left wing
+      ctx.fillRect(cx + 2, cy - 2 + wing, 4, 2); // right wing
+    }
+    ctx.restore();
+  }
+
   private renderTacticalVisionOverlay(
     ctx: CanvasRenderingContext2D,
     viewLeft: number,
@@ -4766,18 +5105,20 @@ export class RaidEngine {
     H: number,
     maxDist = 470,
     halfFov = 1.04,
-    hasThermal = false
+    hasThermal = false,
+    nightFactor = 0.25
   ): void {
-    // Subtle tactical darkness outside raycasted vision cone (readable on mobile screens, never pitch-black!)
-    const rayCount = 68;
+    // Dynamic Time-of-Day darkness shroud (crisp overcast day -> misty dusk -> atmospheric Liminaut night!)
+    const rayCount = 72;
 
     const poly: Array<{ x: number; y: number }> = [];
-    // Rear 360° close awareness perimeter (118px)
+    // Rear 360° close awareness perimeter (slightly tighter at night!)
+    const rearRad = Math.round(126 - nightFactor * 26);
     const rearSteps = 18;
     for (let i = 0; i <= rearSteps; i++) {
       const ang =
         this.aimAngle + halfFov + ((Math.PI * 2 - halfFov * 2) * i) / rearSteps;
-      poly.push(this.castVisionRay(ang, 118));
+      poly.push(this.castVisionRay(ang, rearRad));
     }
     // Forward raycasted tactical flashlight cone!
     for (let i = 0; i <= rayCount; i++) {
@@ -4786,7 +5127,12 @@ export class RaidEngine {
     }
 
     ctx.save();
-    ctx.fillStyle = 'rgba(6, 10, 8, 0.56)';
+    // Cool filmic slate-indigo shadow outside vision cone (scales smoothly from 0.34 day -> 0.78 night!)
+    const shroudAlpha = 0.34 + nightFactor * 0.44;
+    const sr = Math.round(10 - nightFactor * 5);
+    const sg = Math.round(16 - nightFactor * 7);
+    const sb = Math.round(14 + nightFactor * 4);
+    ctx.fillStyle = `rgba(${sr}, ${sg}, ${sb}, ${shroudAlpha.toFixed(2)})`;
     ctx.beginPath();
     ctx.rect(viewLeft, viewTop, W, H);
     if (poly.length > 2) {
@@ -4798,10 +5144,17 @@ export class RaidEngine {
     }
     ctx.fill('evenodd');
 
-    // Warm subtle flashlight beam tint inside vision cone (or cool FLIR tint with thermal optic!)
-    const beamGrad = ctx.createRadialGradient(this.px, this.py, 20, this.px, this.py, maxDist);
-    beamGrad.addColorStop(0, hasThermal ? 'rgba(120, 235, 255, 0.11)' : 'rgba(255, 244, 205, 0.09)');
-    beamGrad.addColorStop(1, 'rgba(255, 244, 205, 0.0)');
+    // Volumetric Warm Golden Flashlight Beam inside vision cone (stronger & warmer at Dusk/Night!)
+    const beamAlpha = hasThermal ? 0.14 : 0.08 + nightFactor * 0.18;
+    const beamGrad = ctx.createRadialGradient(this.px, this.py, 14, this.px, this.py, maxDist);
+    if (hasThermal) {
+      beamGrad.addColorStop(0, `rgba(120, 235, 255, ${beamAlpha})`);
+      beamGrad.addColorStop(1, 'rgba(120, 235, 255, 0)');
+    } else {
+      beamGrad.addColorStop(0, `rgba(255, 245, 195, ${(beamAlpha * 1.15).toFixed(2)})`);
+      beamGrad.addColorStop(0.45, `rgba(255, 232, 165, ${(beamAlpha * 0.55).toFixed(2)})`);
+      beamGrad.addColorStop(1, 'rgba(255, 224, 150, 0)');
+    }
     ctx.fillStyle = beamGrad;
     ctx.beginPath();
     if (poly.length > 2) {

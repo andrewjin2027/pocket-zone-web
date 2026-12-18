@@ -1,18 +1,32 @@
-import { ContainerKind, EnemyKind, MapTheme, TileKind } from '../types/game';
+import { ContainerKind, EnemyKind, MapTheme, TileKind, WorldPropKind } from '../types/game';
 
-export const TILE_SIZE = 40; // 20x20 pixel art grid scaled 2x crisp!
-const ART_GRID = 20;
+export const TILE_SIZE = 40; // High-detail 32x32 painterly pixel art scaled crisp to 40px!
+const ART_GRID = 32;
 
 const tileCache = new Map<string, HTMLCanvasElement>();
+const propCache = new Map<string, HTMLCanvasElement>();
 
-function makeArtCanvas(drawFn: (g: CanvasRenderingContext2D) => void): HTMLCanvasElement {
+function makeArtCanvas(
+  drawFn: (g: CanvasRenderingContext2D) => void,
+  w = ART_GRID,
+  h = ART_GRID
+): HTMLCanvasElement {
   const c = document.createElement('canvas');
-  c.width = ART_GRID;
-  c.height = ART_GRID;
+  c.width = w;
+  c.height = h;
   const g = c.getContext('2d')!;
   g.imageSmoothingEnabled = false;
   drawFn(g);
   return c;
+}
+
+// Deterministic micro-PRNG for rich painterly pixel dithering inside cached sprites
+function makeSeededRand(seed: number): () => number {
+  let s = (seed ^ 0x9e3779b9) >>> 0;
+  return () => {
+    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
 }
 
 export function getTileSprite(
@@ -25,342 +39,689 @@ export function getTileSprite(
   const cached = tileCache.get(key);
   if (cached) return cached;
 
+  const rnd = makeSeededRand(
+    v * 977 +
+      kind.charCodeAt(0) * 131 +
+      kind.charCodeAt(kind.length - 1) * 53 +
+      theme.charCodeAt(0) * 31
+  );
+
   const sprite = makeArtCanvas((g) => {
     if (kind === 'grass') {
-      const palette: Record<MapTheme, [string, string, string]> = {
-        grassland: ['#353d29', '#434d33', '#2a3020'],
-        swamp: ['#283629', '#344732', '#1e291f'],
-        industrial: ['#333630', '#3e423b', '#282b26'],
-        urban: ['#363834', '#434540', '#2b2d29'],
-        laboratory: ['#252a2e', '#2e353a', '#1d2226'],
-        sarcophagus: ['#2b2829', '#383335', '#211e20']
+      // Painterly Liminaut/STALKER overgrown turf with layered grass blades, moss & autumn tufts!
+      const palette: Record<MapTheme, [string, string, string, string, string]> = {
+        grassland: ['#313c26', '#3d4c2f', '#26301e', '#586939', '#736c3e'],
+        swamp: ['#233326', '#2e4531', '#1a271d', '#466942', '#5c6b3a'],
+        industrial: ['#2f352e', '#3a4238', '#242924', '#4d5742', '#61563d'],
+        urban: ['#313630', '#3d443b', '#262a26', '#525c47', '#69583c'],
+        laboratory: ['#232a2e', '#2d373b', '#1b2024', '#3d4f49', '#4f5744'],
+        sarcophagus: ['#292727', '#353130', '#1f1d1e', '#4d4137', '#6b4d38']
       };
-      const [base, fleck1, fleck2] = palette[theme];
+      const [base, mid, dark, blade, dry] = palette[theme];
       g.fillStyle = base;
-      g.fillRect(0, 0, 20, 20);
-      g.fillStyle = fleck1;
-      g.fillRect((v * 5 + 2) % 17, (v * 7 + 3) % 17, 2, 1);
-      g.fillRect((v * 9 + 6) % 17, (v * 3 + 11) % 17, 1, 2);
-      if (theme === 'grassland') {
-        g.fillStyle = '#575938'; // dry autumn Chernobyl stalk grass
-        g.fillRect((v * 7 + 4) % 16, (v * 5 + 8) % 16, 1, 2);
-      } else if (theme === 'swamp') {
-        g.fillStyle = '#4f6b3d'; // marsh reeds & moss
-        g.fillRect((v * 5 + 3) % 16, (v * 7 + 4) % 16, 1, 3);
-        g.fillRect((v * 7 + 11) % 16, (v * 3 + 12) % 16, 2, 1);
-      } else if (theme === 'urban') {
-        g.fillStyle = '#4d504a'; // cracked concrete pavement weed
-        g.fillRect((v * 5 + 1) % 17, (v * 9 + 2) % 17, 3, 1);
-      } else if (theme === 'sarcophagus') {
-        g.fillStyle = '#4d3a32'; // scorched graphite/ash debris
-        g.fillRect((v * 7 + 2) % 16, (v * 5 + 6) % 16, 2, 2);
+      g.fillRect(0, 0, 32, 32);
+
+      // Soft organic dither patches
+      for (let i = 0; i < 24; i++) {
+        g.fillStyle = i % 2 === 0 ? mid : dark;
+        g.fillRect(Math.floor(rnd() * 30), Math.floor(rnd() * 30), 2 + Math.floor(rnd() * 3), 2);
       }
-      g.fillStyle = fleck2;
-      g.fillRect((v * 11 + 1) % 18, (v * 5 + 14) % 18, 2, 2);
+      // Fine swaying pixel grass tufts
+      for (let i = 0; i < 18; i++) {
+        const bx = Math.floor(rnd() * 30) + 1;
+        const by = Math.floor(rnd() * 27) + 2;
+        g.fillStyle = dark;
+        g.fillRect(bx, by + 3, 2, 1);
+        g.fillStyle = i % 4 === 0 ? dry : blade;
+        g.fillRect(bx, by, 1, 3);
+        if (rnd() < 0.55) g.fillRect(bx + 1, by + 1, 1, 2);
+      }
+      // Occasional tiny fallen autumn leaf speck on grassland/urban/industrial
+      if (theme === 'grassland' || theme === 'urban' || theme === 'industrial') {
+        if (v === 1 || v === 3) {
+          g.fillStyle = '#a86b32';
+          g.fillRect(Math.floor(rnd() * 26) + 3, Math.floor(rnd() * 26) + 3, 2, 1);
+          g.fillStyle = '#c98a3b';
+          g.fillRect(Math.floor(rnd() * 26) + 3, Math.floor(rnd() * 26) + 3, 1, 1);
+        }
+      }
     } else if (kind === 'dirt') {
-      const dirtBase = theme === 'swamp' ? '#3d3629' : theme === 'sarcophagus' ? '#3b3330' : '#473c2e';
-      const dirtHi = theme === 'swamp' ? '#4a4232' : theme === 'sarcophagus' ? '#4a403c' : '#544737';
+      const dirtBase = theme === 'swamp' ? '#3a3426' : theme === 'sarcophagus' ? '#38302d' : '#453a2c';
+      const dirtMid = theme === 'swamp' ? '#47402f' : theme === 'sarcophagus' ? '#473d39' : '#544636';
+      const dirtDark = '#2c241b';
       g.fillStyle = dirtBase;
-      g.fillRect(0, 0, 20, 20);
-      g.fillStyle = dirtHi;
-      g.fillRect(2 + v * 2, 4, 4, 2);
-      g.fillRect(10, 12 + v, 5, 2);
-      g.fillStyle = '#302820';
-      g.fillRect(6, 8 + v, 3, 2);
+      g.fillRect(0, 0, 32, 32);
+      for (let i = 0; i < 22; i++) {
+        g.fillStyle = i % 3 === 0 ? dirtDark : dirtMid;
+        g.fillRect(Math.floor(rnd() * 29), Math.floor(rnd() * 29), 2 + Math.floor(rnd() * 4), 2);
+      }
+      // Tiny pebbles & worn wheel tracks
+      g.fillStyle = '#6b5e4c';
+      for (let i = 0; i < 6; i++) {
+        g.fillRect(Math.floor(rnd() * 30), Math.floor(rnd() * 30), 1, 1);
+      }
     } else if (kind === 'road') {
-      g.fillStyle = theme === 'urban' ? '#32363a' : theme === 'sarcophagus' ? '#2a2b30' : '#2d3033';
-      g.fillRect(0, 0, 20, 20);
-      g.fillStyle = '#3a3f44';
-      g.fillRect(1, 3 + v * 3, 3, 2);
-      g.fillRect(13, 11 + v * 2, 4, 2);
-      g.fillStyle = '#222528';
-      g.fillRect(7 + v, 6, 1, 4); // asphalt crack
+      // Cracked Soviet asphalt highway with weathered cracks & fallen golden autumn leaves!
+      g.fillStyle = theme === 'urban' ? '#2e3338' : theme === 'sarcophagus' ? '#28292e' : '#2a2e32';
+      g.fillRect(0, 0, 32, 32);
+      for (let i = 0; i < 20; i++) {
+        g.fillStyle = i % 2 === 0 ? '#353b40' : '#222629';
+        g.fillRect(Math.floor(rnd() * 30), Math.floor(rnd() * 30), 2 + Math.floor(rnd() * 3), 2);
+      }
+      // Jagged asphalt fissure crack
+      g.fillStyle = '#181b1e';
+      let cx = 6 + v * 6;
+      for (let y = 3; y < 24; y += 3) {
+        g.fillRect(cx, y, 1, 3);
+        if (rnd() < 0.5) cx += rnd() < 0.5 ? 1 : -1;
+      }
+      // Tiny moss/weed sprouting in road crack
+      if (v === 2) {
+        g.fillStyle = '#4f6338';
+        g.fillRect(cx - 1, 14, 2, 2);
+      }
+      // Faded lane stripe
       if (v === 0) {
-        g.fillStyle = theme === 'sarcophagus' ? '#b86e3b' : '#8c7e4a'; // faded road stripe
-        g.fillRect(9, 4, 2, 11);
+        g.fillStyle = theme === 'sarcophagus' ? '#a66537' : '#8a7e4a';
+        g.fillRect(15, 5, 2, 18);
+        g.fillStyle = '#2a2e32';
+        g.fillRect(15, 11, 1, 2);
+      }
+      // Scattered fallen autumn leaves on road shoulders
+      if (v === 1 || v === 3) {
+        g.fillStyle = '#b57b33';
+        g.fillRect(3 + v * 2, 7, 2, 1);
+        g.fillRect(25 - v, 22, 2, 1);
+        g.fillStyle = '#d6a244';
+        g.fillRect(4 + v * 2, 8, 1, 1);
       }
     } else if (kind === 'bridge') {
-      // Walkable timber/steel pontoon bridge planks over river/swamp water!
-      g.fillStyle = '#5c422a';
-      g.fillRect(0, 0, 20, 20);
-      g.fillStyle = '#735336';
-      for (let y = 1; y < 19; y += 4) {
-        g.fillRect(2, y, 16, 3);
+      // Weathered timber/steel pontoon bridge planks with rivets & moss edge
+      g.fillStyle = '#4f3823';
+      g.fillRect(0, 0, 32, 32);
+      for (let y = 1; y < 31; y += 5) {
+        g.fillStyle = y % 10 === 1 ? '#6b4c30' : '#5e4228';
+        g.fillRect(3, y, 26, 4);
+        g.fillStyle = '#332214';
+        g.fillRect(0, y + 4, 32, 1);
       }
-      g.fillStyle = '#3b2919';
-      for (let y = 4; y < 20; y += 4) {
-        g.fillRect(0, y, 20, 1);
-      }
-      // Side guard rails & rusted bolts
-      g.fillStyle = '#47321f';
-      g.fillRect(0, 0, 2, 20);
-      g.fillRect(18, 0, 2, 20);
-      g.fillStyle = '#9aa3a8';
-      g.fillRect(2, 2 + v * 4, 1, 1);
-      g.fillRect(17, 2 + ((v + 1) & 3) * 4, 1, 1);
+      // Steel guard rails & bolts
+      g.fillStyle = '#3d2a19';
+      g.fillRect(0, 0, 3, 32);
+      g.fillRect(29, 0, 3, 32);
+      g.fillStyle = '#8d999e';
+      g.fillRect(3, 3 + v * 6, 2, 1);
+      g.fillRect(27, 4 + ((v + 1) & 3) * 6, 2, 1);
     } else if (kind === 'floor_wood') {
-      g.fillStyle = '#5c4632';
-      g.fillRect(0, 0, 20, 20);
-      g.fillStyle = '#473525';
-      for (let y = 0; y < 20; y += 5) {
-        g.fillRect(0, y, 20, 1);
+      g.fillStyle = '#523e2c';
+      g.fillRect(0, 0, 32, 32);
+      for (let y = 0; y < 32; y += 6) {
+        g.fillStyle = '#3d2d1f';
+        g.fillRect(0, y, 32, 1);
+        g.fillStyle = y % 12 === 0 ? '#5f4833' : '#4b3827';
+        g.fillRect(1, y + 1, 30, 4);
       }
-      g.fillStyle = '#6b523b';
-      g.fillRect(2, 2 + (v % 3) * 5, 14, 2);
-      g.fillStyle = '#2e2218';
-      g.fillRect(1, 2, 1, 1);
-      g.fillRect(18, 7, 1, 1);
+      // Plank seams & dust grime
+      g.fillStyle = '#2e2116';
+      g.fillRect(10 + v * 4, 1, 1, 5);
+      g.fillRect(22 - v * 3, 13, 1, 5);
+      if (v === 3) {
+        g.fillStyle = '#3b4a2c'; // indoor corner moss creeping through floor crack
+        g.fillRect(2, 24, 5, 4);
+      }
     } else if (kind === 'floor_tile') {
-      g.fillStyle = '#434b4d';
-      g.fillRect(0, 0, 20, 20);
-      g.fillStyle = '#363d3f';
-      g.fillRect(0, 0, 10, 10);
-      g.fillRect(10, 10, 10, 10);
-      g.fillStyle = '#2a3032';
-      g.fillRect(0, 0, 20, 1);
-      g.fillRect(0, 0, 1, 20);
-    } else if (kind === 'wall_brick') {
-      g.fillStyle = '#6b382c';
-      g.fillRect(0, 0, 20, 20);
-      // Top highlight cap (3D top-down depth!)
-      g.fillStyle = '#8a4c3e';
-      g.fillRect(0, 0, 20, 4);
-      // Mortar lines
-      g.fillStyle = '#3d211a';
-      for (let y = 4; y < 20; y += 4) {
-        g.fillRect(0, y, 20, 1);
-        const offset = (y / 4) % 2 === 0 ? 0 : 5;
-        g.fillRect(offset + 4, y, 1, 4);
-        g.fillRect(offset + 13, y, 1, 4);
+      // Liminaut-style Soviet clinic / bunker weathered concrete & checkerboard tiles!
+      g.fillStyle = '#404a4d';
+      g.fillRect(0, 0, 32, 32);
+      g.fillStyle = '#343d40';
+      g.fillRect(0, 0, 16, 16);
+      g.fillRect(16, 16, 16, 16);
+      // Grout lines
+      g.fillStyle = '#272f32';
+      g.fillRect(0, 0, 32, 1);
+      g.fillRect(0, 16, 32, 1);
+      g.fillRect(0, 0, 1, 32);
+      g.fillRect(16, 0, 1, 32);
+      // Grime, cracked tile edge & subtle moss tuft
+      g.fillStyle = '#2c3336';
+      g.fillRect(4 + v * 5, 6, 4, 2);
+      g.fillRect(19, 22 - v * 2, 5, 2);
+      if (v === 2) {
+        g.fillStyle = '#445938';
+        g.fillRect(14, 14, 4, 3);
       }
-      g.fillStyle = '#261410';
-      g.fillRect(0, 18, 20, 2);
-    } else if (kind === 'wall_concrete') {
-      g.fillStyle = '#555b5e';
-      g.fillRect(0, 0, 20, 20);
-      g.fillStyle = '#70787c';
-      g.fillRect(0, 0, 20, 4);
-      g.fillStyle = '#383d40';
-      g.fillRect(0, 4, 20, 1);
-      g.fillRect(0, 17, 20, 3);
-      g.fillRect(9, 4, 1, 13);
+    } else if (kind === 'wall_brick') {
+      // 2.5D Top-Down Brick Wall: Roof Parapet Cap + Textured Brick Facade + Ivy Vines!
+      // Upper parapet roof lip (top 9px)
+      g.fillStyle = '#332520';
+      g.fillRect(0, 0, 32, 9);
+      g.fillStyle = '#4f3830';
+      g.fillRect(0, 1, 32, 6);
+      g.fillStyle = '#221714';
+      g.fillRect(0, 8, 32, 2);
+
+      // Lower 2.5D south-facing brick facade (rows 10..31)
+      g.fillStyle = '#6b3b2e';
+      g.fillRect(0, 10, 32, 22);
+      g.fillStyle = '#7e4839';
+      for (let y = 11; y < 30; y += 4) {
+        const shift = ((y - 11) / 4) % 2 === 0 ? 0 : 4;
+        for (let x = shift; x < 32; x += 8) {
+          g.fillRect(x, y, 7, 3);
+        }
+      }
+      g.fillStyle = '#3b1f18';
+      for (let y = 14; y < 32; y += 4) g.fillRect(0, y, 32, 1);
+      // Ground base ambient occlusion shadow
+      g.fillStyle = '#241410';
+      g.fillRect(0, 29, 32, 3);
+
+      // Boarded / cracked window on variant 1
       if (v === 1) {
-        // Soviet hazard stripe
-        g.fillStyle = '#b88c28';
-        g.fillRect(2, 11, 16, 3);
-        g.fillStyle = '#222';
-        g.fillRect(5, 11, 3, 3);
-        g.fillRect(12, 11, 3, 3);
+        g.fillStyle = '#1b2429';
+        g.fillRect(9, 13, 14, 11);
+        g.fillStyle = '#394f59';
+        g.fillRect(10, 14, 5, 9);
+        g.fillRect(17, 14, 5, 9);
+        g.fillStyle = '#5c4128'; // wooden sill & board
+        g.fillRect(8, 24, 16, 2);
+        g.fillRect(9, 18, 14, 2);
+      }
+      // Overgrown climbing emerald ivy vines on variants 2 & 3 (classic Liminaut overgrown ruins!)
+      if (v === 2 || v === 3) {
+        const vx = v === 2 ? 3 : 18;
+        g.fillStyle = '#1f361e';
+        g.fillRect(vx, 8, 10, 16);
+        g.fillStyle = '#385e31';
+        g.fillRect(vx + 1, 9, 8, 14);
+        g.fillStyle = '#558541';
+        g.fillRect(vx + 2, 10, 3, 5);
+        g.fillRect(vx + 6, 15, 3, 6);
+        g.fillRect(vx + 1, 20, 4, 4);
+      }
+    } else if (kind === 'wall_concrete') {
+      // 2.5D Soviet Concrete Panel Wall + Roof Lip + Grime Streaks + Ivy Vines!
+      g.fillStyle = '#2e3438';
+      g.fillRect(0, 0, 32, 9);
+      g.fillStyle = '#576166';
+      g.fillRect(0, 1, 32, 6);
+      g.fillStyle = '#202528';
+      g.fillRect(0, 8, 32, 2);
+
+      // South-facing concrete slab
+      g.fillStyle = '#4d5559';
+      g.fillRect(0, 10, 32, 22);
+      g.fillStyle = '#5d666b';
+      g.fillRect(1, 11, 14, 17);
+      g.fillRect(17, 11, 14, 17);
+      // Vertical panel seam & weather streaks
+      g.fillStyle = '#343a3d';
+      g.fillRect(15, 10, 2, 22);
+      g.fillRect(0, 29, 32, 3);
+
+      if (v === 1) {
+        // Soviet yellow-black hazard stripe OR grime window
+        if (theme === 'laboratory' || theme === 'sarcophagus' || theme === 'industrial') {
+          g.fillStyle = '#b88d2c';
+          g.fillRect(3, 21, 26, 4);
+          g.fillStyle = '#1e2124';
+          for (let sx = 5; sx < 27; sx += 6) g.fillRect(sx, 21, 3, 4);
+        } else {
+          g.fillStyle = '#192226';
+          g.fillRect(8, 13, 16, 11);
+          g.fillStyle = '#334852';
+          g.fillRect(9, 14, 6, 9);
+          g.fillRect(17, 14, 6, 9);
+        }
+      } else if (v === 2 || (v === 3 && theme !== 'laboratory')) {
+        // Cascading moss & ivy vines over ruined Soviet concrete!
+        const vx = v === 2 ? 2 : 19;
+        g.fillStyle = '#1e331f';
+        g.fillRect(vx, 7, 11, 18);
+        g.fillStyle = '#355930';
+        g.fillRect(vx + 1, 8, 9, 15);
+        g.fillStyle = '#548241';
+        g.fillRect(vx + 2, 9, 4, 5);
+        g.fillRect(vx + 5, 16, 4, 6);
+        g.fillRect(vx + 2, 21, 3, 5);
       }
     } else if (kind === 'door_closed') {
-      g.fillStyle = '#473525';
-      g.fillRect(0, 0, 20, 20);
-      g.fillStyle = '#7d5634';
-      g.fillRect(1, 6, 18, 8);
-      g.fillStyle = '#523720';
-      g.fillRect(1, 6, 18, 2);
-      g.fillRect(1, 13, 18, 1);
-      g.fillStyle = '#d4af37'; // brass handle
-      g.fillRect(15, 9, 2, 2);
+      g.fillStyle = '#3b2d20';
+      g.fillRect(0, 0, 32, 32);
+      g.fillStyle = '#735032';
+      g.fillRect(2, 9, 28, 14);
+      g.fillStyle = '#523620';
+      g.fillRect(2, 9, 28, 3);
+      g.fillRect(2, 21, 28, 2);
+      g.fillStyle = '#8a623f';
+      g.fillRect(4, 13, 10, 6);
+      g.fillRect(17, 13, 10, 6);
+      g.fillStyle = '#d9b543'; // brass handle
+      g.fillRect(25, 15, 3, 3);
     } else if (kind === 'door_open') {
-      g.fillStyle = '#4e3d2c';
-      g.fillRect(0, 0, 20, 20);
-      g.fillStyle = '#7d5634'; // swung door leaf against side jamb
-      g.fillRect(1, 1, 3, 16);
-      g.fillStyle = '#382a1e';
-      g.fillRect(0, 9, 20, 2);
+      g.fillStyle = '#443526';
+      g.fillRect(0, 0, 32, 32);
+      g.fillStyle = '#735032';
+      g.fillRect(1, 2, 5, 25);
+      g.fillStyle = '#2e2217';
+      g.fillRect(0, 14, 32, 3);
     } else if (kind === 'door_locked_green' || kind === 'door_locked_blue' || kind === 'door_locked_red') {
-      // Reinforced Steel Electronic Keycard Bulkhead Door!
       const ledColor =
         kind === 'door_locked_red' ? '#ff3850' : kind === 'door_locked_blue' ? '#38b6ff' : '#42f57b';
       const trimColor =
         kind === 'door_locked_red' ? '#7a202b' : kind === 'door_locked_blue' ? '#1f4d78' : '#1e5c35';
-      g.fillStyle = '#2c3336';
-      g.fillRect(0, 0, 20, 20);
-      // Heavy steel slab
-      g.fillStyle = '#4a5459';
-      g.fillRect(1, 4, 18, 12);
-      g.fillStyle = '#637078';
-      g.fillRect(2, 5, 16, 3);
-      g.fillStyle = '#202629';
-      g.fillRect(1, 14, 18, 2);
-      // Colored security stripe across door
+      g.fillStyle = '#262c30';
+      g.fillRect(0, 0, 32, 32);
+      g.fillStyle = '#495459';
+      g.fillRect(2, 6, 28, 20);
+      g.fillStyle = '#65737a';
+      g.fillRect(3, 7, 26, 4);
+      g.fillStyle = '#1b2024';
+      g.fillRect(2, 23, 28, 3);
       g.fillStyle = trimColor;
-      g.fillRect(2, 9, 10, 4);
-      // Electronic Keycard Reader Box + Glowing LED!
-      g.fillStyle = '#141a1d';
-      g.fillRect(13, 6, 5, 8);
+      g.fillRect(4, 14, 15, 6);
+      // Electronic Keycard Reader Panel + Glowing LED!
+      g.fillStyle = '#10161a';
+      g.fillRect(21, 9, 8, 13);
       g.fillStyle = ledColor;
-      g.fillRect(14, 7, 3, 2);
-      g.fillStyle = '#d4e2e8';
-      g.fillRect(14, 10, 3, 3);
+      g.fillRect(23, 11, 4, 3);
+      g.fillStyle = '#d8e6ed';
+      g.fillRect(23, 16, 4, 4);
     } else if (kind === 'fence') {
-      g.fillStyle = theme === 'grassland' ? '#353d29' : '#313530';
-      g.fillRect(0, 0, 20, 20);
-      // Chain-link mesh & steel posts
-      g.fillStyle = '#6c767a';
-      g.fillRect(0, 8, 20, 3);
-      g.fillStyle = '#474f52';
-      for (let x = 2; x < 19; x += 4) {
-        g.fillRect(x, 7, 1, 5);
-      }
-      g.fillStyle = '#8d999e';
-      g.fillRect(0, 6, 3, 7);
-      g.fillRect(17, 6, 3, 7);
+      g.fillStyle = theme === 'grassland' ? '#313c26' : '#2c332d';
+      g.fillRect(0, 0, 32, 32);
+      g.fillStyle = '#6d787d';
+      g.fillRect(0, 12, 32, 5);
+      g.fillStyle = '#414a4d';
+      for (let x = 2; x < 30; x += 5) g.fillRect(x, 11, 1, 7);
+      g.fillStyle = '#8e9ba1';
+      g.fillRect(0, 9, 4, 12);
+      g.fillRect(28, 9, 4, 12);
     } else if (kind === 'sandbag') {
-      g.fillStyle = '#3b372c';
-      g.fillRect(0, 0, 20, 20);
-      g.fillStyle = '#8c7d5b';
-      g.fillRect(1, 4, 8, 5);
-      g.fillRect(10, 4, 9, 5);
-      g.fillRect(4, 10, 11, 5);
-      g.fillStyle = '#6b5e42';
-      g.fillRect(1, 8, 18, 1);
-      g.fillRect(4, 14, 11, 1);
+      g.fillStyle = '#333026';
+      g.fillRect(0, 0, 32, 32);
+      g.fillStyle = '#211e18';
+      g.fillRect(2, 23, 28, 4); // drop shadow
+      g.fillStyle = '#8f805d';
+      g.fillRect(2, 7, 13, 8);
+      g.fillRect(16, 7, 14, 8);
+      g.fillRect(6, 15, 19, 8);
+      g.fillStyle = '#a89872';
+      g.fillRect(3, 8, 11, 3);
+      g.fillRect(17, 8, 12, 3);
+      g.fillRect(7, 16, 17, 3);
+      g.fillStyle = '#63573d';
+      g.fillRect(2, 14, 28, 1);
+      g.fillRect(6, 22, 19, 1);
     } else if (kind === 'furniture') {
       const isTech = theme === 'laboratory' || theme === 'sarcophagus';
-      g.fillStyle = isTech ? '#3c4547' : '#4f3d2b';
-      g.fillRect(0, 0, 20, 20);
-      g.fillStyle = isTech ? '#5e7378' : '#735438';
-      g.fillRect(2, 3, 16, 14);
-      g.fillStyle = isTech ? (theme === 'sarcophagus' ? '#ff9c3b' : '#3bf0ff') : '#3d2b1c';
-      g.fillRect(4, 5, 5, 4);
-      g.fillStyle = '#29221c';
-      g.fillRect(2, 15, 16, 2);
+      g.fillStyle = isTech ? '#364042' : '#473726';
+      g.fillRect(0, 0, 32, 32);
+      g.fillStyle = 'rgba(0,0,0,0.35)';
+      g.fillRect(4, 26, 26, 4);
+      g.fillStyle = isTech ? '#566b70' : '#705136';
+      g.fillRect(3, 4, 26, 22);
+      g.fillStyle = isTech ? '#748e94' : '#876342';
+      g.fillRect(4, 5, 24, 5);
+      g.fillStyle = isTech ? (theme === 'sarcophagus' ? '#ff9c3b' : '#3bf0ff') : '#382719';
+      g.fillRect(6, 9, 8, 6);
+      g.fillStyle = '#241d17';
+      g.fillRect(3, 23, 26, 3);
     } else if (kind === 'water') {
       if (theme === 'swamp') {
-        g.fillStyle = '#1e3326';
-        g.fillRect(0, 0, 20, 20);
-        g.fillStyle = '#2e523a';
-        g.fillRect(3, 5 + v, 6, 2);
-        g.fillRect(10, 13 - v, 6, 2);
-        g.fillStyle = '#6ec45e'; // radioactive marsh bubble
-        g.fillRect(7 + v * 2, 9, 2, 2);
+        g.fillStyle = '#192e22';
+        g.fillRect(0, 0, 32, 32);
+        g.fillStyle = '#264733';
+        g.fillRect(4, 7 + v * 2, 11, 3);
+        g.fillRect(15, 20 - v * 2, 11, 3);
+        g.fillStyle = '#6ec45e';
+        g.fillRect(11 + v * 3, 14, 3, 3);
       } else if (theme === 'sarcophagus') {
-        g.fillStyle = '#182b3b';
-        g.fillRect(0, 0, 20, 20);
-        g.fillStyle = '#24455e';
-        g.fillRect(2, 4 + v, 7, 2);
-        g.fillRect(9, 13 - v, 7, 2);
-        g.fillStyle = '#5cf2ff'; // Cherenkov cooling canal shimmer
-        g.fillRect(6 + v * 2, 9, 2, 2);
+        g.fillStyle = '#152736';
+        g.fillRect(0, 0, 32, 32);
+        g.fillStyle = '#224159';
+        g.fillRect(3, 6 + v * 2, 12, 3);
+        g.fillRect(14, 20 - v * 2, 12, 3);
+        g.fillStyle = '#5cf2ff';
+        g.fillRect(10 + v * 3, 14, 3, 2);
       } else {
-        g.fillStyle = '#1c323b';
-        g.fillRect(0, 0, 20, 20);
-        g.fillStyle = '#294b57';
-        g.fillRect(3, 5 + v, 7, 2);
-        g.fillRect(9, 13 - v, 7, 2);
-        g.fillStyle = '#4d7c8a'; // river ripple
-        g.fillRect(6 + v * 2, 8, 3, 1);
+        g.fillStyle = '#182d36';
+        g.fillRect(0, 0, 32, 32);
+        g.fillStyle = '#254452';
+        g.fillRect(4, 7 + v * 2, 12, 3);
+        g.fillRect(14, 20 - v * 2, 12, 3);
+        g.fillStyle = '#4f8291';
+        g.fillRect(9 + v * 3, 13, 5, 2);
       }
     } else if (kind === 'mud') {
-      // Deep boggy mud & waterlogged ruts (slows movement & increases sprint fatigue)
-      g.fillStyle = theme === 'swamp' ? '#2c271b' : '#362c22';
-      g.fillRect(0, 0, 20, 20);
-      g.fillStyle = theme === 'swamp' ? '#211e14' : '#261e17';
-      g.fillRect(2, 3 + v, 11, 5);
-      g.fillRect(7, 11 + (v & 1), 11, 5);
-      g.fillStyle = '#4d4131';
-      g.fillRect(4 + v, 5, 4, 1);
-      g.fillRect(10, 13, 5, 1);
-      // Wet puddle sheen
-      g.fillStyle = theme === 'swamp' ? '#3d5442' : '#4a5a59';
-      g.fillRect(5, 6 + (v & 1), 3, 1);
-      g.fillRect(12 - v, 14, 3, 1);
+      g.fillStyle = theme === 'swamp' ? '#292418' : '#33291f';
+      g.fillRect(0, 0, 32, 32);
+      g.fillStyle = theme === 'swamp' ? '#1d1a11' : '#241c15';
+      g.fillRect(3, 5 + v * 2, 18, 8);
+      g.fillRect(10, 17 + (v & 1) * 2, 18, 8);
+      g.fillStyle = '#4a3d2d';
+      g.fillRect(6 + v * 2, 8, 7, 2);
+      g.fillRect(14, 21, 8, 2);
+      g.fillStyle = theme === 'swamp' ? '#3f5945' : '#4a5e5e';
+      g.fillRect(8, 10 + (v & 1), 5, 1);
+      g.fillRect(18 - v * 2, 22, 5, 1);
     } else if (kind === 'tall_grass') {
-      // Dense reeds / waist-high wasteland shrubs (grants stealth concealment!)
-      g.fillStyle = theme === 'swamp' ? '#203322' : theme === 'urban' ? '#2c3329' : '#2a3622';
-      g.fillRect(0, 0, 20, 20);
-      const bladeA = theme === 'swamp' ? '#3e6e42' : theme === 'grassland' ? '#576b36' : '#4a5e3c';
-      const bladeB = theme === 'swamp' ? '#5e9656' : theme === 'grassland' ? '#7a8a46' : '#657a4d';
-      const dark = '#192418';
-      for (let i = 0; i < 6; i++) {
-        const bx = (i * 3 + v * 2) % 17 + 1;
-        const by = (i * 5 + v * 3) % 13 + 2;
-        g.fillStyle = dark;
-        g.fillRect(bx, by + 3, 2, 2);
+      // Lush waist-high Liminaut-style swaying overgrown meadow grass & ferns!
+      g.fillStyle = theme === 'swamp' ? '#1c2e1f' : theme === 'urban' ? '#273025' : '#25331e';
+      g.fillRect(0, 0, 32, 32);
+      const bladeA = theme === 'swamp' ? '#36633b' : theme === 'grassland' ? '#4f6932' : '#425936';
+      const bladeB = theme === 'swamp' ? '#589452' : theme === 'grassland' ? '#7b8f43' : '#657d4a';
+      const tip = theme === 'grassland' ? '#a6a656' : '#85ab63';
+      const shadow = '#141f13';
+      for (let i = 0; i < 20; i++) {
+        const bx = Math.floor(rnd() * 28) + 2;
+        const by = Math.floor(rnd() * 22) + 3;
+        g.fillStyle = shadow;
+        g.fillRect(bx, by + 5, 3, 2);
         g.fillStyle = i % 2 === 0 ? bladeA : bladeB;
-        g.fillRect(bx, by, 1, 4);
-        g.fillRect(bx + 1, by + 1, 1, 3);
+        g.fillRect(bx, by + 1, 1, 5);
+        g.fillRect(bx + 1, by, 1, 6);
+        if (i % 3 === 0) {
+          g.fillStyle = tip;
+          g.fillRect(bx + 1, by, 1, 2);
+        }
       }
-      g.fillStyle = bladeB;
-      g.fillRect(3 + v * 3, 2, 1, 3);
-      g.fillRect(14 - v * 2, 12, 1, 4);
     } else if (kind === 'rubble') {
-      // Broken concrete slabs, rebar & shattered glass (slows slightly & loud when sprinting!)
-      g.fillStyle = theme === 'sarcophagus' ? '#2e2b2d' : '#353738';
-      g.fillRect(0, 0, 20, 20);
-      g.fillStyle = '#535759';
-      g.fillRect(2 + v, 3, 5, 4);
-      g.fillRect(11 - v, 11, 6, 4);
-      g.fillStyle = '#6c7275';
-      g.fillRect(3 + v, 3, 3, 2);
-      g.fillRect(12 - v, 11, 4, 2);
-      // Cracked brick / rust rebar
-      g.fillStyle = '#7a4536';
-      g.fillRect(12, 4 + v, 4, 3);
-      g.fillRect(4, 13, 3, 3);
+      g.fillStyle = theme === 'sarcophagus' ? '#2c292b' : '#333638';
+      g.fillRect(0, 0, 32, 32);
+      for (let i = 0; i < 8; i++) {
+        const rx = Math.floor(rnd() * 24) + 2;
+        const ry = Math.floor(rnd() * 24) + 2;
+        const rw = 4 + Math.floor(rnd() * 5);
+        const rh = 3 + Math.floor(rnd() * 4);
+        g.fillStyle = '#202224';
+        g.fillRect(rx + 1, ry + 2, rw, rh);
+        g.fillStyle = i % 3 === 0 ? '#784637' : '#565c5e';
+        g.fillRect(rx, ry, rw, rh);
+        g.fillStyle = '#747c80';
+        g.fillRect(rx, ry, rw - 1, 1);
+      }
       // Glinting shattered glass shards
       g.fillStyle = '#9fe2f0';
-      g.fillRect(8 + v, 8, 2, 1);
-      g.fillRect(15, 16 - v, 1, 2);
+      g.fillRect(11 + v * 2, 12, 2, 1);
+      g.fillRect(23, 24 - v * 2, 2, 2);
     } else if (kind === 'barbed_wire') {
-      // Coiled Soviet concertina razor wire over dirt (heavy slow; sprinting tears & causes bleed!)
-      g.fillStyle = theme === 'sarcophagus' ? '#302b2a' : '#3a342c';
-      g.fillRect(0, 0, 20, 20);
-      // Wooden stakes
-      g.fillStyle = '#5c4128';
-      g.fillRect(2, 2, 2, 4);
-      g.fillRect(16, 14, 2, 4);
-      // Coiled wire diagonals
-      g.fillStyle = '#8b9599';
-      for (let i = 0; i < 16; i += 2) {
-        g.fillRect(2 + i, 2 + ((i + v * 2) % 14), 2, 1);
-        g.fillRect(17 - i, 3 + ((i + 5) % 13), 2, 1);
+      g.fillStyle = theme === 'sarcophagus' ? '#2d2827' : '#38322a';
+      g.fillRect(0, 0, 32, 32);
+      g.fillStyle = '#593e26';
+      g.fillRect(3, 3, 3, 6);
+      g.fillRect(26, 22, 3, 6);
+      g.fillStyle = '#8b969c';
+      for (let i = 0; i < 26; i += 3) {
+        g.fillRect(3 + i, 4 + ((i + v * 3) % 22), 3, 1);
+        g.fillRect(27 - i, 5 + ((i + 7) % 21), 3, 1);
       }
-      // Rust barbs & metallic glint
       g.fillStyle = '#b55f3c';
-      g.fillRect(5, 7 + v, 2, 2);
-      g.fillRect(13, 10 - v, 2, 2);
-      g.fillStyle = '#cfd8dc';
-      g.fillRect(9, 5, 1, 1);
-      g.fillRect(11, 13, 1, 1);
+      g.fillRect(8, 11 + v * 2, 3, 2);
+      g.fillRect(20, 17 - v * 2, 3, 2);
+      g.fillStyle = '#dce6eb';
+      g.fillRect(14, 9, 1, 1);
+      g.fillRect(17, 21, 1, 1);
     } else if (kind === 'toxic_sludge') {
-      // Bubbling chemical waste / acid spill (walkable shortcut, corrodes & poisons unless wearing Hazmat!)
-      g.fillStyle = '#1b2618';
-      g.fillRect(0, 0, 20, 20);
-      g.fillStyle = '#2e4a1f';
-      g.fillRect(1, 2, 18, 16);
-      g.fillStyle = '#598f28';
-      g.fillRect(3, 4 + (v & 1), 13, 11);
-      g.fillStyle = '#a4e838'; // glowing chemical swirls
-      g.fillRect(5 + v * 2, 6, 4, 2);
-      g.fillRect(10 - v, 11, 5, 2);
-      g.fillStyle = '#dcff66'; // bright acid bubbles
-      g.fillRect(6 + v * 3, 7, 1, 1);
-      g.fillRect(12 - v * 2, 12, 2, 1);
+      g.fillStyle = '#182415';
+      g.fillRect(0, 0, 32, 32);
+      g.fillStyle = '#2a471c';
+      g.fillRect(2, 3, 28, 26);
+      g.fillStyle = '#548c25';
+      g.fillRect(5, 6 + (v & 1) * 2, 21, 18);
+      g.fillStyle = '#a4e838';
+      g.fillRect(8 + v * 3, 10, 6, 3);
+      g.fillRect(16 - v * 2, 18, 7, 3);
+      g.fillStyle = '#e0ff66';
+      g.fillRect(10 + v * 3, 11, 2, 1);
+      g.fillRect(19 - v * 2, 19, 2, 2);
     } else if (kind === 'rad_hotspot') {
-      // Scorched graphite & nuclear fallout dust (high Geiger radiation hotspot!)
-      g.fillStyle = '#242124';
-      g.fillRect(0, 0, 20, 20);
-      g.fillStyle = '#383033';
-      g.fillRect(2, 2, 16, 16);
-      // Dark graphite chunks
-      g.fillStyle = '#161417';
-      g.fillRect(3 + v, 4, 4, 3);
-      g.fillRect(11, 12 - v, 5, 4);
-      // Glowing radioactive amber/yellow-green fallout dust & Cherenkov specks
+      g.fillStyle = '#221f22';
+      g.fillRect(0, 0, 32, 32);
+      g.fillStyle = '#362e31';
+      g.fillRect(3, 3, 26, 26);
+      g.fillStyle = '#141215';
+      g.fillRect(5 + v * 2, 6, 6, 5);
+      g.fillRect(18, 19 - v * 2, 7, 6);
       g.fillStyle = '#c8d63a';
-      g.fillRect(5, 9 + v, 2, 1);
-      g.fillRect(14 - v, 5, 2, 2);
+      g.fillRect(8, 14 + v * 2, 3, 2);
+      g.fillRect(22 - v * 2, 8, 3, 2);
       g.fillStyle = '#ffae38';
-      g.fillRect(9 + v, 14, 2, 1);
+      g.fillRect(14 + v * 2, 22, 3, 2);
       g.fillStyle = '#5cf2ff';
-      g.fillRect(4 + v * 2, 15, 1, 1);
+      g.fillRect(7 + v * 3, 24, 2, 1);
     }
   });
 
   tileCache.set(key, sprite);
+  return sprite;
+}
+
+/**
+ * High-Detail Cached 2.5D Scenic Pixel Props (Pine Trees, Autumn Maples, Wrecked Soviet Cars,
+ * Street Lamps & Vine-Covered Billboards — rendered once and blitted at 60FPS!)
+ */
+export function getPropSprite(kind: WorldPropKind, theme: MapTheme, variant: number): HTMLCanvasElement {
+  const v = variant & 3;
+  const key = `prop_${kind}_${theme}_${v}`;
+  const cached = propCache.get(key);
+  if (cached) return cached;
+
+  const rnd = makeSeededRand(v * 571 + kind.charCodeAt(0) * 89 + theme.charCodeAt(0) * 19);
+
+  if (kind === 'pine_tree') {
+    const sprite = makeArtCanvas((g) => {
+      // Soft ground shadow ellipse at base
+      g.fillStyle = 'rgba(0, 0, 0, 0.36)';
+      g.fillRect(14, 72, 36, 10);
+      g.fillRect(18, 70, 28, 13);
+
+      // Sturdy dark bark trunk
+      g.fillStyle = '#2e2017';
+      g.fillRect(28, 56, 8, 22);
+      g.fillStyle = '#453022';
+      g.fillRect(29, 58, 3, 18);
+
+      // 5 Tiered Siberian spruce bough layers (deep dark-teal pine needles!)
+      const dark = theme === 'sarcophagus' ? '#141c1a' : '#13241f';
+      const mid = theme === 'sarcophagus' ? '#1f2b27' : '#1d382f';
+      const hi = theme === 'sarcophagus' ? '#2e3e37' : '#2d5243';
+      const rim = theme === 'sarcophagus' ? '#435449' : '#416e57';
+
+      const tiers = [
+        { y: 54, halfW: 25, h: 15 },
+        { y: 42, halfW: 22, h: 15 },
+        { y: 30, halfW: 18, h: 14 },
+        { y: 19, halfW: 13, h: 13 },
+        { y: 8, halfW: 8, h: 13 }
+      ];
+      for (const tier of tiers) {
+        for (let row = 0; row < tier.h; row++) {
+          const frac = row / tier.h;
+          const w = Math.max(2, Math.round(tier.halfW * (0.28 + frac * 0.85)));
+          const jag = Math.round((rnd() - 0.5) * 4);
+          g.fillStyle = row > tier.h * 0.65 ? dark : mid;
+          g.fillRect(32 - w + jag, tier.y + row, w * 2, 2);
+          // Sunlit upper-left needle tufts
+          if (row < tier.h * 0.65) {
+            g.fillStyle = hi;
+            g.fillRect(32 - w + 1, tier.y + row, Math.max(2, Math.floor(w * 1.1)), 1);
+          }
+          if (row < tier.h * 0.32 && w > 5) {
+            g.fillStyle = rim;
+            g.fillRect(32 - Math.floor(w * 0.8), tier.y + row, Math.floor(w * 0.7), 1);
+          }
+        }
+      }
+      // Crown spire tip
+      g.fillStyle = hi;
+      g.fillRect(31, 3, 2, 7);
+    }, 64, 86);
+    propCache.set(key, sprite);
+    return sprite;
+  }
+
+  if (kind === 'autumn_maple') {
+    const sprite = makeArtCanvas((g) => {
+      // Ground shadow + scattered fallen orange leaves around roots!
+      g.fillStyle = 'rgba(0, 0, 0, 0.34)';
+      g.fillRect(14, 68, 40, 11);
+      for (let i = 0; i < 14; i++) {
+        g.fillStyle = i % 2 === 0 ? '#b86228' : '#db8c32';
+        g.fillRect(12 + Math.floor(rnd() * 44), 68 + Math.floor(rnd() * 12), 2, 1);
+      }
+
+      // Gnarled warm brown trunk & forked branches
+      g.fillStyle = '#362318';
+      g.fillRect(30, 48, 8, 25);
+      g.fillRect(26, 42, 5, 10);
+      g.fillRect(37, 43, 5, 9);
+      g.fillStyle = '#523826';
+      g.fillRect(31, 50, 3, 22);
+
+      // Lush autumn canopy clusters (deep rust -> burnt orange -> glowing amber gold!)
+      const clusters = [
+        { cx: 34, cy: 32, r: 22 },
+        { cx: 21, cy: 36, r: 15 },
+        { cx: 47, cy: 37, r: 15 },
+        { cx: 28, cy: 20, r: 14 },
+        { cx: 42, cy: 22, r: 13 }
+      ];
+      // Base dark crimson/rust silhouette
+      g.fillStyle = '#632919';
+      for (const cl of clusters) {
+        for (let dy = -cl.r; dy <= cl.r; dy += 2) {
+          const span = Math.floor(Math.sqrt(Math.max(0, cl.r * cl.r - dy * dy)));
+          g.fillRect(cl.cx - span, cl.cy + dy, span * 2, 2);
+        }
+      }
+      // Mid burnt-orange foliage puffs
+      for (let i = 0; i < 85; i++) {
+        const ang = rnd() * Math.PI * 2;
+        const dist = Math.sqrt(rnd()) * 23;
+        const px = Math.round(34 + Math.cos(ang) * dist * 1.12);
+        const py = Math.round(31 + Math.sin(ang) * dist * 0.85);
+        g.fillStyle = py < 28 ? '#d66e29' : '#9c431f';
+        g.fillRect(px, py, 3 + Math.floor(rnd() * 3), 2 + Math.floor(rnd() * 2));
+      }
+      // Warm golden sunlight highlights on upper crown!
+      for (let i = 0; i < 42; i++) {
+        const px = 14 + Math.floor(rnd() * 38);
+        const py = 10 + Math.floor(rnd() * 24);
+        g.fillStyle = i % 3 === 0 ? '#f5ba4c' : '#e88b35';
+        g.fillRect(px, py, 2 + Math.floor(rnd() * 2), 2);
+      }
+    }, 68, 82);
+    propCache.set(key, sprite);
+    return sprite;
+  }
+
+  if (kind === 'wrecked_car') {
+    const sprite = makeArtCanvas((g) => {
+      const paintDark = v % 2 === 0 ? '#27434a' : '#3d4534';
+      const paintMid = v % 2 === 0 ? '#3a626b' : '#535e47';
+      const paintHi = v % 2 === 0 ? '#54828c' : '#6c7a5c';
+      // Drop shadow
+      g.fillStyle = 'rgba(0, 0, 0, 0.42)';
+      g.fillRect(6, 26, 64, 15);
+      // Wheels
+      g.fillStyle = '#141718';
+      g.fillRect(14, 30, 12, 9);
+      g.fillRect(50, 30, 12, 9);
+      g.fillStyle = '#474f52';
+      g.fillRect(17, 33, 6, 4);
+      g.fillRect(53, 33, 6, 4);
+      // Lower chassis
+      g.fillStyle = paintDark;
+      g.fillRect(7, 17, 62, 16);
+      g.fillStyle = paintMid;
+      g.fillRect(9, 15, 58, 12);
+      // Cabin roof & smashed dark windshield
+      g.fillStyle = paintDark;
+      g.fillRect(20, 6, 34, 12);
+      g.fillStyle = paintHi;
+      g.fillRect(23, 7, 26, 5);
+      // Broken windows
+      g.fillStyle = '#141e24';
+      g.fillRect(22, 11, 11, 7);
+      g.fillRect(36, 11, 14, 7);
+      g.fillStyle = '#4c6d7a';
+      g.fillRect(23, 12, 3, 2);
+      g.fillRect(45, 12, 4, 2);
+      // Rust patches & open ajar door
+      g.fillStyle = '#753c22';
+      g.fillRect(10, 18, 9, 5);
+      g.fillRect(54, 17, 10, 6);
+      g.fillStyle = paintMid;
+      g.fillRect(35, 25, 13, 8); // ajar flung-open door!
+      // Cracked headlight & bumper
+      g.fillStyle = '#c4baa0';
+      g.fillRect(66, 20, 3, 5);
+      g.fillStyle = '#262b2e';
+      g.fillRect(5, 27, 66, 3);
+    }, 76, 44);
+    propCache.set(key, sprite);
+    return sprite;
+  }
+
+  if (kind === 'street_lamp') {
+    const sprite = makeArtCanvas((g) => {
+      // Base shadow & concrete plinth
+      g.fillStyle = 'rgba(0, 0, 0, 0.35)';
+      g.fillRect(8, 67, 12, 6);
+      g.fillStyle = '#384045';
+      g.fillRect(11, 62, 6, 10);
+      // Tall weathered iron pole
+      g.fillStyle = '#4a5459';
+      g.fillRect(13, 10, 3, 55);
+      g.fillStyle = '#657278';
+      g.fillRect(13, 10, 1, 52);
+      // Curved lamp arm & Soviet hood
+      g.fillStyle = '#4a5459';
+      g.fillRect(14, 8, 10, 3);
+      g.fillStyle = '#323a3e';
+      g.fillRect(19, 10, 8, 4);
+      // Warm glass bulb housing
+      g.fillStyle = '#ffe596';
+      g.fillRect(21, 13, 4, 2);
+      // Ivy creeping up pole base
+      g.fillStyle = '#395e32';
+      g.fillRect(11, 52, 4, 10);
+      g.fillStyle = '#538243';
+      g.fillRect(12, 48, 3, 6);
+    }, 28, 76);
+    propCache.set(key, sprite);
+    return sprite;
+  }
+
+  // ruin_sign: Weathered overgrown Zone billboard / road sign wrapped in ivy!
+  const sprite = makeArtCanvas((g) => {
+    g.fillStyle = 'rgba(0, 0, 0, 0.35)';
+    g.fillRect(10, 49, 40, 7);
+    // Two rusted support posts
+    g.fillStyle = '#3d2f24';
+    g.fillRect(15, 28, 4, 25);
+    g.fillRect(41, 28, 4, 25);
+    // Board frame & weathered face
+    g.fillStyle = '#4f3828';
+    g.fillRect(5, 6, 50, 26);
+    g.fillStyle = '#6b573e';
+    g.fillRect(7, 8, 46, 22);
+    // Faded stencil stripes / warning lettering
+    g.fillStyle = '#382a1e';
+    g.fillRect(11, 13, 38, 4);
+    g.fillRect(15, 20, 28, 3);
+    g.fillStyle = '#b5742f';
+    g.fillRect(12, 14, 14, 2);
+    // Creeping ivy vines over corner & post
+    g.fillStyle = '#2d5228';
+    g.fillRect(36, 7, 14, 15);
+    g.fillRect(40, 22, 6, 24);
+    g.fillStyle = '#4f803c';
+    g.fillRect(38, 9, 8, 8);
+    g.fillRect(41, 26, 4, 12);
+  }, 60, 58);
+  propCache.set(key, sprite);
   return sprite;
 }
 

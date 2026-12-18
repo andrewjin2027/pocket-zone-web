@@ -160,6 +160,7 @@ export class GameUI {
     radWarnTag?: HTMLElement;
     armorResText?: HTMLElement;
     timeText?: HTMLElement;
+    weatherText?: HTMLElement;
     weightText?: HTMLElement;
     extractCompass?: HTMLElement;
     extractBanner?: HTMLElement;
@@ -2759,6 +2760,7 @@ export class GameUI {
 
           <div class="hud-box" style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; font-size:12px; font-weight:700;">
             <span id="r-time-txt" style="color:var(--pz-amber);">⏱ 06:00</span>
+            <span id="r-weather-txt" style="color:#b7d9ce; font-size:11px;">☁️ 08:15 多云 14°C</span>
             <span id="r-weight-txt">⚖️ 8.0/22kg</span>
             <span id="r-bleed-tag" style="display:none; color:#ff4d57; font-weight:900;">🩸 流血掉血!</span>
             <span id="r-poison-tag" style="display:none; color:#a6ff4d; font-weight:900;">☠️ 中毒掉血!</span>
@@ -2861,6 +2863,7 @@ export class GameUI {
       radWarnTag: this.root.querySelector('#r-rad-warn-tag') as HTMLElement,
       armorResText: this.root.querySelector('#r-arm-res-txt') as HTMLElement,
       timeText: this.root.querySelector('#r-time-txt') as HTMLElement,
+      weatherText: this.root.querySelector('#r-weather-txt') as HTMLElement | undefined,
       weightText: this.root.querySelector('#r-weight-txt') as HTMLElement,
       extractCompass: this.root.querySelector('#r-ext-compass') as HTMLElement,
       extractBanner: this.root.querySelector('#r-ext-banner') as HTMLElement,
@@ -3128,6 +3131,9 @@ export class GameUI {
       const ss = String(h.raidTimeLeft % 60).padStart(2, '0');
       d.timeText.textContent = `⏱ ${mm}:${ss}`;
       d.timeText.style.color = h.raidTimeLeft < 60 ? '#ff525e' : 'var(--pz-amber)';
+    }
+    if (d.weatherText && h.weatherClock) {
+      d.weatherText.textContent = `${h.weatherClock.icon} ${h.weatherClock.timeStr} ${h.weatherClock.label} ${h.weatherClock.tempC}°C`;
     }
     if (d.weightText) {
       d.weightText.textContent = `⚖️ ${h.weightKg.toFixed(1)}/${h.maxWeightKg}kg`;

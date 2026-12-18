@@ -253,6 +253,18 @@ export interface BuildingRoom {
   lockedCardTier?: KeycardTier; // If set, room is sealed behind an electronic keycard bulkhead!
 }
 
+export type WorldPropKind = 'pine_tree' | 'autumn_maple' | 'wrecked_car' | 'street_lamp' | 'ruin_sign';
+
+export interface WorldProp {
+  id: string;
+  kind: WorldPropKind;
+  x: number; // World X of base anchor (trunk / wheels / pole base)
+  y: number; // World Y of base anchor (used for true 2.5D Y-sorting!)
+  variant: number;
+  scale: number;
+  lightOn?: boolean;
+}
+
 export type ContainerKind = 'wood_crate' | 'military_box' | 'med_cabinet' | 'iron_safe' | 'corpse_bag' | 'artifact_pod';
 
 export interface LootContainer {
