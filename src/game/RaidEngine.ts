@@ -40,6 +40,7 @@ import {
 import { getDistrictAtTile } from '../data/districts';
 import { ITEMS, QUESTS, RARITY_META } from '../data/items';
 import { RAID_EVENT_MODIFIERS, ROGUELIKE_PERKS, rollRoguelikePerkChoices } from '../data/roguelike';
+import { RaidAutoPilot } from './AutoPilot';
 import {
   GeneratedRaidMap,
   createLootWeaponWithRandomMods,
@@ -232,6 +233,8 @@ export interface RaidHudState {
   activeAlarm: { level: AlarmLevel; label: string; timeLeft: number } | null;
   radarJammed: boolean;
   weatherClock: { timeStr: string; icon: string; label: string; tempC: number };
+  autopilotActive: boolean;
+  autopilotStatus: string;
 }
 
 export class RaidEngine {
@@ -289,6 +292,9 @@ export class RaidEngine {
   private ambientMotes: Array<{ x: number; y: number; vx: number; vy: number; size: number; color: string; phase: number; kind: 'leaf' | 'dust' }> = [];
   private ambientCrows: Array<{ x: number; y: number; vx: number; vy: number; flapPhase: number; size: number }> = [];
   private crowSpawnTimer = 14;
+  // Built-in 60 FPS Tactical AI Autopilot Script ([P] or HUD toggle!)
+  private autoPilot = new RaidAutoPilot();
+  private autopilotActive = false;
   private activeWeaponSlot: 'primary' | 'secondary' = 'primary';
   private fireCooldown = 0;
   private reloadTimer = 0;
@@ -444,6 +450,8 @@ export class RaidEngine {
     }
     this.initAmbientLife();
     this.ensureFogTexture();
+    this.autoPilot.reset();
+    this.autopilotActive = false;
     this.activeWeaponSlot = this.save.loadout.primary ? 'primary' : 'secondary';
     this.fireCooldown = 0;
     this.reloadTimer = 0;
@@ -518,6 +526,19 @@ export class RaidEngine {
     this.openContainer = null;
     this.bagOpen = false;
     this.bigMapOpen = !this.bigMapOpen;
+    this.sound.playUiClick();
+  }
+
+  public toggleAutopilot(): void {
+    this.autopilotActive = !this.autopilotActive;
+    if (this.autopilotActive) {
+      this.autoPilot.reset();
+      this.bagOpen = false;
+      this.bigMapOpen = false;
+      this.pushToast('🤖 已开启【60FPS AI战术代打】！按 [P] 或点右上角按钮随时接管！');
+    } else {
+      this.pushToast('🎮 已切回手动控制！');
+    }
     this.sound.playUiClick();
   }
 
@@ -1296,12 +1317,139 @@ export class RaidEngine {
 
   private update(dt: number): void {
     if (!this.map || !this.zone) return;
-    const inp = this.input.poll();
+    let inp = this.input.poll();
+
+    if (inp.autopilotToggleJustPressed) {
+      this.toggleAutopilot();
+    }
 
     // Pause combat & raid timer safely while the player picks a Roguelike 3-Choose-1 Perk!
     if (this.pendingPerkChoices.length > 0) {
+      if (this.autopilotActive) {
+        this.autoPilot.step(
+          {
+            dt,
+            elapsed: this.elapsed,
+            px: this.px,
+            py: this.py,
+            aimAngle: this.aimAngle,
+            hp: this.hp,
+            maxHp: this.maxHp,
+            stamina: this.stamina,
+            radiation: this.radiation,
+            bleeding: this.bleeding,
+            poisoned: this.poisonTimer > 0,
+            medTimer: this.medTimer,
+            reloadTimer: this.reloadTimer,
+            weaponJammed: this.weaponJammed,
+            raidTimeLeft: this.raidTimeLeft,
+            activeMag: 0,
+            activeEff: null,
+            hasBackupWeaponWithAmmo: false,
+            medTotalCount: 0,
+            flashbangCount: 0,
+            grenadeCount: 0,
+            openContainer: null,
+            pendingPerkChoices: this.pendingPerkChoices,
+            map: this.map,
+            save: this.save,
+            enemies: [],
+            thrown: [],
+            hasLineOfSight: (x0, y0, x1, y1) => this.hasLineOfSight(x0, y0, x1, y1),
+            canUnlockDoorTile: () => false,
+            lootSafeItem: () => {},
+            lootAllContainer: () => {},
+            closeOverlays: () => this.closeOverlays(),
+            choosePerk: (id) => this.chooseRoguelikePerk(id)
+          },
+          inp
+        );
+      }
       this.emitHudSnapshot(null, -1, 0);
       return;
+    }
+
+    // 60 FPS Native Tactical AI Autopilot Override (real-time dodging, aiming, furniture looting & extraction!)
+    let botControlledAim = false;
+    if (this.autopilotActive) {
+      const botGun = this.getActiveWeaponStack();
+      const botEff = botGun ? computeWeaponStats(botGun) : null;
+      const otherSlot =
+        this.activeWeaponSlot === 'primary' ? this.save.loadout.secondary : this.save.loadout.primary;
+      const otherEff = otherSlot ? computeWeaponStats(otherSlot) : null;
+      const hasBackupWeaponWithAmmo = Boolean(
+        otherSlot &&
+          otherEff &&
+          ((otherSlot.mag ?? 0) > 0 || countReserveAmmo(this.save, otherEff.caliber) > 0)
+      );
+      const medTotalCount = this.getAllCarryMeds().reduce((s, i) => s + i.count, 0);
+      const flashbangCount = [...this.save.pocketSlots, ...this.save.backpackItems]
+        .filter((i) => i.itemId === 'flashbang')
+        .reduce((s, i) => s + i.count, 0);
+      const grenadeCount = [...this.save.pocketSlots, ...this.save.backpackItems]
+        .filter((i) => i.itemId === 'frag_grenade')
+        .reduce((s, i) => s + i.count, 0);
+      const hasThermal = Boolean(botEff?.hasThermal);
+      const maxSeeDist = (botEff?.visionRangePx ?? 440) + 40;
+
+      const botDecision = this.autoPilot.step(
+        {
+          dt,
+          elapsed: this.elapsed,
+          px: this.px,
+          py: this.py,
+          aimAngle: this.aimAngle,
+          hp: this.hp,
+          maxHp: this.maxHp,
+          stamina: this.stamina,
+          radiation: this.radiation,
+          bleeding: this.bleeding,
+          poisoned: this.poisonTimer > 0,
+          medTimer: this.medTimer,
+          reloadTimer: this.reloadTimer,
+          weaponJammed: this.weaponJammed,
+          raidTimeLeft: this.raidTimeLeft,
+          activeMag: botGun?.mag ?? 0,
+          activeEff: botEff,
+          hasBackupWeaponWithAmmo,
+          medTotalCount,
+          flashbangCount,
+          grenadeCount,
+          openContainer: this.openContainer,
+          pendingPerkChoices: this.pendingPerkChoices,
+          map: this.map,
+          save: this.save,
+          enemies: this.enemies.map((e) => ({
+            id: e.id,
+            kind: e.kind,
+            x: e.x,
+            y: e.y,
+            hp: e.hp,
+            maxHp: e.maxHp,
+            blindTimer: e.blindTimer,
+            visible:
+              Math.hypot(e.x - this.px, e.y - this.py) < maxSeeDist &&
+              !this.isEnemyHiddenInGrassFromPlayer(e, hasThermal) &&
+              this.hasLineOfSight(this.px, this.py, e.x, e.y)
+          })),
+          thrown: this.thrown.map((t) => ({ kind: t.kind, x: t.x, y: t.y, timer: t.timer })),
+          hasLineOfSight: (x0, y0, x1, y1) => this.hasLineOfSight(x0, y0, x1, y1),
+          canUnlockDoorTile: (tx, ty) => {
+            const tier = this.getLockedDoorTier(this.map?.tiles[ty]?.[tx]);
+            return Boolean(tier && this.findCarriedKeycard(tier));
+          },
+          lootSafeItem: (uid) => this.lootContainerItem(uid, true),
+          lootAllContainer: () => this.lootAllInspectedFromOpenContainer(),
+          closeOverlays: () => this.closeOverlays(),
+          choosePerk: (id) => this.chooseRoguelikePerk(id)
+        },
+        inp
+      );
+      inp = botDecision.input;
+      // Smooth angular turn for natural aiming feel
+      const diff = this.normalizeAngle(botDecision.aimAngle - this.aimAngle);
+      this.aimAngle = this.normalizeAngle(this.aimAngle + diff * Math.min(1, dt * 14));
+      botControlledAim = true;
     }
 
     this.elapsed += dt;
@@ -1595,8 +1743,10 @@ export class RaidEngine {
       this.startReload();
     }
 
-    // Aiming (Mouse world position OR Twin-Stick Right Touch Joystick + Smart Auto-Target on Tap!)
-    if (inp.usingTouchAim) {
+    // Aiming (Autopilot AI OR Twin-Stick Right Touch Joystick OR Mouse world position!)
+    if (botControlledAim) {
+      // Aim angle already smoothly updated by 60 FPS RaidAutoPilot!
+    } else if (inp.usingTouchAim) {
       this.aimAngle = inp.touchAimAngle;
     } else if (!this.openContainer && !this.bagOpen && !this.bigMapOpen) {
       this.cursorScreenX = inp.mouseScreenX;
@@ -4090,7 +4240,9 @@ export class RaidEngine {
           }
         : null,
       radarJammed: this.radarJamStrength > 0.12,
-      weatherClock: this.getWeatherClockInfo()
+      weatherClock: this.getWeatherClockInfo(),
+      autopilotActive: this.autopilotActive,
+      autopilotStatus: this.autoPilot.statusText
     });
   }
 

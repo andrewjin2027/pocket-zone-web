@@ -20,6 +20,7 @@ export interface RaidInputSnapshot {
   flashbangJustPressed: boolean;
   boltJustPressed: boolean;
   mapJustPressed: boolean;
+  autopilotToggleJustPressed: boolean;
   escapeJustPressed: boolean;
 }
 
@@ -49,6 +50,7 @@ export class RaidInput {
   private flashbangQueued = false;
   private boltQueued = false;
   private mapQueued = false;
+  private autopilotQueued = false;
   private escapeQueued = false;
 
   private canvas: HTMLCanvasElement;
@@ -85,6 +87,7 @@ export class RaidInput {
     this.flashbangQueued = false;
     this.boltQueued = false;
     this.mapQueued = false;
+    this.autopilotQueued = false;
     this.escapeQueued = false;
   }
 
@@ -112,6 +115,7 @@ export class RaidInput {
       | 'flashbang'
       | 'bolt'
       | 'map'
+      | 'autopilot'
       | 'escape'
   ): void {
     if (act === 'fire') this.fireQueued = true;
@@ -127,6 +131,7 @@ export class RaidInput {
     else if (act === 'flashbang') this.flashbangQueued = true;
     else if (act === 'bolt') this.boltQueued = true;
     else if (act === 'map') this.mapQueued = true;
+    else if (act === 'autopilot') this.autopilotQueued = true;
     else if (act === 'escape') this.escapeQueued = true;
   }
 
@@ -149,6 +154,7 @@ export class RaidInput {
         else if (c === 'KeyX') this.flashbangQueued = true;
         else if (c === 'KeyB' || c === 'KeyV') this.boltQueued = true;
         else if (c === 'KeyM') this.mapQueued = true;
+        else if (c === 'KeyP') this.autopilotQueued = true;
         else if (c === 'Escape') this.escapeQueued = true;
       }
       this.keys.add(c);
@@ -235,6 +241,7 @@ export class RaidInput {
       flashbangJustPressed: this.flashbangQueued,
       boltJustPressed: this.boltQueued,
       mapJustPressed: this.mapQueued,
+      autopilotToggleJustPressed: this.autopilotQueued,
       escapeJustPressed: this.escapeQueued
     };
 

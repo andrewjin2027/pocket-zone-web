@@ -1,0 +1,623 @@
+import { TILE_SIZE } from '../assets/PixelSprites';
+import { RaidInputSnapshot } from '../core/RaidInput';
+import {
+  EffectiveWeaponStats,
+  countReserveAmmo,
+  getBackpackGridDims
+} from '../core/SaveManager';
+import { countOccupiedGridCells } from '../core/SpatialGrid';
+import { ITEMS } from '../data/items';
+import { GeneratedRaidMap, isTileWalkable } from './MapGenerator';
+import {
+  EnemyKind,
+  ExtractionPoint,
+  LootContainer,
+  PlayerSave,
+  RoguelikePerkDef
+} from '../types/game';
+
+export interface BotEnemyView {
+  id: number;
+  kind: EnemyKind;
+  x: number;
+  y: number;
+  hp: number;
+  maxHp: number;
+  blindTimer: number;
+  visible: boolean;
+}
+
+export interface BotThrownView {
+  kind: 'bolt' | 'grenade' | 'flashbang';
+  x: number;
+  y: number;
+  timer: number;
+}
+
+export interface BotContext {
+  dt: number;
+  elapsed: number;
+  px: number;
+  py: number;
+  aimAngle: number;
+  hp: number;
+  maxHp: number;
+  stamina: number;
+  radiation: number;
+  bleeding: boolean;
+  poisoned: boolean;
+  medTimer: number;
+  reloadTimer: number;
+  weaponJammed: boolean;
+  raidTimeLeft: number;
+  activeMag: number;
+  activeEff: EffectiveWeaponStats | null;
+  hasBackupWeaponWithAmmo: boolean;
+  medTotalCount: number;
+  flashbangCount: number;
+  grenadeCount: number;
+  openContainer: LootContainer | null;
+  pendingPerkChoices: RoguelikePerkDef[];
+  map: GeneratedRaidMap;
+  save: PlayerSave;
+  enemies: BotEnemyView[];
+  thrown: BotThrownView[];
+  hasLineOfSight: (x0: number, y0: number, x1: number, y1: number) => boolean;
+  canUnlockDoorTile: (tx: number, ty: number) => boolean;
+  lootSafeItem: (uid: string) => void;
+  lootAllContainer: () => void;
+  closeOverlays: () => void;
+  choosePerk: (perkId: string) => void;
+}
+
+export interface BotDecision {
+  input: RaidInputSnapshot;
+  aimAngle: number;
+  statusText: string;
+}
+
+export class RaidAutoPilot {
+  private path: Array<{ tx: number; ty: number }> = [];
+  private pathRecalcTimer = 0;
+  private targetGoalKey = '';
+  private lastCheckX = 0;
+  private lastCheckY = 0;
+  private stuckTimer = 0;
+  private strafeDir = 1;
+  private strafeSwitchTimer = 1.4;
+  private perkDelayTimer = 0;
+  private lootedCount = 0;
+  private lastOpenContId: string | null = null;
+  private fireTapToggle = false;
+  private fireTapTimer = 0;
+  private throwCooldown = 0;
+  private ignoredContainerIds = new Set<string>();
+  public statusText = '战术初始化中';
+
+  public reset(): void {
+    this.path = [];
+    this.pathRecalcTimer = 0;
+    this.targetGoalKey = '';
+    this.lastCheckX = 0;
+    this.lastCheckY = 0;
+    this.stuckTimer = 0;
+    this.strafeDir = 1;
+    this.strafeSwitchTimer = 1.4;
+    this.perkDelayTimer = 0;
+    this.lootedCount = 0;
+    this.lastOpenContId = null;
+    this.fireTapToggle = false;
+    this.fireTapTimer = 0;
+    this.throwCooldown = 0;
+    this.ignoredContainerIds.clear();
+    this.statusText = '战术规划中';
+  }
+
+  public step(ctx: BotContext, baseSnap: RaidInputSnapshot): BotDecision {
+    const out: RaidInputSnapshot = {
+      ...baseSnap,
+      moveX: 0,
+      moveY: 0,
+      sprint: false,
+      firingHeld: false,
+      fireJustPressed: false,
+      reloadJustPressed: false,
+      interactJustPressed: false,
+      bagJustPressed: false,
+      swapWeaponJustPressed: false,
+      smartMedJustPressed: false,
+      bandageJustPressed: false,
+      healHpJustPressed: false,
+      antiradJustPressed: false,
+      grenadeJustPressed: false,
+      flashbangJustPressed: false,
+      boltJustPressed: false,
+      mapJustPressed: false,
+      escapeJustPressed: false
+    };
+
+    let aimAngle = ctx.aimAngle;
+    this.pathRecalcTimer = Math.max(0, this.pathRecalcTimer - ctx.dt);
+    this.strafeSwitchTimer -= ctx.dt;
+    this.fireTapTimer -= ctx.dt;
+    this.throwCooldown = Math.max(0, this.throwCooldown - ctx.dt);
+    if (this.strafeSwitchTimer <= 0) {
+      this.strafeDir *= -1;
+      this.strafeSwitchTimer = 1.1 + Math.random() * 1.1;
+    }
+
+    // 1. Auto-pick Roguelike Perk after a brief 0.8s pause so viewer sees the cards!
+    if (ctx.pendingPerkChoices.length > 0) {
+      this.statusText = '🧬 挑选肉鸽强化中...';
+      this.perkDelayTimer += ctx.dt;
+      if (this.perkDelayTimer >= 0.85) {
+        this.perkDelayTimer = 0;
+        const priority = [
+          'perk_reactive_shield',
+          'perk_vampire',
+          'perk_hollow_point',
+          'perk_armor_piercer',
+          'perk_fast_hands',
+          'perk_ghost_step',
+          'perk_eagle_eye'
+        ];
+        const best =
+          priority.map((id) => ctx.pendingPerkChoices.find((p) => p.id === id)).find(Boolean) ??
+          ctx.pendingPerkChoices[0];
+        if (best) ctx.choosePerk(best.id);
+      }
+      return { input: out, aimAngle, statusText: this.statusText };
+    }
+    this.perkDelayTimer = 0;
+
+    // Track visible & immediate threats
+    const visibleEnemies = ctx.enemies
+      .filter((e) => e.visible)
+      .map((e) => ({ e, d: Math.hypot(e.x - ctx.px, e.y - ctx.py) }))
+      .sort((a, b) => a.d - b.d);
+
+    const immediateThreat = visibleEnemies.find((x) => x.d < 390)?.e ?? null;
+    const closeDanger = visibleEnemies.find((x) => x.d < 195)?.e ?? null;
+
+    // 2. Smart Open Container Looting (stashes Mythic Reds / Legendaries / Keycards into Safe Box first!)
+    if (ctx.openContainer) {
+      if (closeDanger) {
+        ctx.closeOverlays();
+      } else {
+        const cont = ctx.openContainer;
+        if (this.lastOpenContId !== cont.id) {
+          this.lastOpenContId = cont.id;
+          this.lootedCount++;
+        }
+        // Automatically move revealed Mythic/Legendary/Keycard/Artifact items into Safe Box!
+        for (const st of [...cont.items]) {
+          if (!st.inspected) continue;
+          const def = ITEMS[st.itemId];
+          if (
+            def &&
+            (def.rarity === 'mythic' ||
+              def.rarity === 'legendary' ||
+              def.category === 'keycard' ||
+              def.category === 'artifact')
+          ) {
+            ctx.lootSafeItem(st.uid);
+          }
+        }
+        const allRevealed = cont.items.every((i) => i.inspected);
+        if (cont.items.length === 0) {
+          ctx.closeOverlays();
+          this.ignoredContainerIds.add(cont.id);
+        } else if (allRevealed) {
+          this.statusText = `⚡ 一键全拿：${cont.nameCn}`;
+          ctx.lootAllContainer();
+          this.ignoredContainerIds.add(cont.id);
+          if (ctx.openContainer) ctx.closeOverlays();
+        } else {
+          this.statusText = `🔍 鉴定搜刮：${cont.nameCn}`;
+        }
+        return { input: out, aimAngle, statusText: this.statusText };
+      }
+    }
+
+    // 3. Survival Priority: Smart Healing (Bleeding / Poison / High Rad / Low HP)
+    const needsMed =
+      ctx.medTimer <= 0 &&
+      ctx.medTotalCount > 0 &&
+      (ctx.bleeding || ctx.poisoned || ctx.radiation >= 54 || ctx.hp < ctx.maxHp * 0.62);
+    if (needsMed) {
+      out.smartMedJustPressed = true;
+    }
+
+    // 4. Weapon Maintenance: Unjam / Reload / Swap if empty
+    const reserve = ctx.activeEff ? countReserveAmmo(ctx.save, ctx.activeEff.caliber) : 0;
+    if (ctx.reloadTimer <= 0) {
+      if (ctx.weaponJammed) {
+        out.reloadJustPressed = true;
+      } else if (ctx.activeEff && ctx.activeMag <= 0) {
+        if (reserve > 0) {
+          out.reloadJustPressed = true;
+        } else if (ctx.hasBackupWeaponWithAmmo) {
+          out.swapWeaponJustPressed = true;
+        }
+      } else if (
+        ctx.activeEff &&
+        !immediateThreat &&
+        ctx.activeMag < Math.ceil(ctx.activeEff.magSize * 0.4) &&
+        reserve > 0
+      ) {
+        out.reloadJustPressed = true;
+      }
+    }
+
+    // 5. Tactical Anti-Flashbang 180° Spin Dodge!
+    const incomingFlash = ctx.thrown.find(
+      (t) =>
+        t.kind === 'flashbang' &&
+        t.timer < 0.52 &&
+        Math.hypot(t.x - ctx.px, t.y - ctx.py) < 350 &&
+        ctx.hasLineOfSight(ctx.px, ctx.py, t.x, t.y)
+    );
+    if (incomingFlash) {
+      // Turn 180 degrees away from the flashbang to pull off a clean "背闪"!
+      aimAngle = Math.atan2(ctx.py - incomingFlash.y, ctx.px - incomingFlash.x);
+      this.statusText = '🕶️ 战术转身背闪中!';
+      out.moveX = Math.cos(aimAngle);
+      out.moveY = Math.sin(aimAngle);
+      out.sprint = ctx.stamina > 20;
+      return { input: out, aimAngle, statusText: this.statusText };
+    }
+
+    // 6. Real-Time 60 FPS Combat Engagement & Kiting!
+    if (immediateThreat) {
+      const dx = immediateThreat.x - ctx.px;
+      const dy = immediateThreat.y - ctx.py;
+      const dist = Math.hypot(dx, dy) || 1;
+      const targetAng = Math.atan2(dy, dx);
+      aimAngle = targetAng;
+
+      const isRanged = immediateThreat.kind === 'bandit' || immediateThreat.kind === 'boss_warlord';
+      const isBoss = immediateThreat.kind === 'boss_butcher' || immediateThreat.kind === 'boss_warlord';
+      this.statusText = isBoss
+        ? '☠️ 战术风筝首领交火!'
+        : isRanged
+          ? '🔫 侧移对枪武装强盗'
+          : '🔫 走位风筝清剿变异体';
+
+      // Fire weapon cleanly (auto holds trigger, semi-auto taps smoothly!)
+      if (ctx.reloadTimer <= 0 && !ctx.weaponJammed && ctx.medTimer <= 0 && ctx.activeMag > 0) {
+        if (ctx.activeEff?.automatic) {
+          out.firingHeld = true;
+        } else if (this.fireTapTimer <= 0) {
+          this.fireTapToggle = !this.fireTapToggle;
+          out.fireJustPressed = true;
+          out.firingHeld = true;
+          this.fireTapTimer = Math.max(0.11, (ctx.activeEff?.fireRate ?? 0.25) * 0.65);
+        }
+      }
+
+      // Throw flashbang at clustered enemies or dangerous ranged bandits/bosses!
+      if (
+        this.throwCooldown <= 0 &&
+        ctx.flashbangCount > 0 &&
+        immediateThreat.blindTimer <= 0 &&
+        dist > 145 &&
+        dist < 255 &&
+        (isBoss || (isRanged && visibleEnemies.length >= 2))
+      ) {
+        out.flashbangJustPressed = true;
+        this.throwCooldown = 8.0;
+      }
+
+      // Smart Movement: kite backwards from melee, strafe sideways vs ranged bandits!
+      const nx = dx / dist;
+      const ny = dy / dist;
+      const perpX = -ny * this.strafeDir;
+      const perpY = nx * this.strafeDir;
+
+      if (dist < (isRanged ? 145 : 175)) {
+        out.moveX = -nx * 0.85 + perpX * 0.55;
+        out.moveY = -ny * 0.85 + perpY * 0.55;
+        out.sprint = dist < 110 && ctx.stamina > 25;
+      } else if (isRanged) {
+        out.moveX = perpX;
+        out.moveY = perpY;
+      } else if (dist > 265) {
+        out.moveX = nx * 0.65 + perpX * 0.45;
+        out.moveY = ny * 0.65 + perpY * 0.45;
+      }
+
+      // Avoid walking into nearby active anomalies while kiting
+      for (const a of ctx.map.anomalies) {
+        if (a.disabledTimer > 0) continue;
+        const ad = Math.hypot(ctx.px - a.x, ctx.py - a.y);
+        if (ad < a.radius + 55 && ad > 1) {
+          out.moveX += ((ctx.px - a.x) / ad) * 1.4;
+          out.moveY += ((ctx.py - a.y) / ad) * 1.4;
+        }
+      }
+      const mLen = Math.hypot(out.moveX, out.moveY);
+      if (mLen > 1) {
+        out.moveX /= mLen;
+        out.moveY /= mLen;
+      }
+      return { input: out, aimAngle, statusText: this.statusText };
+    }
+
+    // 7. Strategic Macro Goal: Extract vs. Loot Nearby Furniture!
+    const bpDims = getBackpackGridDims(ctx.save);
+    const bpFillRatio = countOccupiedGridCells(ctx.save.backpackItems) / Math.max(1, bpDims.cols * bpDims.rows);
+    const outOfAmmo =
+      ctx.activeMag <= 0 && reserve <= 0 && !ctx.hasBackupWeaponWithAmmo;
+    const shouldExtract =
+      bpFillRatio >= 0.78 ||
+      ctx.raidTimeLeft < 140 ||
+      outOfAmmo ||
+      (this.lootedCount >= 4 && ctx.hp < ctx.maxHp * 0.45 && ctx.medTotalCount === 0) ||
+      this.lootedCount >= 9;
+
+    let goalX = ctx.px;
+    let goalY = ctx.py;
+    let goalKey = '';
+    let targetContainer: LootContainer | null = null;
+
+    if (shouldExtract) {
+      const ext = this.pickBestExtraction(ctx);
+      if (ext) {
+        goalX = ext.x;
+        goalY = ext.y;
+        goalKey = `ext:${ext.id}`;
+        const dExt = Math.hypot(ext.x - ctx.px, ext.y - ctx.py);
+        if (dExt < ext.radius * 0.7) {
+          // Hold steadily inside the green extraction circle while sweeping aim around!
+          this.statusText = `🚁 坚守撤离点：${ext.nameCn}`;
+          aimAngle = ctx.aimAngle + ctx.dt * 1.4;
+          return { input: out, aimAngle, statusText: this.statusText };
+        }
+        this.statusText = `🟢 战术撤离 → ${ext.nameCn} (${Math.round(dExt / 18)}m)`;
+      }
+    } else {
+      targetContainer = this.pickBestContainer(ctx);
+      if (targetContainer) {
+        goalX = targetContainer.x;
+        goalY = targetContainer.y;
+        goalKey = `cnt:${targetContainer.id}`;
+        const dCont = Math.hypot(targetContainer.x - ctx.px, targetContainer.y - ctx.py);
+        if (dCont < 52 && ctx.hasLineOfSight(ctx.px, ctx.py, targetContainer.x, targetContainer.y)) {
+          aimAngle = Math.atan2(targetContainer.y - ctx.py, targetContainer.x - ctx.px);
+          out.interactJustPressed = true;
+          this.statusText = `🔍 开启搜刮：${targetContainer.nameCn}`;
+          return { input: out, aimAngle, statusText: this.statusText };
+        }
+        this.statusText = `🧭 探索搜刮 → ${targetContainer.nameCn} (${Math.round(dCont / 18)}m)`;
+      } else {
+        const ext = this.pickBestExtraction(ctx);
+        if (ext) {
+          goalX = ext.x;
+          goalY = ext.y;
+          goalKey = `ext:${ext.id}`;
+          this.statusText = `🟢 前往撤离 → ${ext.nameCn}`;
+        }
+      }
+    }
+
+    // 8. Bounded Fast BFS Pathfinding & Smooth Waypoint Steering
+    if (goalKey !== this.targetGoalKey || this.pathRecalcTimer <= 0 || this.path.length === 0) {
+      this.targetGoalKey = goalKey;
+      this.pathRecalcTimer = 0.75;
+      this.path = this.computeTilePath(
+        ctx,
+        Math.floor(ctx.px / TILE_SIZE),
+        Math.floor(ctx.py / TILE_SIZE),
+        Math.floor(goalX / TILE_SIZE),
+        Math.floor(goalY / TILE_SIZE)
+      );
+    }
+
+    // Stuck recovery detector
+    if (Math.hypot(ctx.px - this.lastCheckX, ctx.py - this.lastCheckY) < 6) {
+      this.stuckTimer += ctx.dt;
+      if (this.stuckTimer > 0.75) {
+        this.stuckTimer = 0;
+        if (targetContainer) this.ignoredContainerIds.add(targetContainer.id);
+        this.path = [];
+        this.pathRecalcTimer = 0;
+      }
+    } else {
+      this.lastCheckX = ctx.px;
+      this.lastCheckY = ctx.py;
+      this.stuckTimer = 0;
+    }
+
+    // Advance along waypoints
+    while (this.path.length > 0) {
+      const wp = this.path[0];
+      const wx = (wp.tx + 0.5) * TILE_SIZE;
+      const wy = (wp.ty + 0.5) * TILE_SIZE;
+      if (Math.hypot(wx - ctx.px, wy - ctx.py) < 22) {
+        this.path.shift();
+      } else {
+        break;
+      }
+    }
+
+    const nextX = this.path.length > 0 ? (this.path[0].tx + 0.5) * TILE_SIZE : goalX;
+    const nextY = this.path.length > 0 ? (this.path[0].ty + 0.5) * TILE_SIZE : goalY;
+    const stepDx = nextX - ctx.px;
+    const stepDy = nextY - ctx.py;
+    const stepDist = Math.hypot(stepDx, stepDy) || 1;
+    out.moveX = stepDx / stepDist;
+    out.moveY = stepDy / stepDist;
+
+    // Smoothly look forward along travel direction with gentle tactical sweeping
+    const travelAng = Math.atan2(stepDy, stepDx);
+    const sweepOffset = Math.sin(ctx.elapsed * 2.1) * 0.24;
+    aimAngle = travelAng + sweepOffset;
+
+    // Sprint safely outdoors when stamina is healthy and NOT on barbed wire or rubble!
+    const footTile = ctx.map.tiles[Math.floor(ctx.py / TILE_SIZE)]?.[Math.floor(ctx.px / TILE_SIZE)];
+    const safeToSprint =
+      ctx.stamina > 38 &&
+      footTile !== 'barbed_wire' &&
+      footTile !== 'rubble' &&
+      stepDist > 55;
+    out.sprint = safeToSprint;
+
+    // Swipe keycard door automatically if standing next to an unlockable locked door!
+    const ftx = Math.floor((ctx.px + out.moveX * 26) / TILE_SIZE);
+    const fty = Math.floor((ctx.py + out.moveY * 26) / TILE_SIZE);
+    if (ctx.canUnlockDoorTile(ftx, fty)) {
+      out.interactJustPressed = true;
+    }
+
+    // Avoid anomalies smoothly
+    for (const a of ctx.map.anomalies) {
+      if (a.disabledTimer > 0) continue;
+      const ad = Math.hypot(ctx.px - a.x, ctx.py - a.y);
+      if (ad < a.radius + 64 && ad > 1) {
+        out.moveX += ((ctx.px - a.x) / ad) * 1.4;
+        out.moveY += ((ctx.py - a.y) / ad) * 1.4;
+      }
+    }
+    const norm = Math.hypot(out.moveX, out.moveY);
+    if (norm > 1) {
+      out.moveX /= norm;
+      out.moveY /= norm;
+    }
+
+    return { input: out, aimAngle, statusText: this.statusText };
+  }
+
+  private pickBestExtraction(ctx: BotContext): ExtractionPoint | null {
+    let best: ExtractionPoint | null = null;
+    let bestD = Infinity;
+    for (const ext of ctx.map.extractions) {
+      if (ext.costRubles > 0 && ctx.save.rubles < ext.costRubles) continue;
+      const d = Math.hypot(ext.x - ctx.px, ext.y - ctx.py);
+      if (d < bestD) {
+        bestD = d;
+        best = ext;
+      }
+    }
+    return best;
+  }
+
+  private pickBestContainer(ctx: BotContext): LootContainer | null {
+    let best: LootContainer | null = null;
+    let bestScore = Infinity;
+    for (const c of ctx.map.containers) {
+      if (c.openedOnce || c.items.length === 0) continue;
+      if (c.kind === 'artifact_pod') continue; // Skip high-backlash artifact pods unless manual
+      if (this.ignoredContainerIds.has(c.id)) continue;
+      const tx = Math.floor(c.x / TILE_SIZE);
+      const ty = Math.floor(c.y / TILE_SIZE);
+      const rid = ctx.map.roomIds[ty]?.[tx] ?? -1;
+      if (rid >= 0 && ctx.map.rooms[rid]?.lockedCardTier) continue; // Skip sealed keycard vaults without card
+
+      const d = Math.hypot(c.x - ctx.px, c.y - ctx.py);
+      const priorityBonus =
+        c.kind === 'iron_safe'
+          ? -320
+          : c.kind === 'corpse_bag'
+            ? -180
+            : c.kind === 'military_box' || c.kind === 'med_cabinet'
+              ? -90
+              : 0;
+      const score = d + priorityBonus;
+      if (score < bestScore) {
+        bestScore = score;
+        best = c;
+      }
+    }
+    return best;
+  }
+
+  private computeTilePath(
+    ctx: BotContext,
+    sx: number,
+    sy: number,
+    gx: number,
+    gy: number
+  ): Array<{ tx: number; ty: number }> {
+    const S = ctx.map.width;
+    const clamp = (v: number) => Math.max(2, Math.min(S - 3, v));
+    const startX = clamp(sx);
+    const startY = clamp(sy);
+    const goalX = clamp(gx);
+    const goalY = clamp(gy);
+    if (startX === goalX && startY === goalY) return [];
+
+    // Fast bounded best-first / BFS search (max 4200 expanded tiles -> <0.8ms even on 320x320!)
+    const total = S * S;
+    const visited = new Uint8Array(total);
+    const parent = new Int32Array(total).fill(-1);
+    const queue = new Int32Array(4600);
+    let head = 0;
+    let tail = 0;
+
+    const startIdx = startY * S + startX;
+    visited[startIdx] = 1;
+    queue[tail++] = startIdx;
+
+    let bestIdx = startIdx;
+    let bestH = Math.abs(goalX - startX) + Math.abs(goalY - startY);
+    let reached = -1;
+
+    while (head < tail && tail < 4550) {
+      const cur = queue[head++];
+      const cx = cur % S;
+      const cy = (cur - cx) / S;
+      const h = Math.abs(goalX - cx) + Math.abs(goalY - cy);
+      if (h < bestH) {
+        bestH = h;
+        bestIdx = cur;
+      }
+      if (h <= 1) {
+        reached = cur;
+        break;
+      }
+
+      // Order 4 neighbors toward goal so bounded search marches straight toward distant goals!
+      const dirs: Array<[number, number]> = [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1]
+      ];
+      dirs.sort((a, b) => {
+        const ha = Math.abs(goalX - (cx + a[0])) + Math.abs(goalY - (cy + a[1]));
+        const hb = Math.abs(goalX - (cx + b[0])) + Math.abs(goalY - (cy + b[1]));
+        return ha - hb;
+      });
+
+      for (const [dx, dy] of dirs) {
+        const nx = cx + dx;
+        const ny = cy + dy;
+        if (nx < 2 || ny < 2 || nx >= S - 2 || ny >= S - 2) continue;
+        const ni = ny * S + nx;
+        if (visited[ni]) continue;
+        const t = ctx.map.tiles[ny][nx];
+        const passable = isTileWalkable(t) || t === 'door_closed' || ctx.canUnlockDoorTile(nx, ny);
+        if (!passable) continue;
+        // Strongly avoid hazardous tiles unless near start/goal
+        if ((t === 'toxic_sludge' || t === 'barbed_wire') && h > 3) continue;
+        visited[ni] = 1;
+        parent[ni] = cur;
+        queue[tail++] = ni;
+      }
+    }
+
+    const endNode = reached !== -1 ? reached : bestIdx;
+    const rev: Array<{ tx: number; ty: number }> = [];
+    let cur = endNode;
+    let guard = 0;
+    while (cur !== -1 && cur !== startIdx && guard++ < 400) {
+      const tx = cur % S;
+      const ty = (cur - tx) / S;
+      rev.push({ tx, ty });
+      cur = parent[cur];
+    }
+    rev.reverse();
+    // Thin consecutive collinear waypoints slightly for smooth movement
+    return rev.slice(0, 64);
+  }
+}

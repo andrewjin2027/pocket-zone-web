@@ -192,6 +192,8 @@ export class GameUI {
     terrainBanner?: HTMLElement;
     districtBanner?: HTMLElement;
     alarmBanner?: HTMLElement;
+    autopilotBtn?: HTMLElement;
+    autopilotBanner?: HTMLElement;
   } = {};
 
   private lastModalKey = '';
@@ -2786,6 +2788,7 @@ export class GameUI {
         </div>
 
         <div class="hud-top-right pointer-auto">
+          <button class="pz-btn" id="r-btn-autopilot" title="一键开启/关闭 60FPS AI战术代打 [P]">🤖 AI代打 (P)</button>
           <button class="pz-btn" id="r-btn-mute">${this.sound.isMuted() ? '🔇 静音' : '🔊 音效'}</button>
           <button class="pz-btn" id="r-btn-map">🗺️ 地图 (M)</button>
           <button class="pz-btn pz-btn-amber" id="r-btn-bag">🎒 背包/安全箱 (Tab)</button>
@@ -2793,6 +2796,8 @@ export class GameUI {
         </div>
         <div id="r-minimap-hotspot" class="pointer-auto" title="点击展开战术大地图 [M]"
           style="position:fixed; right:12px; top:52px; width:148px; height:164px; border-radius:50%; cursor:pointer;"></div>
+
+        <div id="r-autopilot-banner" style="display:none; position:fixed; top:12px; left:50%; transform:translateX(-50%); z-index:26; padding:5px 14px; border-radius:999px; font-size:12px; font-weight:800; background:rgba(10,32,38,0.92); border:1.5px solid #5cf2ff; color:#8cf8ff; box-shadow:0 0 16px rgba(92,242,255,0.35); pointer-events:none; white-space:nowrap;"></div>
 
         <div id="r-alarm-banner" style="display:none; position:fixed; top:56px; left:50%; transform:translateX(-50%); z-index:25; padding:6px 16px; border-radius:6px; font-size:12px; font-weight:900; background:rgba(48,8,12,0.92); border:2px solid #ff4252; color:#ff9ca4; box-shadow:0 0 18px rgba(255,48,68,0.45); pointer-events:none; white-space:nowrap;"></div>
 
@@ -2894,8 +2899,12 @@ export class GameUI {
       perkStrip: this.root.querySelector('#r-perk-strip') as HTMLElement | undefined,
       terrainBanner: this.root.querySelector('#r-terrain-banner') as HTMLElement | undefined,
       districtBanner: this.root.querySelector('#r-district-banner') as HTMLElement | undefined,
-      alarmBanner: this.root.querySelector('#r-alarm-banner') as HTMLElement | undefined
+      alarmBanner: this.root.querySelector('#r-alarm-banner') as HTMLElement | undefined,
+      autopilotBtn: this.root.querySelector('#r-btn-autopilot') as HTMLElement | undefined,
+      autopilotBanner: this.root.querySelector('#r-autopilot-banner') as HTMLElement | undefined
     };
+
+    this.root.querySelector('#r-btn-autopilot')?.addEventListener('click', () => this.engine.toggleAutopilot());
 
     this.root.querySelector('#r-btn-mute')?.addEventListener('click', (e) => {
       this.sound.setMuted(!this.sound.isMuted());
@@ -3253,6 +3262,18 @@ export class GameUI {
     }
     if (d.flashBtn) {
       d.flashBtn.textContent = this.isTouchControlsEnabled() ? `闪(${h.flashbangCount})` : `⚡ 闪光 ×${h.flashbangCount} [X]`;
+    }
+    if (d.autopilotBtn) {
+      d.autopilotBtn.textContent = h.autopilotActive ? '⏹ 停止代打 (P)' : '🤖 AI代打 (P)';
+      d.autopilotBtn.classList.toggle('pz-btn-green', h.autopilotActive);
+    }
+    if (d.autopilotBanner) {
+      if (h.autopilotActive) {
+        d.autopilotBanner.style.display = 'block';
+        d.autopilotBanner.textContent = `🤖 60FPS AI战术代打中 · ${h.autopilotStatus}（按 P 随时接管）`;
+      } else {
+        d.autopilotBanner.style.display = 'none';
+      }
     }
     if (d.alarmBanner) {
       if (h.activeAlarm) {
