@@ -1155,7 +1155,7 @@ export class GameUI {
         <div class="panel-card">
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; flex-wrap:wrap; gap:6px;">
             <strong style="font-size:15px; color:var(--pz-green);">🧍 潜行者随身出击装备</strong>
-            <button class="pz-btn" id="btn-stash-unload-all">📥 背包战利品一键入库</button>
+            <button class="pz-btn" id="btn-stash-unload-all">📥 背包/保险箱一键入库</button>
           </div>
 
           <div class="equip-grid">
@@ -2197,34 +2197,54 @@ export class GameUI {
 
   private unloadBackpackToStash(): void {
     const stashCap = getStashCapacity(this.save);
-    let moved = 0;
+    let movedBackpack = 0;
+    let movedSafe = 0;
+    let fullBlocked = 0;
+    const activeCal1 = this.save.loadout.primary ? ITEMS[this.save.loadout.primary.itemId]?.weapon?.caliber : null;
+    const activeCal2 = this.save.loadout.secondary ? ITEMS[this.save.loadout.secondary.itemId]?.weapon?.caliber : null;
+
     for (let i = this.save.backpackItems.length - 1; i >= 0; i--) {
       const it = this.save.backpackItems[i];
       const def = ITEMS[it.itemId];
-      // Keep 1 stack of active weapon's ammo in backpack for convenience, move all loot & excess!
-      const activeCal1 = this.save.loadout.primary ? ITEMS[this.save.loadout.primary.itemId]?.weapon?.caliber : null;
-      const activeCal2 = this.save.loadout.secondary ? ITEMS[this.save.loadout.secondary.itemId]?.weapon?.caliber : null;
+      // Keep active weapon's reserve ammo in backpack for convenience, move all loot & excess!
       if (def?.category === 'ammo' && (def.caliber === activeCal1 || def.caliber === activeCal2)) {
         continue;
       }
       if (tryStoreInList(this.save.stashItems, stashCap, it)) {
         this.save.backpackItems.splice(i, 1);
-        moved += 1;
+        movedBackpack += 1;
+      } else {
+        fullBlocked += 1;
       }
     }
     for (let i = this.save.safeBoxItems.length - 1; i >= 0; i--) {
       const it = this.save.safeBoxItems[i];
-      const cat = ITEMS[it.itemId]?.category;
-      if (cat === 'valuable' || cat === 'attachment') {
-        if (tryStoreInList(this.save.stashItems, stashCap, it)) {
-          this.save.safeBoxItems.splice(i, 1);
-          moved += 1;
-        }
+      if (tryStoreInList(this.save.stashItems, stashCap, it)) {
+        this.save.safeBoxItems.splice(i, 1);
+        movedSafe += 1;
+      } else {
+        fullBlocked += 1;
       }
     }
+    const moved = movedBackpack + movedSafe;
     persistSave(this.save);
-    this.sound.playUiClick();
-    this.showBunker(moved > 0 ? `📥 已将 ${moved} 组战利品安全卸入地堡大仓库！` : '背包内除当前枪械备弹外已无多余战利品。');
+    if (moved > 0) {
+      this.sound.playUiClick();
+      const detail =
+        movedSafe > 0 && movedBackpack > 0
+          ? `背包 ${movedBackpack} 组 + 保险箱 ${movedSafe} 组`
+          : movedSafe > 0
+            ? `保险箱 ${movedSafe} 组`
+            : `背包 ${movedBackpack} 组`;
+      const warn = fullBlocked > 0 ? `（大仓库已满，剩余 ${fullBlocked} 组未移入）` : '';
+      this.showBunker(`📥 已将 ${moved} 组战利品（${detail}）安全卸入地堡大仓库！${warn}`);
+    } else if (fullBlocked > 0) {
+      this.sound.playError();
+      this.showBunker(`⚠️ 大仓库已满（${this.save.stashItems.length}/${stashCap}），仍有 ${fullBlocked} 组无法存入！`);
+    } else {
+      this.sound.playUiClick();
+      this.showBunker('背包与保险箱内除当前枪械备弹外已无多余战利品。');
+    }
   }
 
   private quickRestockForRaid(): void {
