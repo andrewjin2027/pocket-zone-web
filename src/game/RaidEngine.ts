@@ -93,6 +93,9 @@ interface ActiveEnemy {
   blindTimer: number;
   flashCooldown: number;
   radarPingAlpha: number;
+  lastSeenByPlayerSec: number;
+  lastSeenX: number;
+  lastSeenY: number;
   burstLeft: number;
 }
 
@@ -1158,6 +1161,9 @@ export class RaidEngine {
       blindTimer: 0,
       flashCooldown: 7 + Math.random() * 9,
       radarPingAlpha: 0,
+      lastSeenByPlayerSec: -99,
+      lastSeenX: x,
+      lastSeenY: y,
       burstLeft: 0
     };
   }
@@ -4194,6 +4200,10 @@ export class RaidEngine {
         (inCloseSense || inCone || revealedByGunfire) &&
         this.hasLineOfSight(this.px, this.py, e.x, e.y)
       ) {
+        // Record visual sighting for 5-second tactical radar memory (no wallhack radar!)
+        e.lastSeenByPlayerSec = this.elapsed;
+        e.lastSeenX = e.x;
+        e.lastSeenY = e.y;
         drawPixelEnemy(
           ctx,
           e.kind,
@@ -5068,19 +5078,23 @@ export class RaidEngine {
       }
     }
 
-    // 8. Enemies Presented by Distinct Tactical Radar Symbols (revealed by sweep glow / proximity / gunfire!)
+    // 8. Enemies on Radar: STRICTLY only enemies currently in sight OR sighted within the last 5.0 seconds (no wallhack!)
     if (jam < 0.88) {
-      const wStackRadar = this.getActiveWeaponStack();
-      const hasThermalRadar = Boolean(wStackRadar ? computeWeaponStats(wStackRadar)?.hasThermal : false);
       for (const e of this.enemies) {
-        if (this.isEnemyHiddenInGrassFromPlayer(e, hasThermalRadar)) continue;
-        const dx = (e.x / TILE_SIZE - ptx) * scale;
-        const dy = (e.y / TILE_SIZE - pty) * scale;
+        const seenAgo = this.elapsed - e.lastSeenByPlayerSec;
+        if (seenAgo < 0 || seenAgo > 5.0) continue;
+
+        const isLive = seenAgo < 0.25;
+        const plotX = isLive ? e.x : e.lastSeenX;
+        const plotY = isLive ? e.y : e.lastSeenY;
+        const dx = (plotX / TILE_SIZE - ptx) * scale;
+        const dy = (plotY / TILE_SIZE - pty) * scale;
         const dPx = Math.hypot(dx, dy);
         if (dPx > radius - 4) continue;
-        const worldDist = Math.hypot(e.x - this.px, e.y - this.py);
-        const closeGlow = worldDist < 260 || e.firingRevealTimer > 0 ? 0.85 : 0;
-        const visAlpha = Math.max(e.radarPingAlpha, closeGlow) * (1 - jam * 0.45);
+
+        const memoryFade = isLive ? 1.0 : Math.max(0.18, 1 - seenAgo / 5.0);
+        const sweepBoost = Math.max(memoryFade, e.radarPingAlpha * memoryFade * 1.15);
+        const visAlpha = sweepBoost * (1 - jam * 0.45);
         if (visAlpha <= 0.06) continue;
 
         const ex = cx + dx + (jam > 0.2 ? (Math.random() - 0.5) * jam * 4 : 0);
