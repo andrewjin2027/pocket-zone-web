@@ -599,6 +599,64 @@ export class RaidEngine {
   }
 
   /**
+   * [F] Quick Loot-All inside an open container: grabs all currently revealed items that fit,
+   * and auto-closes the container if completely emptied!
+   */
+  public lootAllInspectedFromOpenContainer(): void {
+    if (!this.openContainer) return;
+    const inspectedUids = this.openContainer.items.filter((i) => i.inspected).map((i) => i.uid);
+    if (inspectedUids.length === 0) {
+      if (this.openContainer.items.length === 0) {
+        this.openContainer = null;
+        this.sound.playUiClick();
+      } else {
+        this.sound.playUiClick();
+        this.pushToast('🔍 物资正在鉴定中，鉴定显现后按 [F] 一键全拿！');
+      }
+      return;
+    }
+
+    let pickedCount = 0;
+    let skippedFull = 0;
+    const bpD = getBackpackGridDims(this.save);
+
+    for (const uid of inspectedUids) {
+      if (!this.openContainer) break;
+      const idx = this.openContainer.items.findIndex((i) => i.uid === uid);
+      if (idx === -1) continue;
+      const stack = this.openContainer.items[idx];
+      const def = ITEMS[stack.itemId];
+      if (!def) continue;
+
+      if (tryStoreInSpatialGrid(this.save.backpackItems, bpD.cols, bpD.rows, stack)) {
+        this.openContainer.items.splice(idx, 1);
+        pickedCount++;
+      } else if (tryStoreInList(this.save.pocketSlots, 4, stack)) {
+        this.openContainer.items.splice(idx, 1);
+        pickedCount++;
+      } else {
+        skippedFull++;
+      }
+    }
+
+    if (pickedCount > 0) {
+      this.sound.playPickup(false);
+    }
+    if (skippedFull > 0) {
+      this.sound.playError();
+      this.pushToast(
+        pickedCount > 0
+          ? `🎒 已拾取 ${pickedCount} 件，剩余 ${skippedFull} 件因背包空间不足留在箱内`
+          : '⚠️ 背包格子空间不足！可旋转腾位或先拖入安全箱'
+      );
+    }
+
+    if (this.openContainer && this.openContainer.items.length === 0) {
+      this.openContainer = null;
+    }
+  }
+
+  /**
    * Manually drops a looted container item onto an exact (gx, gy) cell inside SafeBox or Backpack!
    */
   public lootContainerItemToCell(
@@ -1660,8 +1718,7 @@ export class RaidEngine {
     const nearbyAction = this.findNearestInteractTarget();
     if (inp.interactJustPressed) {
       if (this.openContainer) {
-        this.openContainer = null;
-        this.sound.playUiClick();
+        this.lootAllInspectedFromOpenContainer();
       } else if (nearbyAction?.type === 'door') {
         this.toggleDoorTile(nearbyAction.tx, nearbyAction.ty);
       } else if (nearbyAction?.type === 'container') {

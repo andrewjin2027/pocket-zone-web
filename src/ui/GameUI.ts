@@ -3433,19 +3433,23 @@ export class GameUI {
 
   private renderRaidLootModal(host: HTMLElement, h: RaidHudState): void {
     const cont = h.openContainer!;
-    const allInspected = cont.items.length > 0 && cont.items.every((i) => i.inspected);
+    const anyInspected = cont.items.some((i) => i.inspected);
 
     host.innerHTML = `
-      <div class="raid-overlay-modal">
+      <div class="raid-overlay-modal" id="loot-modal-backdrop">
         <div class="loot-window" style="max-width:1040px;">
           <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; border-bottom:1px solid var(--pz-border); padding-bottom:8px;">
             <div>
               <strong style="font-size:16px; color:var(--pz-amber);">🔍 搜刮战利品：${cont.nameCn}</strong>
-              <span style="font-size:12px; color:var(--pz-muted); margin-left:8px;">（真实格形搜刮：拖拽或点选到右侧安全箱/背包网格，双击快捷拾取！）</span>
+              <span style="font-size:12px; color:var(--pz-muted); margin-left:8px;">（按 <strong>[F]</strong> 一键全拿 · 点空白处/关闭或按方向键移动退出）</span>
             </div>
             <div style="display:flex; gap:8px;">
-              ${allInspected ? `<button class="pz-btn pz-btn-amber" id="btn-take-all">⚡ 一键全拿</button>` : ''}
-              <button class="pz-btn pz-btn-green" id="btn-close-loot">关闭 (F / Esc)</button>
+              ${
+                anyInspected
+                  ? `<button class="pz-btn pz-btn-amber" id="btn-take-all">⚡ 一键全拿 (F)</button>`
+                  : `<button class="pz-btn" id="btn-take-all" style="opacity:0.65;">🔍 鉴定中... (F 全拿)</button>`
+              }
+              <button class="pz-btn pz-btn-green" id="btn-close-loot">✕ 关闭</button>
             </div>
           </div>
 
@@ -3467,13 +3471,16 @@ export class GameUI {
       </div>
     `;
 
-    host.querySelector('#btn-close-loot')?.addEventListener('click', () => {
+    const closeLoot = () => {
       this.selectedGridItem = null;
       this.engine.closeOverlays();
+    };
+    host.querySelector('#btn-close-loot')?.addEventListener('click', closeLoot);
+    host.querySelector('#loot-modal-backdrop')?.addEventListener('click', (e) => {
+      if (e.target === e.currentTarget) closeLoot();
     });
     host.querySelector('#btn-take-all')?.addEventListener('click', () => {
-      const uids = cont.items.filter((i) => i.inspected).map((i) => i.uid);
-      for (const uid of uids) this.engine.lootContainerItem(uid, false);
+      this.engine.lootAllInspectedFromOpenContainer();
     });
 
     this.bindSpatialGridEvents(host, 'raid');
