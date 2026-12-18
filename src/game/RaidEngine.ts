@@ -4353,7 +4353,7 @@ export class RaidEngine {
       }
       const hasUninspected = c.items.some((it) => !it.inspected);
       const isHi = nearby?.type === 'container' && nearby.container.id === c.id;
-      drawPixelContainer(ctx, c.kind, c.x, c.y, hasUninspected, isHi, this.elapsed);
+      drawPixelContainer(ctx, c.kind, c.x, c.y, hasUninspected, isHi, this.elapsed, c.visualStyle);
     }
 
     // Active weapon tactical attachment effects + Roguelike Eagle Eye & Raid Event Fog!

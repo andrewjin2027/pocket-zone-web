@@ -13,6 +13,7 @@ import {
   AnomalyZone,
   BuildingRoom,
   ContainerKind,
+  ContainerVisualStyle,
   EnemyKind,
   ExtractionPoint,
   ItemStack,
@@ -1133,26 +1134,61 @@ export function generateRaidMap(zone: RaidZoneConfig, eventMod?: RaidEventModifi
                     ? 1.18
                     : 1.0;
 
-    const nameMap: Record<ContainerKind, string> = {
-      iron_safe: '机密铁皮保险箱',
-      military_box: '苏军制式军火箱',
-      med_cabinet: '战地医疗急救柜',
-      wood_crate: '废土物资木箱',
-      corpse_bag: '潜行者遗落背包',
-      artifact_pod: '禁区异象神器核'
+    const pickFurnitureVisual = (
+      cKind: ContainerKind,
+      idxInRoom: number
+    ): { visualStyle?: ContainerVisualStyle; nameCn: string } => {
+      if (cKind === 'iron_safe') return { nameCn: '机密铁皮保险箱' };
+      if (cKind === 'med_cabinet') {
+        if (districtRole === 'medical') {
+          if (idxInRoom === 0) return { visualStyle: 'nurse_desk', nameCn: '🏥 医院护士诊台' };
+          if (Math.random() < 0.55) return { visualStyle: 'hospital_bed', nameCn: '🛏️ 废墟病床急救车' };
+        }
+        if (districtRole === 'hazard' && Math.random() < 0.5) {
+          return { visualStyle: 'hospital_bed', nameCn: '🧪 隔离舱医疗推车' };
+        }
+        return { nameCn: '战地医疗急救柜' };
+      }
+      if (cKind === 'military_box') {
+        if ((districtRole === 'military' || districtRole === 'core') && Math.random() < 0.58) {
+          return { visualStyle: 'weapon_rack', nameCn: '🎖️ 苏军军械武器架' };
+        }
+        if ((districtRole === 'core' || districtRole === 'hazard') && Math.random() < 0.45) {
+          return { visualStyle: 'office_desk', nameCn: '🖥️ 机密档案终端台' };
+        }
+        return { nameCn: '苏军制式军火箱' };
+      }
+      if (cKind === 'wood_crate') {
+        if (districtRole === 'medical' && Math.random() < 0.65) {
+          return { visualStyle: 'waiting_bench', nameCn: '🪑 候诊长椅遗留包' };
+        }
+        if (districtRole === 'industrial' || districtRole === 'residential') {
+          const r = Math.random();
+          if (r < 0.48) return { visualStyle: 'metal_shelf', nameCn: '🗄️ 锈蚀金属仓储货架' };
+          if (r < 0.76) return { visualStyle: 'office_desk', nameCn: '🗂️ 旧式苏维埃办公桌' };
+          return { visualStyle: 'waiting_bench', nameCn: '🪑 废墟长椅储物袋' };
+        }
+        if (Math.random() < 0.55) {
+          return { visualStyle: 'metal_shelf', nameCn: '🗄️ 金属物资货架' };
+        }
+        return { nameCn: '废土物资木箱' };
+      }
+      return { nameCn: '废土物资木箱' };
     };
 
     const usedSpots: Array<[number, number]> = [];
-    boxKinds.forEach((cKind) => {
+    boxKinds.forEach((cKind, idxInRoom) => {
       const spot =
         validFloorSpots.find(
           (cand) => !usedSpots.some((u) => Math.hypot(u[0] - cand[0], u[1] - cand[1]) < 2.2)
         ) || validFloorSpots[0];
       usedSpots.push(spot);
+      const furn = pickFurnitureVisual(cKind, idxInRoom);
       containers.push({
         id: `cnt_${containerSeq++}`,
         kind: cKind,
-        nameCn: nameMap[cKind],
+        visualStyle: furn.visualStyle,
+        nameCn: furn.nameCn,
         x: (spot[0] + 0.5) * TILE_SIZE,
         y: (spot[1] + 0.5) * TILE_SIZE,
         items: rollContainerLoot(cKind, totalLootMult * roleLootMult, zone.id),

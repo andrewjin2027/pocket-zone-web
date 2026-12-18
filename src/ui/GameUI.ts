@@ -3437,17 +3437,162 @@ export class GameUI {
     window.addEventListener('keydown', this.perkKeyHandler);
   }
 
+  private renderRaidPaperdollPanelHtml(): string {
+    const carryVal = [...this.save.safeBoxItems, ...this.save.backpackItems, ...this.save.pocketSlots].reduce(
+      (s, i) => s + getStackValueRubles(i),
+      0
+    );
+    const curW = getCurrentCarryWeightKg(this.save);
+    const maxW = getMaxCarryWeightKg(this.save);
+    const armorSt = this.save.loadout.armor;
+    const armorDef = armorSt ? ITEMS[armorSt.itemId]?.armor : undefined;
+    const suitCol = armorDef?.suitColor ?? '#48524a';
+    const accCol = armorDef?.accentColor ?? '#2d3430';
+
+    const pdSlot = (slotKey: keyof PlayerSave['loadout'], label: string, st: ItemStack | null) => {
+      const def = st ? ITEMS[st.itemId] : null;
+      const rm = def ? RARITY_META[def.rarity] : null;
+      const sub =
+        def && st
+          ? def.weapon
+            ? `耐久${getWeaponCondition(st)}%`
+            : def.armor
+              ? `耐久${st.durability ?? 0}/${def.armor.maxDurability}`
+              : def.shortTag
+          : '空位';
+      return `
+        <div class="paperdoll-slot" style="${rm ? `border-color:${rm.border}; background:${rm.bg};` : ''}">
+          <div class="paperdoll-slot-lbl">${label}</div>
+          ${
+            def && st
+              ? `<div class="paperdoll-slot-name" style="color:${rm!.color};" title="${def.cnName}">${def.icon} ${def.cnName}</div>
+                 <div class="paperdoll-slot-foot">
+                   <span>${sub}</span>
+                   <button class="paperdoll-unequip-btn" data-raid-unequip="${slotKey}">卸下</button>
+                 </div>`
+              : `<div style="font-size:10px; color:#5a656e;">点包内装备穿戴</div>`
+          }
+        </div>
+      `;
+    };
+
+    const pocketCells = Array.from({ length: 4 }, (_, idx) => {
+      const st = this.save.pocketSlots[idx];
+      if (!st) {
+        return `<div class="paperdoll-pocket-cell" style="opacity:0.45; cursor:default;"><span style="font-size:10px; color:#5d6870;">口袋${idx + 1}</span></div>`;
+      }
+      const def = ITEMS[st.itemId];
+      if (!def) return '';
+      const rm = RARITY_META[def.rarity];
+      const isMed = Boolean(def.med);
+      return `
+        <div class="paperdoll-pocket-cell" ${isMed ? `data-bag-use-med="${st.uid}"` : `data-bag-pocket-safe="${st.uid}"`}
+          style="border-color:${rm.border}; background:${rm.bg};"
+          title="${def.cnName} · 点击${isMed ? '立即使用' : '移入安全箱'}">
+          <span style="font-size:16px; line-height:1;">${def.icon}</span>
+          <span style="font-size:9px; color:${rm.color}; font-weight:800; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${def.cnName.slice(0, 5)}</span>
+          <span style="font-size:8px; color:#9eb0bd;">${st.count > 1 ? `×${st.count}` : isMed ? '点用' : '存箱'}</span>
+        </div>
+      `;
+    }).join('');
+
+    return `
+      <div class="paperdoll-panel">
+        <div class="paperdoll-title-row">
+          <strong style="color:#d6e0e6;">👤 潜行者人形装备</strong>
+          <span style="color:var(--pz-amber); font-weight:800;">₽${carryVal.toLocaleString()}</span>
+          <span style="color:${curW > maxW ? '#ff5c66' : '#9eb0bd'};">⚖️ ${curW.toFixed(1)}/${maxW}kg</span>
+        </div>
+
+        <div class="paperdoll-stage">
+          <div style="display:flex; flex-direction:column; gap:6px;">
+            ${pdSlot('primary', '🔫 主武器 [1]', this.save.loadout.primary)}
+            ${pdSlot('artifact1', '✨ 神器槽 #1', this.save.loadout.artifact1)}
+          </div>
+
+          <div class="paperdoll-figure-col" title="当前护甲与防化服外观">
+            <svg viewBox="0 0 64 116" width="66" height="114" style="filter:drop-shadow(0 4px 8px rgba(0,0,0,0.6));">
+              <!-- Gas Mask Helmet / Head -->
+              <rect x="22" y="4" width="20" height="19" rx="4" fill="${accCol}" stroke="#7f919c" stroke-width="1.5"/>
+              <rect x="25" y="10" width="6" height="5" rx="1" fill="#63f5ff" opacity="0.88"/>
+              <rect x="33" y="10" width="6" height="5" rx="1" fill="#63f5ff" opacity="0.88"/>
+              <rect x="28" y="17" width="8" height="5" rx="2" fill="#1e2429"/>
+              <!-- Armored Torso & Shoulders -->
+              <rect x="13" y="26" width="38" height="36" rx="5" fill="${suitCol}" stroke="#6c7e88" stroke-width="1.5"/>
+              <rect x="20" y="30" width="24" height="24" rx="2" fill="${accCol}"/>
+              <rect x="24" y="35" width="16" height="5" rx="1" fill="#3a454d"/>
+              <rect x="24" y="43" width="16" height="5" rx="1" fill="#3a454d"/>
+              <!-- Arms -->
+              <rect x="5" y="29" width="8" height="32" rx="3" fill="${suitCol}" stroke="#54636b" stroke-width="1"/>
+              <rect x="51" y="29" width="8" height="32" rx="3" fill="${suitCol}" stroke="#54636b" stroke-width="1"/>
+              <!-- Tactical Belt -->
+              <rect x="15" y="61" width="34" height="6" rx="1" fill="#29241d" stroke="#857554" stroke-width="1"/>
+              <!-- Legs & Combat Boots -->
+              <rect x="17" y="68" width="12" height="32" rx="3" fill="${accCol}" stroke="#4f5c63" stroke-width="1"/>
+              <rect x="35" y="68" width="12" height="32" rx="3" fill="${accCol}" stroke="#4f5c63" stroke-width="1"/>
+              <rect x="15" y="99" width="14" height="11" rx="2" fill="#1c2024"/>
+              <rect x="35" y="99" width="14" height="11" rx="2" fill="#1c2024"/>
+            </svg>
+            <div style="font-size:9px; color:#8fa89b; text-align:center; line-height:1.25;">
+              ${
+                armorDef && (armorSt?.durability ?? 0) > 0
+                  ? `☢️${Math.round(armorDef.radProtection * 100)}% 🩸${Math.round(armorDef.bleedProtection * 100)}% ☠️${Math.round(armorDef.poisonProtection * 100)}%`
+                  : '<span style="color:#ff7b82;">无防护</span>'
+              }
+            </div>
+          </div>
+
+          <div style="display:flex; flex-direction:column; gap:6px;">
+            ${pdSlot('secondary', '🔫 副武器 [2]', this.save.loadout.secondary)}
+            ${pdSlot('artifact2', '✨ 神器槽 #2', this.save.loadout.artifact2)}
+          </div>
+        </div>
+
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px;">
+          ${pdSlot('armor', '🦺 防弹衣 / 防化服', this.save.loadout.armor)}
+          ${pdSlot('backpack', '🎒 战术背囊', this.save.loadout.backpack)}
+        </div>
+
+        <div>
+          <div style="font-size:10px; font-weight:800; color:#9eb0bd; margin-bottom:4px;">
+            🦺 战术口袋 (${this.save.pocketSlots.length}/4 · 医疗品点用 / 杂物点存安全箱)
+          </div>
+          <div class="paperdoll-pocket-strip">${pocketCells}</div>
+        </div>
+      </div>
+    `;
+  }
+
+  private bindRaidPaperdollEvents(host: HTMLElement): void {
+    host.querySelectorAll('[data-raid-unequip]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const slot = (btn as HTMLElement).dataset.raidUnequip as keyof PlayerSave['loadout'];
+        if (this.engine.unequipLoadoutInRaid(slot)) {
+          this.gridVersion++;
+        }
+      });
+    });
+    host.querySelectorAll('[data-bag-use-med]').forEach((c) => {
+      c.addEventListener('click', () => this.engine.useSpecificMedItem((c as HTMLElement).dataset.bagUseMed!));
+    });
+    host.querySelectorAll('[data-bag-pocket-safe]').forEach((c) => {
+      c.addEventListener('click', () =>
+        this.engine.moveCarryItemToSafeBox((c as HTMLElement).dataset.bagPocketSafe!, 'pockets')
+      );
+    });
+  }
+
   private renderRaidLootModal(host: HTMLElement, h: RaidHudState): void {
     const cont = h.openContainer!;
     const anyInspected = cont.items.some((i) => i.inspected);
 
     host.innerHTML = `
       <div class="raid-overlay-modal" id="loot-modal-backdrop">
-        <div class="loot-window" style="max-width:1040px;">
-          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; border-bottom:1px solid var(--pz-border); padding-bottom:8px;">
+        <div class="loot-window liminaut-window" style="max-width:1240px;">
+          <div class="liminaut-header">
             <div>
-              <strong style="font-size:16px; color:var(--pz-amber);">🔍 搜刮战利品：${cont.nameCn}</strong>
-              <span style="font-size:12px; color:var(--pz-muted); margin-left:8px;">（按 <strong>[F]</strong> 一键全拿 · 点空白处/关闭或按方向键移动退出）</span>
+              <strong style="font-size:15px; color:#eef3f6;">🔍 搜刮废墟设施：${cont.nameCn}</strong>
+              <span style="font-size:11px; color:#8d9ca6; margin-left:8px;">按 <strong>[F]</strong> 一键全拿 · 点空白处/关闭或移动退出 · 左侧可直接穿戴/卸下装备</span>
             </div>
             <div style="display:flex; gap:8px;">
               ${
@@ -3463,14 +3608,16 @@ export class GameUI {
             ${this.renderSelectedGridToolbarHtml('raid')}
           </div>
 
-          <div class="loot-columns" style="margin-top:8px;">
-            <div style="display:flex; flex-direction:column; gap:10px;">
-              ${this.renderContainerSpatialGridHtml(cont, h)}
-            </div>
+          <div class="liminaut-cols-3">
+            ${this.renderRaidPaperdollPanelHtml()}
 
             <div style="display:flex; flex-direction:column; gap:10px;">
               ${this.renderSpatialGridSectionHtml('safebox', 'raid')}
               ${this.renderSpatialGridSectionHtml('backpack', 'raid')}
+            </div>
+
+            <div style="display:flex; flex-direction:column; gap:10px;">
+              ${this.renderContainerSpatialGridHtml(cont, h)}
             </div>
           </div>
         </div>
@@ -3489,76 +3636,31 @@ export class GameUI {
       this.engine.lootAllInspectedFromOpenContainer();
     });
 
+    this.bindRaidPaperdollEvents(host);
     this.bindSpatialGridEvents(host, 'raid');
   }
 
   private renderRaidBagModal(host: HTMLElement): void {
-    const carryVal = [...this.save.safeBoxItems, ...this.save.backpackItems, ...this.save.pocketSlots].reduce(
-      (s, i) => s + getStackValueRubles(i),
-      0
-    );
-
-    const raidSlotHtml = (slotKey: keyof PlayerSave['loadout'], label: string, st: ItemStack | null) => {
-      const def = st ? ITEMS[st.itemId] : null;
-      const rm = def ? RARITY_META[def.rarity] : null;
-      return `
-        <div class="slot-box" style="padding:6px 8px; ${rm ? `border-color:${rm.border}; background:${rm.bg};` : ''}">
-          <div style="font-size:10px; color:var(--pz-muted); font-weight:700;">${label}</div>
-          ${
-            def && st
-              ? `<div style="display:flex; justify-content:space-between; align-items:center; gap:4px; margin-top:3px;">
-                  <span style="font-size:11px; font-weight:800; color:${rm!.color}; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${def.icon} ${def.cnName}</span>
-                  <button class="pz-btn" data-raid-unequip="${slotKey}" style="padding:1px 6px; font-size:10px; flex-shrink:0;">卸下</button>
-                </div>`
-              : `<div style="font-size:11px; color:#6d7a70; margin-top:3px;">空（点选包内装备穿戴）</div>`
-          }
-        </div>
-      `;
-    };
-
     host.innerHTML = `
-      <div class="raid-overlay-modal">
-        <div class="loot-window" style="max-width:920px;">
-          <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid var(--pz-border); padding-bottom:8px;">
+      <div class="raid-overlay-modal" id="bag-modal-backdrop">
+        <div class="loot-window liminaut-window" style="max-width:1060px;">
+          <div class="liminaut-header">
             <div>
-              <strong style="font-size:16px; color:var(--pz-green);">🎒 战地行囊、装备与安全箱（点击包内枪械/护甲可直接现场装备！）</strong>
-              <span style="font-size:12px; color:var(--pz-amber); margin-left:10px;">随身估值：₽${carryVal.toLocaleString()}</span>
+              <strong style="font-size:15px; color:#eef3f6;">🎒 战地人形装备、背包与安全箱</strong>
+              <span style="font-size:11px; color:#8d9ca6; margin-left:8px;">点击包内武器/护甲/背囊/神器可直接穿戴 · 拖拽或按 [R] 旋转拼图整理</span>
             </div>
-            <button class="pz-btn pz-btn-green" id="btn-close-bag">返回战斗 (Tab)</button>
-          </div>
-
-          <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(140px, 1fr)); gap:6px; margin-top:8px;">
-            ${raidSlotHtml('primary', '🔫 主武器 [1]', this.save.loadout.primary)}
-            ${raidSlotHtml('secondary', '🔫 副武器 [2]', this.save.loadout.secondary)}
-            ${raidSlotHtml('armor', '🦺 防弹衣/防护服', this.save.loadout.armor)}
-            ${raidSlotHtml('backpack', '🎒 战术背囊', this.save.loadout.backpack)}
-            ${raidSlotHtml('artifact1', '✨ 神器槽 #1', this.save.loadout.artifact1)}
-            ${raidSlotHtml('artifact2', '✨ 神器槽 #2', this.save.loadout.artifact2)}
+            <button class="pz-btn pz-btn-green" id="btn-close-bag">✕ 返回战斗 (Tab)</button>
           </div>
 
           <div style="margin-top:8px;">
             ${this.renderSelectedGridToolbarHtml('raid')}
           </div>
 
-          <div class="raid-bag-grids">
-            <div>
-              ${this.renderSpatialGridSectionHtml('safebox', 'raid')}
-              <div style="margin-top:12px;">
-                <div style="font-size:12px; font-weight:800; color:var(--pz-amber); margin-bottom:6px;">
-                  🦺 战术口袋 (${this.save.pocketSlots.length}/4 · 医疗品点击直接使用)
-                </div>
-                <div class="item-grid">
-                  ${this.save.pocketSlots
-                    .map((s) => {
-                      const isMed = Boolean(ITEMS[s.itemId]?.med);
-                      return this.renderItemCardHtml(s, isMed ? 'data-bag-use-med' : 'data-bag-pocket-safe', isMed ? '立即使用' : '放安全箱');
-                    })
-                    .join('')}
-                </div>
-              </div>
-            </div>
+          <div class="liminaut-cols-2">
+            ${this.renderRaidPaperdollPanelHtml()}
 
-            <div>
+            <div style="display:flex; flex-direction:column; gap:10px;">
+              ${this.renderSpatialGridSectionHtml('safebox', 'raid')}
               ${this.renderSpatialGridSectionHtml('backpack', 'raid')}
             </div>
           </div>
@@ -3566,25 +3668,16 @@ export class GameUI {
       </div>
     `;
 
-    host.querySelector('#btn-close-bag')?.addEventListener('click', () => {
+    const closeBag = () => {
       this.selectedGridItem = null;
       this.engine.closeOverlays();
-    });
-    host.querySelectorAll('[data-raid-unequip]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const slot = (btn as HTMLElement).dataset.raidUnequip as keyof PlayerSave['loadout'];
-        if (this.engine.unequipLoadoutInRaid(slot)) {
-          this.gridVersion++;
-        }
-      });
-    });
-    host.querySelectorAll('[data-bag-use-med]').forEach((c) => {
-      c.addEventListener('click', () => this.engine.useSpecificMedItem((c as HTMLElement).dataset.bagUseMed!));
-    });
-    host.querySelectorAll('[data-bag-pocket-safe]').forEach((c) => {
-      c.addEventListener('click', () => this.engine.moveCarryItemToSafeBox((c as HTMLElement).dataset.bagPocketSafe!, 'pockets'));
+    };
+    host.querySelector('#btn-close-bag')?.addEventListener('click', closeBag);
+    host.querySelector('#bag-modal-backdrop')?.addEventListener('click', (e) => {
+      if (e.target === e.currentTarget) closeBag();
     });
 
+    this.bindRaidPaperdollEvents(host);
     this.bindSpatialGridEvents(host, 'raid');
   }
 

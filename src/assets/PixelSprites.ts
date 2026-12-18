@@ -1,4 +1,11 @@
-import { ContainerKind, EnemyKind, MapTheme, TileKind, WorldPropKind } from '../types/game';
+import {
+  ContainerKind,
+  ContainerVisualStyle,
+  EnemyKind,
+  MapTheme,
+  TileKind,
+  WorldPropKind
+} from '../types/game';
 
 export const TILE_SIZE = 40; // High-detail 32x32 painterly pixel art scaled crisp to 40px!
 const ART_GRID = 32;
@@ -1099,22 +1106,188 @@ export function drawPixelContainer(
   y: number,
   hasUninspected: boolean,
   isHighlighted: boolean,
-  time: number
+  time: number,
+  visualStyle?: ContainerVisualStyle
 ): void {
   ctx.save();
   ctx.translate(Math.round(x), Math.round(y));
 
-  if (isHighlighted) {
-    ctx.strokeStyle = '#ffd24c';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(-16, -15, 32, 30);
+  // Determine exact silhouette bounds for Liminaut-style crisp white pixel outline highlight!
+  let bx = -13;
+  let by = -12;
+  let bw = 26;
+  let bh = 24;
+  if (visualStyle === 'nurse_desk') {
+    bx = -20;
+    by = -12;
+    bw = 40;
+    bh = 24;
+  } else if (visualStyle === 'hospital_bed') {
+    bx = -18;
+    by = -11;
+    bw = 36;
+    bh = 22;
+  } else if (visualStyle === 'waiting_bench') {
+    bx = -19;
+    by = -9;
+    bw = 38;
+    bh = 18;
+  } else if (visualStyle === 'metal_shelf' || visualStyle === 'weapon_rack') {
+    bx = -16;
+    by = -13;
+    bw = 32;
+    bh = 26;
+  } else if (visualStyle === 'office_desk') {
+    bx = -17;
+    by = -11;
+    bw = 34;
+    bh = 22;
+  } else if (kind === 'military_box') {
+    bx = -15;
+    by = -11;
+    bw = 30;
+    bh = 22;
+  } else if (kind === 'iron_safe') {
+    bx = -14;
+    by = -14;
+    bw = 28;
+    bh = 28;
+  } else if (kind === 'corpse_bag') {
+    bx = -12;
+    by = -10;
+    bw = 24;
+    bh = 20;
   }
 
   // Drop shadow
-  ctx.fillStyle = 'rgba(0,0,0,0.4)';
-  ctx.fillRect(-13, -10, 28, 24);
+  ctx.fillStyle = 'rgba(0,0,0,0.42)';
+  ctx.fillRect(bx + 2, by + 4, bw, bh);
 
-  if (kind === 'wood_crate') {
+  // Liminaut-style crisp pure-white pixel contour outline around nearby interactable furniture!
+  if (isHighlighted) {
+    ctx.save();
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
+    ctx.fillRect(bx - 3, by - 3, bw + 6, bh + 6);
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 2.5;
+    ctx.strokeRect(bx - 1.5, by - 1.5, bw + 3, bh + 3);
+    ctx.restore();
+  }
+
+  // 1. Rich Liminaut-Style Soviet Ruin Furniture Visual Styles
+  if (visualStyle === 'metal_shelf') {
+    // Tall steel industrial storage rack with boxes & cans on 3 tiers!
+    ctx.fillStyle = '#333b40';
+    ctx.fillRect(-15, -12, 30, 24);
+    ctx.fillStyle = '#57656e';
+    ctx.fillRect(-15, -12, 30, 3);
+    ctx.fillRect(-15, -3, 30, 2);
+    ctx.fillRect(-15, 6, 30, 2);
+    // Steel uprights
+    ctx.fillStyle = '#798b96';
+    ctx.fillRect(-15, -12, 2, 24);
+    ctx.fillRect(13, -12, 2, 24);
+    // Assorted scav boxes & tin cans on shelves
+    ctx.fillStyle = '#87633e';
+    ctx.fillRect(-11, -9, 9, 6);
+    ctx.fillStyle = '#486b4a';
+    ctx.fillRect(1, -9, 10, 6);
+    ctx.fillStyle = '#a37b4b';
+    ctx.fillRect(-11, 0, 12, 6);
+    ctx.fillStyle = '#b54545';
+    ctx.fillRect(4, 1, 6, 5);
+  } else if (visualStyle === 'nurse_desk') {
+    // Soviet clinic reception counter (curved L-counter with files & medical monitor!)
+    ctx.fillStyle = '#6f7c80';
+    ctx.fillRect(-19, -11, 38, 22);
+    ctx.fillStyle = '#9aaab0';
+    ctx.fillRect(-19, -11, 38, 5);
+    ctx.fillStyle = '#4c575c';
+    ctx.fillRect(-19, 8, 38, 3);
+    // Counter recess & patient records / keyboard
+    ctx.fillStyle = '#2d363b';
+    ctx.fillRect(-11, -4, 22, 10);
+    ctx.fillStyle = '#d4e0de';
+    ctx.fillRect(-9, -3, 7, 6); // paper chart
+    ctx.fillStyle = '#2e596e';
+    ctx.fillRect(2, -4, 8, 6); // old CRT monitor
+    ctx.fillStyle = '#d9323a'; // tiny clinic cross sticker
+    ctx.fillRect(-16, -2, 4, 2);
+    ctx.fillRect(-15, -3, 2, 4);
+  } else if (visualStyle === 'hospital_bed') {
+    // Weathered iron clinic cot with rumpled teal sheet, pillow & IV stand!
+    ctx.fillStyle = '#576369';
+    ctx.fillRect(-17, -10, 34, 20);
+    ctx.fillStyle = '#7e8f96';
+    ctx.fillRect(-17, -10, 3, 20); // iron headboard
+    ctx.fillRect(14, -10, 3, 20); // iron footboard
+    // Rumpled teal clinic mattress & blanket
+    ctx.fillStyle = '#3a6b6e';
+    ctx.fillRect(-14, -8, 28, 16);
+    ctx.fillStyle = '#4e8a8d';
+    ctx.fillRect(-6, -7, 19, 14);
+    // Off-white pillow
+    ctx.fillStyle = '#cfd9d6';
+    ctx.fillRect(-13, -6, 6, 12);
+    // Tiny med kit resting on bed
+    ctx.fillStyle = '#d93842';
+    ctx.fillRect(2, -3, 6, 6);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(4, -2, 2, 4);
+  } else if (visualStyle === 'weapon_rack') {
+    // Olive Soviet armory locker & rifle rack!
+    ctx.fillStyle = '#2c3b29';
+    ctx.fillRect(-15, -12, 30, 24);
+    ctx.fillStyle = '#42573d';
+    ctx.fillRect(-14, -11, 28, 19);
+    ctx.fillStyle = '#1e291c';
+    ctx.fillRect(-12, -8, 24, 14);
+    // Vertical rifle silhouettes racked inside
+    ctx.fillStyle = '#7a6242';
+    ctx.fillRect(-9, -6, 3, 10);
+    ctx.fillRect(-1, -6, 3, 10);
+    ctx.fillRect(7, -6, 3, 10);
+    ctx.fillStyle = '#8b999e';
+    ctx.fillRect(-8, -7, 1, 6);
+    ctx.fillRect(0, -7, 1, 6);
+    ctx.fillRect(8, -7, 1, 6);
+    // Stenciled amber armory stripe
+    ctx.fillStyle = '#d9b23b';
+    ctx.fillRect(-13, 8, 26, 2);
+  } else if (visualStyle === 'office_desk') {
+    // Heavy Soviet bureau / archive desk with drawers, folder & glowing lamp/terminal!
+    ctx.fillStyle = '#4d3a29';
+    ctx.fillRect(-16, -10, 32, 20);
+    ctx.fillStyle = '#694f38';
+    ctx.fillRect(-15, -9, 30, 16);
+    ctx.fillStyle = '#33251a';
+    ctx.fillRect(-16, 7, 32, 3);
+    // Left drawer unit & manila dossier
+    ctx.fillStyle = '#3d2d20';
+    ctx.fillRect(-14, -7, 9, 13);
+    ctx.fillStyle = '#d6c59c';
+    ctx.fillRect(-2, -5, 8, 7);
+    // Vintage Soviet green banker's lamp / CRT terminal
+    ctx.fillStyle = '#3a8f5e';
+    ctx.fillRect(8, -7, 5, 5);
+    ctx.fillStyle = '#7dffb3';
+    ctx.fillRect(9, -6, 3, 2);
+  } else if (visualStyle === 'waiting_bench') {
+    // Row of 3 dusty teal clinic / station plastic waiting seats with tucked duffle bag!
+    ctx.fillStyle = '#252c30';
+    ctx.fillRect(-18, -7, 36, 14);
+    for (const sx of [-15, -4, 7]) {
+      ctx.fillStyle = '#2f5c66';
+      ctx.fillRect(sx, -8, 9, 14);
+      ctx.fillStyle = '#457e8a';
+      ctx.fillRect(sx + 1, -7, 7, 5);
+      ctx.fillStyle = '#1f3e45';
+      ctx.fillRect(sx + 1, 0, 7, 5);
+    }
+    // Scavenged canvas pack left on middle seat
+    ctx.fillStyle = '#877250';
+    ctx.fillRect(-3, -4, 7, 7);
+  } else if (kind === 'wood_crate') {
     ctx.fillStyle = '#7d5935';
     ctx.fillRect(-12, -12, 24, 24);
     ctx.fillStyle = '#573c22';
@@ -1173,11 +1346,24 @@ export function drawPixelContainer(
     ctx.fillRect(-2, -2, 4, 4);
   }
 
-  // Subtle unsearched glint dot so players spot unlooted boxes clearly
+  // Subtle unsearched glint dot so players spot unlooted furniture clearly
   if (hasUninspected) {
     const alpha = 0.55 + Math.sin(time * 4.5) * 0.35;
     ctx.fillStyle = kind === 'iron_safe' ? `rgba(255, 92, 102, ${alpha})` : `rgba(255, 214, 76, ${alpha})`;
-    ctx.fillRect(-3, -18, 6, 4);
+    ctx.fillRect(-3, by - 6, 6, 4);
+  }
+
+  // Compact crisp white "[F]" floating interact tag right above highlighted furniture!
+  if (isHighlighted) {
+    ctx.fillStyle = 'rgba(14, 18, 20, 0.88)';
+    ctx.fillRect(-13, by - 19, 26, 13);
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(-13, by - 19, 26, 13);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 9px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('[F]', 0, by - 10);
   }
 
   ctx.restore();

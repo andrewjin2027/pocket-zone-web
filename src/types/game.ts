@@ -267,9 +267,18 @@ export interface WorldProp {
 
 export type ContainerKind = 'wood_crate' | 'military_box' | 'med_cabinet' | 'iron_safe' | 'corpse_bag' | 'artifact_pod';
 
+export type ContainerVisualStyle =
+  | 'metal_shelf'
+  | 'nurse_desk'
+  | 'hospital_bed'
+  | 'weapon_rack'
+  | 'office_desk'
+  | 'waiting_bench';
+
 export interface LootContainer {
   id: string;
   kind: ContainerKind;
+  visualStyle?: ContainerVisualStyle;
   nameCn: string;
   x: number;
   y: number;
