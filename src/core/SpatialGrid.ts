@@ -418,7 +418,12 @@ export function autoPackSpatialGrid(list: ItemStack[], cols: number, rows: numbe
     }
   }
 
-  // Clear coords and pack largest area first
+  // Clear coords and pack largest area first (also check rotation cleanly!)
+  for (const st of list) {
+    st.gridX = undefined;
+    st.gridY = undefined;
+    st.rotated = false;
+  }
   const ordered = [...list].sort((a, b) => {
     const sa = getItemBaseGridSize(a.itemId);
     const sb = getItemBaseGridSize(b.itemId);

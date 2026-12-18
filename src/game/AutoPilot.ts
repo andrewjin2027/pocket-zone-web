@@ -272,9 +272,9 @@ export class RaidAutoPilot {
           this.statusText = `👀 查看物资：${cont.nameCn} (${remain.toFixed(1)}s后拿取)`;
           if (this.lootReviewTimer >= 1.25) {
             this.lootReviewTimer = 0;
-            this.statusText = `⚡ 一键全拿：${cont.nameCn}`;
-            ctx.autoPackBackpack();
+            this.statusText = `⚡ 整理&全拿：${cont.nameCn}`;
             ctx.lootAllContainer();
+            ctx.autoPackBackpack();
             if (!ctx.openContainer || ctx.openContainer.items.length === 0) {
               this.ignoredContainerIds.add(cont.id);
             } else {
@@ -427,6 +427,12 @@ export class RaidAutoPilot {
         out.moveY /= mLen;
       }
       return { input: out, aimAngle, statusText: this.statusText };
+    }
+
+    // Run initial Safe Box + Backpack auto-pack optimization right after start so existing valuables are protected!
+    if (this.lootedCount === 0 && !this.packedAtFill) {
+      this.packedAtFill = true;
+      ctx.autoPackBackpack();
     }
 
     // 7. Strategic Macro Goal: ALWAYS Loot Nearby Enemy Drops FIRST, then Deep Multi-District Exploration!

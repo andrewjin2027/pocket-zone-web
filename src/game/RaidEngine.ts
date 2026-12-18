@@ -726,6 +726,110 @@ export class RaidEngine {
   }
 
   /**
+   * Smartly packs both Safe Box & Backpack grids (merging duplicate stacks & closing holes),
+   * then fills empty Safe Box cells with highest value-per-cell non-ammo items and swaps out
+   * cheaper items whenever a higher-value find is sitting in the backpack!
+   */
+  public optimizeSafeBoxAndBackpack(announce = true): { moved: number; swapped: number } {
+    const bpD = getBackpackGridDims(this.save);
+    const safeD = getSafeBoxGridDims(this.save);
+    autoPackSpatialGrid(this.save.safeBoxItems, safeD.cols, safeD.rows);
+    autoPackSpatialGrid(this.save.backpackItems, bpD.cols, bpD.rows);
+
+    const safePriorityScore = (st: ItemStack): number => {
+      const def = ITEMS[st.itemId];
+      if (!def) return -1;
+      // Never auto-hide usable ammo or throwables inside Safe Box (consumeReserveAmmo reads pocket/backpack!)
+      if (def.category === 'ammo' || def.category === 'throwable') return -1;
+      const sz = getItemGridSize(st.itemId, false);
+      const cells = Math.max(1, sz.w * sz.h);
+      const unitVal = getStackValueRubles(st) / cells;
+      let bonus = 0;
+      if (def.category === 'keycard') bonus = 1_000_000;
+      else if (def.rarity === 'mythic') bonus = 500_000;
+      else if (def.category === 'artifact') bonus = 300_000;
+      else if (def.rarity === 'legendary') bonus = 100_000;
+      else if (def.rarity === 'epic') bonus = 40_000;
+      else if (def.category === 'valuable') bonus = 12_000;
+      else if (def.category === 'attachment') bonus = 6_000;
+      return bonus + unitVal;
+    };
+
+    let moved = 0;
+    let swapped = 0;
+
+    // 1. Move highest value-per-cell items from Backpack into ANY free Safe Box slots!
+    const bpCandidates = [...this.save.backpackItems]
+      .filter((st) => safePriorityScore(st) > 0)
+      .sort((a, b) => safePriorityScore(b) - safePriorityScore(a));
+
+    for (const st of bpCandidates) {
+      const idx = this.save.backpackItems.findIndex((x) => x.uid === st.uid);
+      if (idx === -1) continue;
+      const clone: ItemStack = { ...st, gridX: undefined, gridY: undefined, rotated: false };
+      if (tryStoreInSpatialGrid(this.save.safeBoxItems, safeD.cols, safeD.rows, clone)) {
+        this.save.backpackItems.splice(idx, 1);
+        moved++;
+      }
+    }
+
+    // 2. Smart Swap: replace lowest-value Safe Box item if Backpack holds something strictly more valuable!
+    for (let guard = 0; guard < 4; guard++) {
+      const bestBp = [...this.save.backpackItems]
+        .filter((st) => safePriorityScore(st) > 0)
+        .sort((a, b) => safePriorityScore(b) - safePriorityScore(a))[0];
+      const worstSafe = [...this.save.safeBoxItems].sort(
+        (a, b) => safePriorityScore(a) - safePriorityScore(b)
+      )[0];
+      if (!bestBp || !worstSafe) break;
+      if (safePriorityScore(bestBp) <= safePriorityScore(worstSafe) * 1.15) break;
+
+      const bpSz = getItemGridSize(bestBp.itemId, false);
+      const safeSz = getItemGridSize(worstSafe.itemId, false);
+      if (bpSz.w * bpSz.h > safeD.cols * safeD.rows) break;
+      // Only perform clean swap if footprints match or replacement isn't larger than evicted item
+      if (bpSz.w * bpSz.h > safeSz.w * safeSz.h) break;
+
+      const bIdx = this.save.backpackItems.findIndex((x) => x.uid === bestBp.uid);
+      const sIdx = this.save.safeBoxItems.findIndex((x) => x.uid === worstSafe.uid);
+      if (bIdx === -1 || sIdx === -1) break;
+
+      const bpCopy: ItemStack = { ...bestBp, gridX: undefined, gridY: undefined, rotated: false };
+      const safeCopy: ItemStack = { ...worstSafe, gridX: undefined, gridY: undefined, rotated: false };
+      this.save.backpackItems.splice(bIdx, 1);
+      this.save.safeBoxItems.splice(sIdx, 1);
+
+      const safeOk = tryStoreInSpatialGrid(this.save.safeBoxItems, safeD.cols, safeD.rows, bpCopy);
+      const bpOk = tryStoreInSpatialGrid(this.save.backpackItems, bpD.cols, bpD.rows, safeCopy);
+      if (!safeOk || !bpOk) {
+        // Roll back cleanly if geometry prevented swapping
+        if (safeOk) {
+          const ri = this.save.safeBoxItems.findIndex((x) => x.uid === bpCopy.uid);
+          if (ri !== -1) this.save.safeBoxItems.splice(ri, 1);
+        }
+        if (bpOk) {
+          const ri = this.save.backpackItems.findIndex((x) => x.uid === safeCopy.uid);
+          if (ri !== -1) this.save.backpackItems.splice(ri, 1);
+        }
+        this.save.backpackItems.push(bestBp);
+        this.save.safeBoxItems.push(worstSafe);
+        break;
+      }
+      swapped++;
+    }
+
+    autoPackSpatialGrid(this.save.safeBoxItems, safeD.cols, safeD.rows);
+    autoPackSpatialGrid(this.save.backpackItems, bpD.cols, bpD.rows);
+
+    if (announce && (moved > 0 || swapped > 0)) {
+      this.pushToast(
+        `🔒 智能整包：移入安全箱 ${moved} 件${swapped > 0 ? ` · 置换更高价 ${swapped} 件` : ''}，已紧缩整理网格`
+      );
+    }
+    return { moved, swapped };
+  }
+
+  /**
    * Manually drops a looted container item onto an exact (gx, gy) cell inside SafeBox or Backpack!
    */
   public lootContainerItemToCell(
@@ -1465,8 +1569,7 @@ export class RaidEngine {
           lootSafeItem: (uid) => this.lootContainerItem(uid, true),
           lootAllContainer: () => this.lootAllInspectedFromOpenContainer(),
           autoPackBackpack: () => {
-            const bpD = getBackpackGridDims(this.save);
-            autoPackSpatialGrid(this.save.backpackItems, bpD.cols, bpD.rows);
+            this.optimizeSafeBoxAndBackpack(true);
           },
           closeOverlays: () => this.closeOverlays(),
           choosePerk: (id) => this.chooseRoguelikePerk(id)
