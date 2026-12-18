@@ -674,6 +674,29 @@ export class RaidEngine {
       const def = ITEMS[stack.itemId];
       if (!def) continue;
 
+      // Auto-equip useful armor / backpack / artifact if that loadout slot is currently empty!
+      if (def.category === 'armor' && !this.save.loadout.armor) {
+        this.save.loadout.armor = { ...stack, inspected: true };
+        this.openContainer.items.splice(idx, 1);
+        pickedCount++;
+        this.pushToast(`🦺 已自动穿戴护甲：${def.cnName}`);
+        continue;
+      }
+      if (def.category === 'backpack' && !this.save.loadout.backpack) {
+        this.save.loadout.backpack = { ...stack, inspected: true };
+        this.openContainer.items.splice(idx, 1);
+        pickedCount++;
+        this.pushToast(`🎒 已自动背上背包：${def.cnName}`);
+        continue;
+      }
+      if (def.category === 'artifact' && !this.save.loadout.artifact1) {
+        this.save.loadout.artifact1 = { ...stack, inspected: true };
+        this.openContainer.items.splice(idx, 1);
+        pickedCount++;
+        this.pushToast(`✨ 已自动佩戴神器：${def.cnName}`);
+        continue;
+      }
+
       if (tryStoreInSpatialGrid(this.save.backpackItems, bpD.cols, bpD.rows, stack)) {
         this.openContainer.items.splice(idx, 1);
         pickedCount++;
@@ -1359,6 +1382,7 @@ export class RaidEngine {
             canUnlockDoorTile: () => false,
             lootSafeItem: () => {},
             lootAllContainer: () => {},
+            autoPackBackpack: () => {},
             closeOverlays: () => this.closeOverlays(),
             choosePerk: (id) => this.chooseRoguelikePerk(id)
           },
@@ -1440,6 +1464,10 @@ export class RaidEngine {
           },
           lootSafeItem: (uid) => this.lootContainerItem(uid, true),
           lootAllContainer: () => this.lootAllInspectedFromOpenContainer(),
+          autoPackBackpack: () => {
+            const bpD = getBackpackGridDims(this.save);
+            autoPackSpatialGrid(this.save.backpackItems, bpD.cols, bpD.rows);
+          },
           closeOverlays: () => this.closeOverlays(),
           choosePerk: (id) => this.chooseRoguelikePerk(id)
         },

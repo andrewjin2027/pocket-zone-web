@@ -67,6 +67,7 @@ export interface BotContext {
   canUnlockDoorTile: (tx: number, ty: number) => boolean;
   lootSafeItem: (uid: string) => void;
   lootAllContainer: () => void;
+  autoPackBackpack: () => void;
   closeOverlays: () => void;
   choosePerk: (perkId: string) => void;
 }
@@ -84,10 +85,13 @@ export class RaidAutoPilot {
   private lastCheckX = 0;
   private lastCheckY = 0;
   private stuckTimer = 0;
+  private stuckStrikes: Record<string, number> = {};
   private strafeDir = 1;
   private strafeSwitchTimer = 1.4;
   private perkDelayTimer = 0;
   private lootedCount = 0;
+  private corpsesLootedCount = 0;
+  private packedAtFill = false;
   private lastOpenContId: string | null = null;
   private fireTapToggle = false;
   private fireTapTimer = 0;
@@ -104,10 +108,13 @@ export class RaidAutoPilot {
     this.lastCheckX = 0;
     this.lastCheckY = 0;
     this.stuckTimer = 0;
+    this.stuckStrikes = {};
     this.strafeDir = 1;
     this.strafeSwitchTimer = 1.4;
     this.perkDelayTimer = 0;
     this.lootedCount = 0;
+    this.corpsesLootedCount = 0;
+    this.packedAtFill = false;
     this.lastOpenContId = null;
     this.fireTapToggle = false;
     this.fireTapTimer = 0;
@@ -201,6 +208,9 @@ export class RaidAutoPilot {
         if (this.lastOpenContId !== cont.id) {
           this.lastOpenContId = cont.id;
           this.lootedCount++;
+          if (cont.kind === 'corpse_bag' || cont.id.startsWith('boss_loot_')) {
+            this.corpsesLootedCount++;
+          }
         }
         // Automatically move revealed Mythic/Legendary/Keycard/Artifact items into Safe Box!
         for (const st of [...cont.items]) {
@@ -222,6 +232,7 @@ export class RaidAutoPilot {
           this.ignoredContainerIds.add(cont.id);
         } else if (allRevealed) {
           this.statusText = `⚡ 一键全拿：${cont.nameCn}`;
+          ctx.autoPackBackpack();
           ctx.lootAllContainer();
           this.ignoredContainerIds.add(cont.id);
           if (ctx.openContainer) ctx.closeOverlays();
@@ -356,26 +367,61 @@ export class RaidAutoPilot {
       return { input: out, aimAngle, statusText: this.statusText };
     }
 
-    // 7. Strategic Macro Goal: Deep Multi-District Exploration before Extracting!
+    // 7. Strategic Macro Goal: ALWAYS Loot Nearby Enemy Drops FIRST, then Deep Multi-District Exploration!
     const bpDims = getBackpackGridDims(ctx.save);
-    const bpFillRatio = countOccupiedGridCells(ctx.save.backpackItems) / Math.max(1, bpDims.cols * bpDims.rows);
+    const bpCellsTotal = Math.max(1, bpDims.cols * bpDims.rows);
+    const bpCellsUsed = countOccupiedGridCells(ctx.save.backpackItems);
+    const bpFillRatio = bpCellsUsed / bpCellsTotal;
+
+    // Auto-pack fragmented backpack once when approaching full so we never bail out early!
+    if (bpFillRatio >= 0.85 && !this.packedAtFill) {
+      ctx.autoPackBackpack();
+      this.packedAtFill = true;
+    } else if (bpFillRatio < 0.7) {
+      this.packedAtFill = false;
+    }
+
     const outOfAmmo =
       ctx.activeMag <= 0 && reserve <= 0 && !ctx.hasBackupWeaponWithAmmo;
-    const shouldExtract =
-      bpFillRatio >= 0.94 ||
-      ctx.raidTimeLeft < 110 ||
-      outOfAmmo ||
-      (this.lootedCount >= 4 && ctx.hp < ctx.maxHp * 0.4 && ctx.medTotalCount === 0) ||
-      this.lootedCount >= 28;
+    const bagTrulyFull = bpFillRatio >= 0.96 && ctx.save.pocketSlots.length >= 4;
+    const lowHpEmergency =
+      this.lootedCount >= 4 && ctx.hp < ctx.maxHp * 0.36 && ctx.medTotalCount === 0;
 
-    const depthTag = `[${this.lootedCount}箱·${this.visitedDistrictSlots.size}/${ctx.map.districts.length}区·${this.visitedRoomIds.size}/${ctx.map.rooms.length}房]`;
+    let extractReason = '';
+    if (ctx.raidTimeLeft < 110) extractReason = '风暴倒计时';
+    else if (outOfAmmo) extractReason = '弹药耗尽';
+    else if (lowHpEmergency) extractReason = '残血无药';
+    else if (bagTrulyFull) extractReason = `背包满(${bpCellsUsed}/${bpCellsTotal})`;
+    else if (this.lootedCount >= 28) extractReason = `扫荡达标(${this.lootedCount}箱)`;
+
+    const shouldExtract = extractReason !== '';
+    const depthTag = `[${this.lootedCount}箱·${this.corpsesLootedCount}包·${this.visitedDistrictSlots.size}/${ctx.map.districts.length}区·${this.visitedRoomIds.size}/${ctx.map.rooms.length}房]`;
+
+    // Always grab freshly dropped enemy corpse bags & boss loot within 520px right after a fight (unless emergency)!
+    const nearbyEnemyDrop =
+      !outOfAmmo && !lowHpEmergency && ctx.raidTimeLeft >= 110
+        ? this.pickNearestEnemyDrop(ctx, 520)
+        : null;
 
     let goalX = ctx.px;
     let goalY = ctx.py;
     let goalKey = '';
     let targetContainer: LootContainer | null = null;
 
-    if (shouldExtract) {
+    if (nearbyEnemyDrop) {
+      targetContainer = nearbyEnemyDrop;
+      goalX = nearbyEnemyDrop.x;
+      goalY = nearbyEnemyDrop.y;
+      goalKey = `cnt:${nearbyEnemyDrop.id}`;
+      const dCont = Math.hypot(nearbyEnemyDrop.x - ctx.px, nearbyEnemyDrop.y - ctx.py);
+      if (dCont < 54 && ctx.hasLineOfSight(ctx.px, ctx.py, nearbyEnemyDrop.x, nearbyEnemyDrop.y)) {
+        aimAngle = Math.atan2(nearbyEnemyDrop.y - ctx.py, nearbyEnemyDrop.x - ctx.px);
+        out.interactJustPressed = true;
+        this.statusText = `🎒 舔包敌方掉落 ${depthTag}：${nearbyEnemyDrop.nameCn}`;
+        return { input: out, aimAngle, statusText: this.statusText };
+      }
+      this.statusText = `🎒 拾取敌方掉落 ${depthTag} → ${nearbyEnemyDrop.nameCn} (${Math.round(dCont / 18)}m)`;
+    } else if (shouldExtract) {
       const ext = this.pickBestExtraction(ctx);
       if (ext) {
         goalX = ext.x;
@@ -383,12 +429,11 @@ export class RaidAutoPilot {
         goalKey = `ext:${ext.id}`;
         const dExt = Math.hypot(ext.x - ctx.px, ext.y - ctx.py);
         if (dExt < ext.radius * 0.7) {
-          // Hold steadily inside the green extraction circle while sweeping aim around!
-          this.statusText = `🚁 满载撤离 ${depthTag}：${ext.nameCn}`;
+          this.statusText = `🚁 撤离中(${extractReason}) ${depthTag}：${ext.nameCn}`;
           aimAngle = ctx.aimAngle + ctx.dt * 1.4;
           return { input: out, aimAngle, statusText: this.statusText };
         }
-        this.statusText = `🟢 深度撤离 ${depthTag} → ${ext.nameCn} (${Math.round(dExt / 18)}m)`;
+        this.statusText = `🟢 撤离(${extractReason}) ${depthTag} → ${ext.nameCn} (${Math.round(dExt / 18)}m)`;
       }
     } else {
       targetContainer = this.pickBestContainer(ctx, bpFillRatio);
@@ -397,7 +442,7 @@ export class RaidAutoPilot {
         goalY = targetContainer.y;
         goalKey = `cnt:${targetContainer.id}`;
         const dCont = Math.hypot(targetContainer.x - ctx.px, targetContainer.y - ctx.py);
-        if (dCont < 52 && ctx.hasLineOfSight(ctx.px, ctx.py, targetContainer.x, targetContainer.y)) {
+        if (dCont < 54 && ctx.hasLineOfSight(ctx.px, ctx.py, targetContainer.x, targetContainer.y)) {
           aimAngle = Math.atan2(targetContainer.y - ctx.py, targetContainer.x - ctx.px);
           out.interactJustPressed = true;
           this.statusText = `🔍 开启搜刮 ${depthTag}：${targetContainer.nameCn}`;
@@ -410,7 +455,7 @@ export class RaidAutoPilot {
           goalX = ext.x;
           goalY = ext.y;
           goalKey = `ext:${ext.id}`;
-          this.statusText = `🟢 全区清扫完毕 → ${ext.nameCn}`;
+          this.statusText = `🟢 全区清扫完毕 ${depthTag} → ${ext.nameCn}`;
         }
       }
     }
@@ -428,12 +473,18 @@ export class RaidAutoPilot {
       );
     }
 
-    // Stuck recovery detector
+    // Gentle stuck recovery (allows 2.0s doorway/mud maneuvering + 2 strikes before ignoring a container!)
     if (Math.hypot(ctx.px - this.lastCheckX, ctx.py - this.lastCheckY) < 6) {
       this.stuckTimer += ctx.dt;
-      if (this.stuckTimer > 0.75) {
+      if (this.stuckTimer > 2.0) {
         this.stuckTimer = 0;
-        if (targetContainer) this.ignoredContainerIds.add(targetContainer.id);
+        if (targetContainer) {
+          const strikes = (this.stuckStrikes[targetContainer.id] ?? 0) + 1;
+          this.stuckStrikes[targetContainer.id] = strikes;
+          if (strikes >= 2) {
+            this.ignoredContainerIds.add(targetContainer.id);
+          }
+        }
         this.path = [];
         this.pathRecalcTimer = 0;
       }
@@ -523,6 +574,30 @@ export class RaidAutoPilot {
     );
   }
 
+  private pickNearestEnemyDrop(ctx: BotContext, maxRangePx: number): LootContainer | null {
+    let best: LootContainer | null = null;
+    let bestScore = Infinity;
+    for (const c of ctx.map.containers) {
+      if (c.openedOnce || c.items.length === 0) continue;
+      if (this.ignoredContainerIds.has(c.id)) continue;
+      const isBossDrop = c.id.startsWith('boss_loot_') || c.nameCn.includes('首领');
+      const isEnemyBag =
+        isBossDrop ||
+        c.kind === 'corpse_bag' ||
+        c.id.startsWith('bandit_bag_') ||
+        c.id.startsWith('zom_bag_');
+      if (!isEnemyBag) continue;
+      const d = Math.hypot(c.x - ctx.px, c.y - ctx.py);
+      if (d > (isBossDrop ? maxRangePx * 1.8 : maxRangePx)) continue;
+      const score = isBossDrop ? d - 400 : d;
+      if (score < bestScore) {
+        bestScore = score;
+        best = c;
+      }
+    }
+    return best;
+  }
+
   private pickBestContainer(ctx: BotContext, bpFillRatio: number): LootContainer | null {
     let best: LootContainer | null = null;
     let bestScore = Infinity;
@@ -532,8 +607,8 @@ export class RaidAutoPilot {
       if (c.openedOnce || c.items.length === 0) continue;
       if (c.kind === 'artifact_pod') continue; // Skip high-backlash artifact pods unless manual
       if (this.ignoredContainerIds.has(c.id)) continue;
-      // When bag is nearly full (>72%), ignore low-value wood crates and only hunt high-value targets!
-      if (bpFillRatio >= 0.72 && c.kind === 'wood_crate') continue;
+      // Only skip wood crates when bag is >=86% full (keep looting enemy bags/military/safes!)
+      if (bpFillRatio >= 0.86 && c.kind === 'wood_crate') continue;
 
       const tx = Math.floor(c.x / TILE_SIZE);
       const ty = Math.floor(c.y / TILE_SIZE);
