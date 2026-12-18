@@ -6,6 +6,7 @@ import {
   getBackpackGridDims
 } from '../core/SaveManager';
 import { countOccupiedGridCells } from '../core/SpatialGrid';
+import { getDistrictAtTile } from '../data/districts';
 import { ITEMS } from '../data/items';
 import { GeneratedRaidMap, isTileWalkable } from './MapGenerator';
 import {
@@ -92,7 +93,9 @@ export class RaidAutoPilot {
   private fireTapTimer = 0;
   private throwCooldown = 0;
   private ignoredContainerIds = new Set<string>();
-  public statusText = '战术初始化中';
+  private visitedRoomIds = new Set<number>();
+  private visitedDistrictSlots = new Set<string>();
+  public statusText = '深度战术初始化中';
 
   public reset(): void {
     this.path = [];
@@ -110,7 +113,9 @@ export class RaidAutoPilot {
     this.fireTapTimer = 0;
     this.throwCooldown = 0;
     this.ignoredContainerIds.clear();
-    this.statusText = '战术规划中';
+    this.visitedRoomIds.clear();
+    this.visitedDistrictSlots.clear();
+    this.statusText = '深度战术规划中';
   }
 
   public step(ctx: BotContext, baseSnap: RaidInputSnapshot): BotDecision {
@@ -141,6 +146,14 @@ export class RaidAutoPilot {
     this.strafeSwitchTimer -= ctx.dt;
     this.fireTapTimer -= ctx.dt;
     this.throwCooldown = Math.max(0, this.throwCooldown - ctx.dt);
+
+    // Track visited rooms & functional districts to drive genuine deep multi-district exploration!
+    const curTx = Math.floor(ctx.px / TILE_SIZE);
+    const curTy = Math.floor(ctx.py / TILE_SIZE);
+    const curRoomId = ctx.map.roomIds[curTy]?.[curTx] ?? -1;
+    if (curRoomId >= 0) this.visitedRoomIds.add(curRoomId);
+    const curDist = getDistrictAtTile(ctx.map.districts, curTx, curTy);
+    if (curDist) this.visitedDistrictSlots.add(curDist.slot);
     if (this.strafeSwitchTimer <= 0) {
       this.strafeDir *= -1;
       this.strafeSwitchTimer = 1.1 + Math.random() * 1.1;
@@ -343,17 +356,19 @@ export class RaidAutoPilot {
       return { input: out, aimAngle, statusText: this.statusText };
     }
 
-    // 7. Strategic Macro Goal: Extract vs. Loot Nearby Furniture!
+    // 7. Strategic Macro Goal: Deep Multi-District Exploration before Extracting!
     const bpDims = getBackpackGridDims(ctx.save);
     const bpFillRatio = countOccupiedGridCells(ctx.save.backpackItems) / Math.max(1, bpDims.cols * bpDims.rows);
     const outOfAmmo =
       ctx.activeMag <= 0 && reserve <= 0 && !ctx.hasBackupWeaponWithAmmo;
     const shouldExtract =
-      bpFillRatio >= 0.78 ||
-      ctx.raidTimeLeft < 140 ||
+      bpFillRatio >= 0.94 ||
+      ctx.raidTimeLeft < 110 ||
       outOfAmmo ||
-      (this.lootedCount >= 4 && ctx.hp < ctx.maxHp * 0.45 && ctx.medTotalCount === 0) ||
-      this.lootedCount >= 9;
+      (this.lootedCount >= 4 && ctx.hp < ctx.maxHp * 0.4 && ctx.medTotalCount === 0) ||
+      this.lootedCount >= 28;
+
+    const depthTag = `[${this.lootedCount}箱·${this.visitedDistrictSlots.size}/${ctx.map.districts.length}区·${this.visitedRoomIds.size}/${ctx.map.rooms.length}房]`;
 
     let goalX = ctx.px;
     let goalY = ctx.py;
@@ -369,14 +384,14 @@ export class RaidAutoPilot {
         const dExt = Math.hypot(ext.x - ctx.px, ext.y - ctx.py);
         if (dExt < ext.radius * 0.7) {
           // Hold steadily inside the green extraction circle while sweeping aim around!
-          this.statusText = `🚁 坚守撤离点：${ext.nameCn}`;
+          this.statusText = `🚁 满载撤离 ${depthTag}：${ext.nameCn}`;
           aimAngle = ctx.aimAngle + ctx.dt * 1.4;
           return { input: out, aimAngle, statusText: this.statusText };
         }
-        this.statusText = `🟢 战术撤离 → ${ext.nameCn} (${Math.round(dExt / 18)}m)`;
+        this.statusText = `🟢 深度撤离 ${depthTag} → ${ext.nameCn} (${Math.round(dExt / 18)}m)`;
       }
     } else {
-      targetContainer = this.pickBestContainer(ctx);
+      targetContainer = this.pickBestContainer(ctx, bpFillRatio);
       if (targetContainer) {
         goalX = targetContainer.x;
         goalY = targetContainer.y;
@@ -385,17 +400,17 @@ export class RaidAutoPilot {
         if (dCont < 52 && ctx.hasLineOfSight(ctx.px, ctx.py, targetContainer.x, targetContainer.y)) {
           aimAngle = Math.atan2(targetContainer.y - ctx.py, targetContainer.x - ctx.px);
           out.interactJustPressed = true;
-          this.statusText = `🔍 开启搜刮：${targetContainer.nameCn}`;
+          this.statusText = `🔍 开启搜刮 ${depthTag}：${targetContainer.nameCn}`;
           return { input: out, aimAngle, statusText: this.statusText };
         }
-        this.statusText = `🧭 探索搜刮 → ${targetContainer.nameCn} (${Math.round(dCont / 18)}m)`;
+        this.statusText = `🧭 深度探索 ${depthTag} → ${targetContainer.nameCn} (${Math.round(dCont / 18)}m)`;
       } else {
         const ext = this.pickBestExtraction(ctx);
         if (ext) {
           goalX = ext.x;
           goalY = ext.y;
           goalKey = `ext:${ext.id}`;
-          this.statusText = `🟢 前往撤离 → ${ext.nameCn}`;
+          this.statusText = `🟢 全区清扫完毕 → ${ext.nameCn}`;
         }
       }
     }
@@ -501,27 +516,52 @@ export class RaidAutoPilot {
     return best;
   }
 
-  private pickBestContainer(ctx: BotContext): LootContainer | null {
+  private hasKeycardForTier(save: PlayerSave, tier: 'green' | 'blue' | 'red'): boolean {
+    const id = tier === 'red' ? 'keycard_red' : tier === 'blue' ? 'keycard_blue' : 'keycard_green';
+    return [...save.pocketSlots, ...save.backpackItems, ...save.safeBoxItems].some(
+      (i) => i.itemId === id && i.count > 0
+    );
+  }
+
+  private pickBestContainer(ctx: BotContext, bpFillRatio: number): LootContainer | null {
     let best: LootContainer | null = null;
     let bestScore = Infinity;
+    const needsMed = ctx.hp < ctx.maxHp * 0.72 || ctx.bleeding || ctx.poisoned || ctx.radiation >= 40;
+
     for (const c of ctx.map.containers) {
       if (c.openedOnce || c.items.length === 0) continue;
       if (c.kind === 'artifact_pod') continue; // Skip high-backlash artifact pods unless manual
       if (this.ignoredContainerIds.has(c.id)) continue;
+      // When bag is nearly full (>72%), ignore low-value wood crates and only hunt high-value targets!
+      if (bpFillRatio >= 0.72 && c.kind === 'wood_crate') continue;
+
       const tx = Math.floor(c.x / TILE_SIZE);
       const ty = Math.floor(c.y / TILE_SIZE);
       const rid = ctx.map.roomIds[ty]?.[tx] ?? -1;
-      if (rid >= 0 && ctx.map.rooms[rid]?.lockedCardTier) continue; // Skip sealed keycard vaults without card
+      const room = rid >= 0 ? ctx.map.rooms[rid] : undefined;
+      if (room?.lockedCardTier && !this.hasKeycardForTier(ctx.save, room.lockedCardTier)) continue;
 
       const d = Math.hypot(c.x - ctx.px, c.y - ctx.py);
-      const priorityBonus =
-        c.kind === 'iron_safe'
-          ? -320
-          : c.kind === 'corpse_bag'
-            ? -180
-            : c.kind === 'military_box' || c.kind === 'med_cabinet'
-              ? -90
-              : 0;
+      const distObj = getDistrictAtTile(ctx.map.districts, tx, ty);
+
+      let priorityBonus = 0;
+      if (c.nameCn.includes('首领')) priorityBonus -= 950;
+      else if (c.kind === 'iron_safe') priorityBonus -= 850;
+      else if (c.kind === 'military_box') priorityBonus -= 340;
+      else if (c.kind === 'corpse_bag') priorityBonus -= 260;
+      else if (c.kind === 'med_cabinet') priorityBonus -= needsMed ? 310 : 140;
+
+      // Deep exploration bonuses: prefer unvisited rooms, high-value vaults, and unvisited functional districts!
+      if (room && !this.visitedRoomIds.has(room.id)) {
+        priorityBonus -= room.highValue ? 480 : 220;
+      }
+      if (room?.lockedCardTier && this.hasKeycardForTier(ctx.save, room.lockedCardTier)) {
+        priorityBonus -= 1100; // Prioritize unlocking sealed jackpot rooms when holding the card!
+      }
+      if (distObj && !this.visitedDistrictSlots.has(distObj.slot)) {
+        priorityBonus -= distObj.role === 'core' ? 620 : 480;
+      }
+
       const score = d + priorityBonus;
       if (score < bestScore) {
         bestScore = score;
@@ -546,11 +586,12 @@ export class RaidAutoPilot {
     const goalY = clamp(gy);
     if (startX === goalX && startY === goalY) return [];
 
-    // Fast bounded best-first / BFS search (max 4200 expanded tiles -> <0.8ms even on 320x320!)
+    // Expanded bounded best-first BFS (up to 12000 tiles -> routes cleanly across rivers & whole districts!)
     const total = S * S;
     const visited = new Uint8Array(total);
     const parent = new Int32Array(total).fill(-1);
-    const queue = new Int32Array(4600);
+    const maxNodes = 12000;
+    const queue = new Int32Array(maxNodes + 8);
     let head = 0;
     let tail = 0;
 
@@ -562,7 +603,7 @@ export class RaidAutoPilot {
     let bestH = Math.abs(goalX - startX) + Math.abs(goalY - startY);
     let reached = -1;
 
-    while (head < tail && tail < 4550) {
+    while (head < tail && tail < maxNodes) {
       const cur = queue[head++];
       const cx = cur % S;
       const cy = (cur - cx) / S;
@@ -610,14 +651,13 @@ export class RaidAutoPilot {
     const rev: Array<{ tx: number; ty: number }> = [];
     let cur = endNode;
     let guard = 0;
-    while (cur !== -1 && cur !== startIdx && guard++ < 400) {
+    while (cur !== -1 && cur !== startIdx && guard++ < 650) {
       const tx = cur % S;
       const ty = (cur - tx) / S;
       rev.push({ tx, ty });
       cur = parent[cur];
     }
     rev.reverse();
-    // Thin consecutive collinear waypoints slightly for smooth movement
-    return rev.slice(0, 64);
+    return rev.slice(0, 96);
   }
 }
