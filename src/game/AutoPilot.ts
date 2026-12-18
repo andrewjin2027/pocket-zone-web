@@ -85,6 +85,9 @@ export class RaidAutoPilot {
   private lastCheckX = 0;
   private lastCheckY = 0;
   private stuckTimer = 0;
+  private combatStuckTimer = 0;
+  private lastCombatX = 0;
+  private lastCombatY = 0;
   private stuckStrikes: Record<string, number> = {};
   private strafeDir = 1;
   private strafeSwitchTimer = 1.4;
@@ -111,6 +114,9 @@ export class RaidAutoPilot {
     this.lastCheckX = 0;
     this.lastCheckY = 0;
     this.stuckTimer = 0;
+    this.combatStuckTimer = 0;
+    this.lastCombatX = 0;
+    this.lastCombatY = 0;
     this.stuckStrikes = {};
     this.strafeDir = 1;
     this.strafeSwitchTimer = 1.4;
@@ -340,8 +346,38 @@ export class RaidAutoPilot {
       return { input: out, aimAngle, statusText: this.statusText };
     }
 
-    // 6. Real-Time 60 FPS Combat Engagement & Kiting!
-    if (immediateThreat) {
+    // Compute ammo & emergency retreat flags BEFORE combat so out-of-ammo ALWAYS retreats instead of staring!
+    const outOfAmmo =
+      ctx.activeMag <= 0 && reserve <= 0 && !ctx.hasBackupWeaponWithAmmo;
+    const lowHpEmergency =
+      this.lootedCount >= 4 && ctx.hp < ctx.maxHp * 0.36 && ctx.medTotalCount === 0;
+    const threatAcrossWater = (e: BotEnemyView): boolean => {
+      const steps = 6;
+      for (let s = 1; s < steps; s++) {
+        const fx = ctx.px + ((e.x - ctx.px) * s) / steps;
+        const fy = ctx.py + ((e.y - ctx.py) * s) / steps;
+        const t = ctx.map.tiles[Math.floor(fy / TILE_SIZE)]?.[Math.floor(fx / TILE_SIZE)];
+        if (t === 'water') return true;
+      }
+      return false;
+    };
+
+    // 6. Real-Time 60 FPS Combat Engagement & Kiting (skipped when out of ammo / emergency retreating!)
+    const shouldFightThreat =
+      Boolean(immediateThreat) &&
+      !outOfAmmo &&
+      !lowHpEmergency &&
+      ctx.raidTimeLeft >= 110 &&
+      !(
+        immediateThreat &&
+        threatAcrossWater(immediateThreat) &&
+        immediateThreat.kind !== 'bandit' &&
+        immediateThreat.kind !== 'boss_warlord' &&
+        Math.hypot(immediateThreat.x - ctx.px, immediateThreat.y - ctx.py) >
+          (ctx.activeEff?.rangePx ?? 320) * 0.88
+      );
+
+    if (shouldFightThreat && immediateThreat) {
       const dx = immediateThreat.x - ctx.px;
       const dy = immediateThreat.y - ctx.py;
       const dist = Math.hypot(dx, dy) || 1;
@@ -350,6 +386,19 @@ export class RaidAutoPilot {
 
       const isRanged = immediateThreat.kind === 'bandit' || immediateThreat.kind === 'boss_warlord';
       const isBoss = immediateThreat.kind === 'boss_butcher' || immediateThreat.kind === 'boss_warlord';
+
+      // Detect wall/riverbank corner pin during strafing and flip direction cleanly!
+      if (Math.hypot(ctx.px - this.lastCombatX, ctx.py - this.lastCombatY) < 5) {
+        this.combatStuckTimer += ctx.dt;
+        if (this.combatStuckTimer > 0.9) {
+          this.combatStuckTimer = 0;
+          this.strafeDir *= -1;
+        }
+      } else {
+        this.lastCombatX = ctx.px;
+        this.lastCombatY = ctx.py;
+        this.combatStuckTimer = 0;
+      }
 
       // Strict Aim-Before-Fire Lock: NEVER pull the trigger while barrel is still turning onto target!
       let aimDiff = targetAng - ctx.aimAngle;
@@ -399,15 +448,20 @@ export class RaidAutoPilot {
       const ny = dy / dist;
       const perpX = -ny * this.strafeDir;
       const perpY = nx * this.strafeDir;
+      const acrossWater = threatAcrossWater(immediateThreat);
 
-      if (dist < (isRanged ? 145 : 175)) {
+      if (acrossWater && dist > (ctx.activeEff?.rangePx ?? 320) * 0.85) {
+        // Don't stand on a riverbank staring at an enemy out of range: move sideways along bank toward bridge!
+        out.moveX = perpX;
+        out.moveY = perpY;
+      } else if (dist < (isRanged ? 145 : 175)) {
         out.moveX = -nx * 0.85 + perpX * 0.55;
         out.moveY = -ny * 0.85 + perpY * 0.55;
         out.sprint = dist < 110 && ctx.stamina > 25;
       } else if (isRanged) {
         out.moveX = perpX;
         out.moveY = perpY;
-      } else if (dist > 265) {
+      } else if (dist > 265 && !acrossWater) {
         out.moveX = nx * 0.65 + perpX * 0.45;
         out.moveY = ny * 0.65 + perpY * 0.45;
       }
@@ -449,11 +503,7 @@ export class RaidAutoPilot {
       this.packedAtFill = false;
     }
 
-    const outOfAmmo =
-      ctx.activeMag <= 0 && reserve <= 0 && !ctx.hasBackupWeaponWithAmmo;
     const bagTrulyFull = bpFillRatio >= 0.96 && ctx.save.pocketSlots.length >= 4;
-    const lowHpEmergency =
-      this.lootedCount >= 4 && ctx.hp < ctx.maxHp * 0.36 && ctx.medTotalCount === 0;
 
     let extractReason = '';
     if (ctx.raidTimeLeft < 110) extractReason = '风暴倒计时';
