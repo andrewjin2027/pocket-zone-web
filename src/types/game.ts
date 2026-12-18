@@ -1,4 +1,5 @@
 export type Rarity = 'common' | 'uncommon' | 'rare' | 'epic' | 'legendary' | 'mythic';
+export type AlarmLevel = 'minor' | 'security' | 'lockdown';
 
 export type ItemCategory =
   | 'weapon'
@@ -116,6 +117,7 @@ export interface ItemDef {
   artifact?: ArtifactStats;
   med?: MedStats;
   caliber?: AmmoCaliber;
+  alarmLevel?: AlarmLevel; // Revealing/looting this item can trigger an acoustic/tracking alarm!
 }
 
 export interface ItemStack {
@@ -126,6 +128,7 @@ export interface ItemStack {
   mag?: number; // Loaded ammo inside weapon
   mods?: Partial<Record<ModSlot, string>>; // Installed attachment itemIds!
   inspected?: boolean; // False when unrevealed inside raid loot containers!
+  alarmTriggered?: boolean; // True once this stack's security alarm has already fired!
   gridX?: number; // 2D spatial grid column
   gridY?: number; // 2D spatial grid row
   rotated?: boolean; // True when rotated 90 degrees (w <-> h)

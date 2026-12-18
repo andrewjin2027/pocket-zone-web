@@ -1568,6 +1568,21 @@ export const ITEMS: Record<string, ItemDef> = {
     description: '按 [G] 或手雷键向瞄准处投掷，大范围破片秒杀成群丧尸与掩体后强盗！',
     shopUnlockedLevel: 1
   },
+  flashbang: {
+    id: 'flashbang',
+    cnName: '扎里亚-2 震爆闪光弹',
+    ruName: 'Заря-2 Светошумовая',
+    category: 'throwable',
+    rarity: 'uncommon',
+    price: 1200,
+    weightKg: 0.35,
+    maxStack: 4,
+    searchSec: 0.35,
+    icon: '⚡',
+    shortTag: '致盲+重影',
+    description: '按 [X] 投掷！强光致盲范围内敌人 3.2 秒；注意爆炸时若在自己视野内也会造成致盲与重影，转身背对可完美防闪！',
+    shopUnlockedLevel: 1
+  },
 
   // ================= ARTIFACTS (Pocket Zone 禁区异象神器) =================
   art_medusa: {
@@ -1743,8 +1758,9 @@ export const ITEMS: Record<string, ItemDef> = {
     maxStack: 3,
     searchSec: 0.6,
     icon: '📟',
-    shortTag: '₽6,800',
-    description: '存有禁区坐标与藏匿点日志的战术掌上终端。'
+    shortTag: '₽6,800 · ⚠️蜂鸣',
+    description: '存有禁区坐标与藏匿点日志的战术掌上终端。鉴定解锁时可能发出短促蜂鸣吸引附近游荡敌人！',
+    alarmLevel: 'minor'
   },
   intel_usb: {
     id: 'intel_usb',
@@ -1757,8 +1773,9 @@ export const ITEMS: Record<string, ItemDef> = {
     maxStack: 3,
     searchSec: 0.85,
     icon: '💾',
-    shortTag: '₽14,800',
-    description: '体积小巧却价值不菲的地下实验室研究闪存盘！非常适合塞进安全箱。'
+    shortTag: '₽14,800 · 🚨警报',
+    description: '体积小巧却价值不菲的地下实验室研究闪存盘！带电子防盗追踪器，摸出时可能拉响安防警铃招来增援！',
+    alarmLevel: 'security'
   },
   military_radio: {
     id: 'military_radio',
@@ -1771,8 +1788,9 @@ export const ITEMS: Record<string, ItemDef> = {
     maxStack: 1,
     searchSec: 1.05,
     icon: '📻',
-    shortTag: '₽27,500',
-    description: '完好无损的苏军战术跳频电台，黑市抢手硬通货！'
+    shortTag: '₽27,500 · 🚨警报',
+    description: '完好无损的苏军战术跳频电台！触发开机自检会拉响军区安防警铃并招来武装增援小队！',
+    alarmLevel: 'security'
   },
   gold_watch: {
     id: 'gold_watch',
@@ -1799,8 +1817,9 @@ export const ITEMS: Record<string, ItemDef> = {
     maxStack: 1,
     searchSec: 1.35,
     icon: '📼',
-    shortTag: '大红 ₽56k',
-    description: '【绝密大红】搜打撤玩家梦寐以求的满血显卡！地堡商人天价秒收！'
+    shortTag: '大红 ₽56k · ☢️封锁警报',
+    description: '【绝密大红】满血军工显卡！拔出瞬间触发三级封锁警铃，招来精英追兵甚至惊动区域首领！',
+    alarmLevel: 'lockdown'
   },
   ledx_scanner: {
     id: 'ledx_scanner',
@@ -1813,8 +1832,9 @@ export const ITEMS: Record<string, ItemDef> = {
     maxStack: 1,
     searchSec: 1.45,
     icon: '🔬',
-    shortTag: '大红 ₽72k',
-    description: '【绝密大红】顶级精密医疗设备，仅占 0.4kg 却价值连城！'
+    shortTag: '大红 ₽72k · ☢️封锁警报',
+    description: '【绝密大红】顶级精密医疗设备，带防盗定位信标，摸出即拉响三级封锁警铃！',
+    alarmLevel: 'lockdown'
   },
   nuclear_blackbox: {
     id: 'nuclear_blackbox',
@@ -1827,8 +1847,9 @@ export const ITEMS: Record<string, ItemDef> = {
     maxStack: 1,
     searchSec: 1.55,
     icon: '☢️',
-    shortTag: '终极大红 ₽98k',
-    description: '【禁区最高机密·绝密大红】记录切尔诺贝利异变真相的核心终端，单件即可暴富！'
+    shortTag: '终极大红 ₽98k · ☢️最高警报',
+    description: '【禁区最高机密·绝密大红】记录切尔诺贝利异变真相的核心终端！触发最高级封锁警铃，直接吸引精英增援与首领围剿！',
+    alarmLevel: 'lockdown'
   }
 };
 

@@ -1,4 +1,4 @@
-import { Rarity } from '../types/game';
+import { AlarmLevel, Rarity } from '../types/game';
 
 export class SoundManager {
   private ctx: AudioContext | null = null;
@@ -40,7 +40,7 @@ export class SoundManager {
     step_wood: './audio/step_wood.mp3',
     ui_click: './audio/typewriter.mp3',
     quest_done: './audio/puzzle_solved.mp3',
-    error: './audio/puzzle_error.mp3'
+    alarm_bell: './audio/puzzle_error.mp3'
   };
 
   public unlock(): void {
@@ -219,10 +219,81 @@ export class SoundManager {
     }
   }
 
+  /**
+   * Soft tactile UI reject thud (replaces the old alarm-like error buzzer for full backpack / invalid actions!)
+   */
   public playError(): void {
-    if (!this.playBuffer('error', 0.4, 1.0)) {
-      this.playTone(210, 150, 0.12, 'sawtooth', 0.2);
+    if (this.muted) return;
+    this.playTone(230, 155, 0.055, 'triangle', 0.16);
+    setTimeout(() => {
+      this.playTone(165, 115, 0.07, 'sine', 0.14);
+    }, 55);
+  }
+
+  /**
+   * Multi-tier Security Alarm Bell (repurposes the iconic ./audio/puzzle_error.mp3 klaxon/buzzer!)
+   * - minor: 1 quick anti-theft buzz
+   * - security: 2 rapid garrison alarm rings
+   * - lockdown: 3 urgent high-stakes red-alert klaxon rings!
+   */
+  public playAlarm(level: AlarmLevel): void {
+    if (this.muted) return;
+    this.unlock();
+    const pulses = level === 'lockdown' ? 3 : level === 'security' ? 2 : 1;
+    const rate = level === 'lockdown' ? 1.12 : level === 'security' ? 1.04 : 0.96;
+    const vol = level === 'lockdown' ? 0.68 : level === 'security' ? 0.56 : 0.44;
+    const gapMs = level === 'lockdown' ? 340 : 390;
+
+    for (let i = 0; i < pulses; i++) {
+      setTimeout(() => {
+        if (!this.playBuffer('alarm_bell', vol, rate)) {
+          this.playTone(level === 'lockdown' ? 780 : 620, 440, 0.24, 'sawtooth', vol * 0.45);
+        }
+        if (level === 'lockdown') {
+          this.playTone(280, 190, 0.26, 'sawtooth', 0.18);
+        }
+      }, i * gapMs);
     }
+  }
+
+  /**
+   * Flashbang detonation bang + realistic fading high-pitched tinnitus ring when player is blinded!
+   */
+  public playFlashbangDetonate(blindIntensity: number): void {
+    if (this.muted) return;
+    this.unlock();
+    if (!this.ctx) return;
+    // Sharp concussive bang
+    if (!this.playBuffer('explosion', 0.55, 1.55)) {
+      this.playTone(420, 65, 0.16, 'sawtooth', 0.35);
+    }
+    this.playTone(1800, 180, 0.09, 'square', 0.22);
+
+    // High-pitched ear-ringing tinnitus fade when directly flashed!
+    if (blindIntensity > 0.25) {
+      const now = this.ctx.currentTime;
+      const dur = 1.6 + blindIntensity * 2.2;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(3450, now);
+      osc.frequency.exponentialRampToValueAtTime(2850, now + dur);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(Math.min(0.14, 0.04 + blindIntensity * 0.1), now + 0.06);
+      gain.gain.exponentialRampToValueAtTime(0.0008, now + dur);
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+      osc.start(now);
+      osc.stop(now + dur + 0.05);
+    }
+  }
+
+  /**
+   * Subtle electronic static crackle when a nearby Boss jams the tactical radar!
+   */
+  public playRadarJamStatic(): void {
+    if (this.muted) return;
+    this.playTone(120 + Math.random() * 160, 80, 0.05, 'sawtooth', 0.045);
   }
 
   public playQuestComplete(): void {

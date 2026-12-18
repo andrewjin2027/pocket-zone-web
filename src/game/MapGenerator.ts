@@ -187,6 +187,7 @@ export function rollContainerLoot(kind: ContainerKind, mult: number, zoneId: Zon
         { item: 'intel_usb', weight: 26 * Math.sqrt(mult) },
         { item: 'military_radio', weight: 10 * mult },
         { item: 'frag_grenade', weight: 16 },
+        { item: 'flashbang', weight: 14 },
         { item: 'army_medkit', weight: 18 },
         { item: 'mod_optic_kobra', weight: 10 },
         { item: 'mod_comp_dtk', weight: 10 },
@@ -247,6 +248,7 @@ export function rollContainerLoot(kind: ContainerKind, mult: number, zoneId: Zon
         { item: 'ammo_762x54', weight: 10 * Math.sqrt(mult) },
         { item: 'ammo_9x39', weight: deepZone ? 8 * mult : 3 },
         { item: 'frag_grenade', weight: 18 },
+        { item: 'flashbang', weight: 18 },
         { item: 'scrap_bolts', weight: 24 },
         // Weapon Attachments (gunsmithing parts!)
         { item: 'mod_choke_12g', weight: 7 },

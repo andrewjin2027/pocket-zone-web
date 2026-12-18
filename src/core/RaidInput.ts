@@ -17,6 +17,7 @@ export interface RaidInputSnapshot {
   healHpJustPressed: boolean;
   antiradJustPressed: boolean;
   grenadeJustPressed: boolean;
+  flashbangJustPressed: boolean;
   boltJustPressed: boolean;
   mapJustPressed: boolean;
   escapeJustPressed: boolean;
@@ -45,6 +46,7 @@ export class RaidInput {
   private healHpQueued = false;
   private antiradQueued = false;
   private grenadeQueued = false;
+  private flashbangQueued = false;
   private boltQueued = false;
   private mapQueued = false;
   private escapeQueued = false;
@@ -80,6 +82,7 @@ export class RaidInput {
     this.healHpQueued = false;
     this.antiradQueued = false;
     this.grenadeQueued = false;
+    this.flashbangQueued = false;
     this.boltQueued = false;
     this.mapQueued = false;
     this.escapeQueued = false;
@@ -106,6 +109,7 @@ export class RaidInput {
       | 'heal_hp'
       | 'antirad'
       | 'grenade'
+      | 'flashbang'
       | 'bolt'
       | 'map'
       | 'escape'
@@ -120,6 +124,7 @@ export class RaidInput {
     else if (act === 'heal_hp') this.healHpQueued = true;
     else if (act === 'antirad') this.antiradQueued = true;
     else if (act === 'grenade') this.grenadeQueued = true;
+    else if (act === 'flashbang') this.flashbangQueued = true;
     else if (act === 'bolt') this.boltQueued = true;
     else if (act === 'map') this.mapQueued = true;
     else if (act === 'escape') this.escapeQueued = true;
@@ -141,6 +146,7 @@ export class RaidInput {
         else if (c === 'Digit5') this.healHpQueued = true;
         else if (c === 'Digit6') this.antiradQueued = true;
         else if (c === 'KeyG') this.grenadeQueued = true;
+        else if (c === 'KeyX') this.flashbangQueued = true;
         else if (c === 'KeyB' || c === 'KeyV') this.boltQueued = true;
         else if (c === 'KeyM') this.mapQueued = true;
         else if (c === 'Escape') this.escapeQueued = true;
@@ -226,6 +232,7 @@ export class RaidInput {
       healHpJustPressed: this.healHpQueued,
       antiradJustPressed: this.antiradQueued,
       grenadeJustPressed: this.grenadeQueued,
+      flashbangJustPressed: this.flashbangQueued,
       boltJustPressed: this.boltQueued,
       mapJustPressed: this.mapQueued,
       escapeJustPressed: this.escapeQueued

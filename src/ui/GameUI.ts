@@ -171,6 +171,7 @@ export class GameUI {
     healHpBtn?: HTMLElement;
     radBtn?: HTMLElement;
     grenBtn?: HTMLElement;
+    flashBtn?: HTMLElement;
     touchLootBtn?: HTMLElement;
     modalHost?: HTMLElement;
     shieldRow?: HTMLElement;
@@ -182,6 +183,7 @@ export class GameUI {
     perkStrip?: HTMLElement;
     terrainBanner?: HTMLElement;
     districtBanner?: HTMLElement;
+    alarmBanner?: HTMLElement;
   } = {};
 
   private lastModalKey = '';
@@ -461,7 +463,8 @@ export class GameUI {
             • <strong>🔩 异象抗性与摸神器</strong>：禁区稀有移动异象（⚡电弧 / ☣️强酸 / 🌀引力）会造成辐射、中毒与流血！强采神器核需消耗 <strong>35 体力</strong>并依靠护甲的<strong>抗辐射/抗流血/抗中毒</strong>减伤扛住反噬（穿 <strong>SSP-99 防化服</strong> 或先按 <strong>B 扔螺母</strong>可大幅减伤）！<br>
             • <strong>🛣️ 特殊战术地形</strong>：中/高阶大地图新增 6 种地貌——<strong>🛣️柏油公路</strong>(移速+10%省力)、<strong>🌿隐蔽灌木</strong>(潜行降敌侦测-42%)、<strong>🥾泥泞浅滩</strong>(双方减速)、<strong>🪨碎石瓦砾</strong>(冲刺惊怪/慢走无声)、<strong>⛓️铁丝网</strong>(重减速/冲刺刮伤流血)、<strong>☣️毒液泄区</strong>(腐蚀中毒/防化减免)、<strong>☢️核尘热斑</strong>(高辐射/抗辐减免)！<br>
             • <strong>🟢 装甲车撤离</strong>：右上角雷达与左上角罗盘实时指引<strong>绿色撤离点</strong>，踏入绿圈坚守 5.5 秒即可携带满包战利品撤回地堡！<br>
-            • <strong>💻 电脑键鼠</strong>：WASD 移动 / Shift 冲刺 / 鼠标瞄准射击 / <strong>F 或 E</strong> 开门搜刮 / R 换弹 / <strong>3 智能急救</strong>（自动适配止血/回血/降辐）或独立 <strong>4 止血 / 5 回血 / 6 抗辐</strong> / G 手雷 / B 扔螺母 / M 战术大地图。<br>
+            • <strong>🚨 警报物资 & 雷达干扰 & 闪光弹</strong>：鉴定高危电子/大红物资或强撬保险箱可能触发<strong>三级警铃</strong>（招来附近敌人、精英增援甚至引来 Boss 围剿！）；右上角为<strong>圆形绿光扫描雷达</strong>（建筑轮廓 / ●丧尸 / ▲强盗 / ◆首领），靠近 Boss 会触发<strong>电磁花屏干扰</strong>；按 <strong>[X] 投掷闪光弹</strong>可致盲敌人，若爆炸时在自己视野内也会导致<strong>白屏致盲 → 双影重影</strong>，转身背对即可防闪！<br>
+            • <strong>💻 电脑键鼠</strong>：WASD 移动 / Shift 冲刺 / 鼠标瞄准射击 / <strong>F 或 E</strong> 开门搜刮 / R 换弹 / <strong>3 智能急救</strong>（或 4 止血 / 5 回血 / 6 抗辐） / G 手雷 / <strong>X 闪光弹</strong> / B 扔螺母 / M 战术大地图。<br>
             • <strong>📱 手机触控</strong>：左摇杆走位（撞门自动推开），<strong>右摇杆拖动 360° 瞄准连射（轻点自动锁敌点射！）</strong>，右侧大按钮一键开箱舔包。
           </div>
 
@@ -2779,7 +2782,9 @@ export class GameUI {
           <button class="pz-btn pz-btn-red" id="r-btn-abort">🏳️ 撤退</button>
         </div>
         <div id="r-minimap-hotspot" class="pointer-auto" title="点击展开战术大地图 [M]"
-          style="position:fixed; right:12px; top:54px; width:136px; height:148px; cursor:pointer;"></div>
+          style="position:fixed; right:12px; top:52px; width:148px; height:164px; border-radius:50%; cursor:pointer;"></div>
+
+        <div id="r-alarm-banner" style="display:none; position:fixed; top:56px; left:50%; transform:translateX(-50%); z-index:25; padding:6px 16px; border-radius:6px; font-size:12px; font-weight:900; background:rgba(48,8,12,0.92); border:2px solid #ff4252; color:#ff9ca4; box-shadow:0 0 18px rgba(255,48,68,0.45); pointer-events:none; white-space:nowrap;"></div>
 
         <div class="toast-stack" id="r-toasts"></div>
 
@@ -2807,6 +2812,7 @@ export class GameUI {
             <button class="hot-slot" id="r-hot-heal" title="专用治疗急救包 [5]">➕ 回血 [5]</button>
             <button class="hot-slot" id="r-hot-rad" title="专用伏特加/抗辐针 [6]">🍾 抗辐 [6]</button>
             <button class="hot-slot" id="r-hot-gren">💣 手雷 [G]</button>
+            <button class="hot-slot" id="r-hot-flash" style="color:#fff280;" title="投掷闪光弹致盲敌人，转身背对防闪 [X]">⚡ 闪光 [X]</button>
             <button class="hot-slot" id="r-hot-bolt" style="color:var(--pz-cyan);">🔩 螺母 [B]</button>
           </div>
         `
@@ -2825,6 +2831,7 @@ export class GameUI {
               <button class="t-btn" id="t-btn-med">🩹<span id="r-hot-smart">智能药</span></button>
               <button class="t-btn" id="t-btn-bolt" style="color:var(--pz-cyan);">🔩<span>排雷</span></button>
               <button class="t-btn" id="t-btn-gren">💣<span id="r-hot-gren">手雷</span></button>
+              <button class="t-btn" id="t-btn-flash" style="color:#fff280;">⚡<span id="r-hot-flash">闪光</span></button>
             </div>
           </div>
         `
@@ -2864,6 +2871,7 @@ export class GameUI {
       healHpBtn: this.root.querySelector('#r-hot-heal') as HTMLElement | undefined,
       radBtn: this.root.querySelector('#r-hot-rad') as HTMLElement | undefined,
       grenBtn: this.root.querySelector('#r-hot-gren') as HTMLElement,
+      flashBtn: this.root.querySelector('#r-hot-flash') as HTMLElement | undefined,
       touchLootBtn: this.root.querySelector('#t-btn-loot') as HTMLElement | undefined,
       modalHost: this.root.querySelector('#r-modal-host') as HTMLElement,
       shieldRow: this.root.querySelector('#r-shd-row') as HTMLElement | undefined,
@@ -2874,7 +2882,8 @@ export class GameUI {
       perkBarLabel: this.root.querySelector('#r-perk-lbl') as HTMLElement | undefined,
       perkStrip: this.root.querySelector('#r-perk-strip') as HTMLElement | undefined,
       terrainBanner: this.root.querySelector('#r-terrain-banner') as HTMLElement | undefined,
-      districtBanner: this.root.querySelector('#r-district-banner') as HTMLElement | undefined
+      districtBanner: this.root.querySelector('#r-district-banner') as HTMLElement | undefined,
+      alarmBanner: this.root.querySelector('#r-alarm-banner') as HTMLElement | undefined
     };
 
     this.root.querySelector('#r-btn-mute')?.addEventListener('click', (e) => {
@@ -2898,6 +2907,7 @@ export class GameUI {
     this.root.querySelector('#r-hot-heal')?.addEventListener('click', () => this.input.triggerAction('heal_hp'));
     this.root.querySelector('#r-hot-rad')?.addEventListener('click', () => this.input.triggerAction('antirad'));
     this.root.querySelector('#r-hot-gren')?.addEventListener('click', () => this.input.triggerAction('grenade'));
+    this.root.querySelector('#r-hot-flash')?.addEventListener('click', () => this.input.triggerAction('flashbang'));
     this.root.querySelector('#r-hot-bolt')?.addEventListener('click', () => this.input.triggerAction('bolt'));
 
     if (showTouch) {
@@ -3037,6 +3047,7 @@ export class GameUI {
     bindTouchBtn('#t-btn-med', 'smart_med');
     bindTouchBtn('#t-btn-bolt', 'bolt');
     bindTouchBtn('#t-btn-gren', 'grenade');
+    bindTouchBtn('#t-btn-flash', 'flashbang');
   }
 
   public syncRaidHud(h: RaidHudState): void {
@@ -3225,6 +3236,29 @@ export class GameUI {
     }
     if (d.grenBtn) {
       d.grenBtn.textContent = this.isTouchControlsEnabled() ? `雷(${h.grenadeCount})` : `💣 手雷 ×${h.grenadeCount} [G]`;
+    }
+    if (d.flashBtn) {
+      d.flashBtn.textContent = this.isTouchControlsEnabled() ? `闪(${h.flashbangCount})` : `⚡ 闪光 ×${h.flashbangCount} [X]`;
+    }
+    if (d.alarmBanner) {
+      if (h.activeAlarm) {
+        d.alarmBanner.style.display = 'block';
+        d.alarmBanner.style.borderColor =
+          h.activeAlarm.level === 'lockdown'
+            ? '#ff2e4c'
+            : h.activeAlarm.level === 'security'
+              ? '#ff8b3d'
+              : '#ffd24c';
+        d.alarmBanner.style.color =
+          h.activeAlarm.level === 'lockdown'
+            ? '#ff98a4'
+            : h.activeAlarm.level === 'security'
+              ? '#ffd0a6'
+              : '#fff0a6';
+        d.alarmBanner.textContent = `${h.activeAlarm.label} (${h.activeAlarm.timeLeft}s)`;
+      } else {
+        d.alarmBanner.style.display = 'none';
+      }
     }
 
     if (d.toastsBox) {

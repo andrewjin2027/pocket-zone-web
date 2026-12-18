@@ -49,6 +49,7 @@ import {
   rollContainerLoot
 } from './MapGenerator';
 import {
+  AlarmLevel,
   ContainerKind,
   EnemyKind,
   ExtractionPoint,
@@ -88,6 +89,9 @@ interface ActiveEnemy {
   patrolY: number;
   groanTimer: number;
   slowTimer: number;
+  blindTimer: number;
+  flashCooldown: number;
+  radarPingAlpha: number;
   burstLeft: number;
 }
 
@@ -109,7 +113,8 @@ interface Bullet {
 }
 
 interface ThrownObject {
-  kind: 'bolt' | 'grenade';
+  kind: 'bolt' | 'grenade' | 'flashbang';
+  fromEnemy?: boolean;
   x: number;
   y: number;
   vx: number;
@@ -196,6 +201,7 @@ export interface RaidHudState {
   healHpCount: number;
   antiradCount: number;
   grenadeCount: number;
+  flashbangCount: number;
   nearbyPrompt: string | null;
   extractName: string | null;
   extractProgress: number; // 0..1
@@ -218,6 +224,8 @@ export interface RaidHudState {
   shieldMax: number;
   terrainInfo: { icon: string; name: string; effect: string; color: string } | null;
   districtInfo: { icon: string; name: string; shortTag: string; color: string } | null;
+  activeAlarm: { level: AlarmLevel; label: string; timeLeft: number } | null;
+  radarJammed: boolean;
 }
 
 export class RaidEngine {
@@ -259,6 +267,16 @@ export class RaidEngine {
   private terrainHazardTimer = 0;
   private rubbleNoiseCooldown = 0;
   private lastShotTime = -10;
+  // Security Alarm, Flashbang Blind/Ghosting, and Circular Sweep Radar state
+  private activeAlarm: { level: AlarmLevel; label: string; timer: number } | null = null;
+  private flashBlindTimer = 0;
+  private flashBlindMax = 1;
+  private flashGhostTimer = 0;
+  private flashGhostMax = 1;
+  private flashGhostCanvas: HTMLCanvasElement | null = null;
+  private radarSweepAngle = 0;
+  private radarJamStrength = 0;
+  private radarJamSoundTimer = 0;
   private activeWeaponSlot: 'primary' | 'secondary' = 'primary';
   private fireCooldown = 0;
   private reloadTimer = 0;
@@ -392,6 +410,14 @@ export class RaidEngine {
     this.terrainHazardTimer = 0;
     this.rubbleNoiseCooldown = 0;
     this.lastShotTime = -10;
+    this.activeAlarm = null;
+    this.flashBlindTimer = 0;
+    this.flashBlindMax = 1;
+    this.flashGhostTimer = 0;
+    this.flashGhostMax = 1;
+    this.radarSweepAngle = 0;
+    this.radarJamStrength = 0;
+    this.radarJamSoundTimer = 0;
     this.activeWeaponSlot = this.save.loadout.primary ? 'primary' : 'secondary';
     this.fireCooldown = 0;
     this.reloadTimer = 0;
@@ -1020,10 +1046,15 @@ export class RaidEngine {
     }
   }
 
-  private spawnInitialEnemies(): void {
-    if (!this.map || !this.zone) return;
-    const isCnpp = this.zone.id === 'cnpp';
-    const isLab = this.zone.id === 'lab_x4';
+  private createEnemyInstance(
+    kind: EnemyKind,
+    x: number,
+    y: number,
+    patrolX = x,
+    patrolY = y
+  ): ActiveEnemy {
+    const isCnpp = this.zone?.id === 'cnpp';
+    const isLab = this.zone?.id === 'lab_x4';
     const spdMult = this.activeEvent?.id === 'ev_blood_moon' ? 1.1 : 1.0;
     const dmgMult = this.activeEvent?.id === 'ev_blood_moon' ? 1.15 : 1.0;
 
@@ -1038,37 +1069,125 @@ export class RaidEngine {
       boss_butcher: { hp: isLab ? 620 : 520, speed: 78, dmg: 34, range: 38 },
       boss_warlord: { hp: isCnpp ? 780 : 640, speed: 86, dmg: isCnpp ? 20 : 17, range: 325 }
     };
+    const st = statsTable[kind];
+    return {
+      id: this.nextEnemyId++,
+      kind,
+      x,
+      y,
+      vx: 0,
+      vy: 0,
+      angle: Math.random() * Math.PI * 2,
+      hp: st.hp,
+      maxHp: st.hp,
+      speed: Math.round(st.speed * spdMult),
+      damage: Math.round(st.dmg * dmgMult),
+      attackRange: st.range,
+      attackCooldown: 0.55 + Math.random() * 0.6,
+      aimWindupTimer: 0,
+      firingRevealTimer: 0,
+      muzzleTimer: 0,
+      hitFlash: 0,
+      walkPhase: Math.random() * Math.PI * 2,
+      alertTimer: 0,
+      targetX: patrolX,
+      targetY: patrolY,
+      patrolX,
+      patrolY,
+      groanTimer: 2 + Math.random() * 5,
+      slowTimer: 0,
+      blindTimer: 0,
+      flashCooldown: 7 + Math.random() * 9,
+      radarPingAlpha: 0,
+      burstLeft: 0
+    };
+  }
 
+  private spawnInitialEnemies(): void {
+    if (!this.map || !this.zone) return;
     for (const seed of this.map.enemySeeds) {
-      const st = statsTable[seed.kind];
-      this.enemies.push({
-        id: this.nextEnemyId++,
-        kind: seed.kind,
-        x: seed.x,
-        y: seed.y,
-        vx: 0,
-        vy: 0,
-        angle: Math.random() * Math.PI * 2,
-        hp: st.hp,
-        maxHp: st.hp,
-        speed: Math.round(st.speed * spdMult),
-        damage: Math.round(st.dmg * dmgMult),
-        attackRange: st.range,
-        attackCooldown: 0.55 + Math.random() * 0.6,
-        aimWindupTimer: 0,
-        firingRevealTimer: 0,
-        muzzleTimer: 0,
-        hitFlash: 0,
-        walkPhase: Math.random() * Math.PI * 2,
-        alertTimer: 0,
-        targetX: seed.x,
-        targetY: seed.y,
-        patrolX: seed.patrolCenterX,
-        patrolY: seed.patrolCenterY,
-        groanTimer: 2 + Math.random() * 5,
-        slowTimer: 0,
-        burstLeft: 0
-      });
+      this.enemies.push(
+        this.createEnemyInstance(seed.kind, seed.x, seed.y, seed.patrolCenterX, seed.patrolCenterY)
+      );
+    }
+  }
+
+  private triggerLootAlarm(level: AlarmLevel, sourceName: string): void {
+    if (!this.map || !this.zone) return;
+    this.sound.playAlarm(level);
+    this.camShake = Math.max(this.camShake, level === 'lockdown' ? 7 : 4);
+
+    const dur = level === 'lockdown' ? 12 : level === 'security' ? 8.5 : 5.0;
+    const bannerLabel =
+      level === 'lockdown'
+        ? `☢️ 三级绝密封锁警报 · 【${sourceName}】引来精英追兵与首领猎杀！`
+        : level === 'security'
+          ? `🚨 二级军区安防警铃 · 【${sourceName}】已招来武装增援小队！`
+          : `⚠️ 一级防盗蜂鸣 · 【${sourceName}】惊动了周边游荡敌人！`;
+
+    this.activeAlarm = { level, label: bannerLabel, timer: dur };
+    this.pushToast(bannerLabel);
+    this.spawnFloatingPopup(
+      this.px,
+      this.py - 32,
+      level === 'lockdown' ? '☢️ 触发封锁警报!' : level === 'security' ? '🚨 触发安防警铃!' : '⚠️ 触发防盗蜂鸣!',
+      level === 'lockdown' ? '#ff3850' : level === 'security' ? '#ff8b3d' : '#ffd24c'
+    );
+
+    // 1. Alert existing enemies within level radius
+    const alertRadius = level === 'lockdown' ? 1150 : level === 'security' ? 780 : 460;
+    this.alertEnemiesBySound(this.px, this.py, alertRadius);
+
+    // 2. Spawn Reinforcement Hunters on nearby walkable streets (340-520px away, outside immediate room)
+    if (level === 'security' || level === 'lockdown') {
+      const reinforceCount = level === 'lockdown' ? 4 : 2;
+      const S = this.map.width;
+      const ptx = Math.floor(this.px / TILE_SIZE);
+      const pty = Math.floor(this.py / TILE_SIZE);
+      for (let r = 0; r < reinforceCount; r++) {
+        let sx = -1;
+        let sy = -1;
+        for (let tries = 0; tries < 90; tries++) {
+          const ang = Math.random() * Math.PI * 2;
+          const distTiles = 9 + Math.floor(Math.random() * 6);
+          const tx = Math.max(4, Math.min(S - 5, Math.round(ptx + Math.cos(ang) * distTiles)));
+          const ty = Math.max(4, Math.min(S - 5, Math.round(pty + Math.sin(ang) * distTiles)));
+          if (this.map.roomIds[ty]?.[tx] !== -1) continue;
+          const t = this.map.tiles[ty]?.[tx];
+          if (!t || !isTileWalkable(t) || t === 'bridge') continue;
+          sx = (tx + 0.5) * TILE_SIZE;
+          sy = (ty + 0.5) * TILE_SIZE;
+          break;
+        }
+        if (sx > 0 && sy > 0) {
+          const rKind: EnemyKind =
+            level === 'lockdown'
+              ? r % 2 === 0
+                ? 'bandit'
+                : 'armored_zombie'
+              : r === 0
+                ? 'bandit'
+                : 'armored_zombie';
+          const hunter = this.createEnemyInstance(rKind, sx, sy, this.px, this.py);
+          hunter.alertTimer = 26;
+          hunter.targetX = this.px;
+          hunter.targetY = this.py;
+          hunter.radarPingAlpha = 1.0;
+          this.enemies.push(hunter);
+        }
+      }
+    }
+
+    // 3. Lockdown (Level 3): Alert the living Zone Boss to actively hunt the player's alarm coordinates!
+    if (level === 'lockdown') {
+      const boss = this.enemies.find((e) => e.kind === 'boss_butcher' || e.kind === 'boss_warlord');
+      if (boss) {
+        boss.alertTimer = 45;
+        boss.targetX = this.px;
+        boss.targetY = this.py;
+        boss.radarPingAlpha = 1.0;
+        this.pushToast('☠️ 极度危险：区域首领已截获绝密追踪信号，正在全速赶来！');
+      }
     }
   }
 
@@ -1141,6 +1260,52 @@ export class RaidEngine {
     if (this.hurtFlashTimer > 0) this.hurtFlashTimer -= dt;
     if (this.boltCooldown > 0) this.boltCooldown -= dt;
     if (this.camShake > 0) this.camShake = Math.max(0, this.camShake - dt * 18);
+    if (this.activeAlarm) {
+      this.activeAlarm.timer -= dt;
+      if (this.activeAlarm.timer <= 0) this.activeAlarm = null;
+    }
+    if (this.flashBlindTimer > 0) {
+      this.flashBlindTimer = Math.max(0, this.flashBlindTimer - dt);
+    } else if (this.flashGhostTimer > 0) {
+      // Double-vision ghosting decays AFTER the peak whiteout fades!
+      this.flashGhostTimer = Math.max(0, this.flashGhostTimer - dt);
+    }
+
+    // Rotate Phosphor Green Radar Sweep Beam & Compute Boss EMP Radar Jamming!
+    const prevSweep = this.radarSweepAngle;
+    this.radarSweepAngle = (this.radarSweepAngle + dt * 1.9) % (Math.PI * 2);
+    let maxJam = 0;
+    for (const e of this.enemies) {
+      const dToP = Math.hypot(e.x - this.px, e.y - this.py);
+      if (e.kind === 'boss_butcher' || e.kind === 'boss_warlord') {
+        const jamRange = e.alertTimer > 0 ? 680 : 520;
+        if (dToP < jamRange) {
+          maxJam = Math.max(maxJam, Math.min(1, 0.25 + (1 - dToP / jamRange) * 1.35));
+        }
+      }
+      // Update phosphor radar ping fade & trigger bright ping when green sweep line passes over enemy!
+      if (e.radarPingAlpha > 0) {
+        e.radarPingAlpha = Math.max(0, e.radarPingAlpha - dt * 0.36);
+      }
+      if (dToP < 48 * TILE_SIZE) {
+        const ang = (Math.atan2(e.y - this.py, e.x - this.px) + Math.PI * 2) % (Math.PI * 2);
+        const swept =
+          prevSweep <= this.radarSweepAngle
+            ? ang >= prevSweep && ang <= this.radarSweepAngle
+            : ang >= prevSweep || ang <= this.radarSweepAngle;
+        if (swept) {
+          e.radarPingAlpha = 1.0;
+        }
+      }
+    }
+    this.radarJamStrength += (maxJam - this.radarJamStrength) * Math.min(1, dt * 4);
+    if (this.radarJamStrength > 0.15) {
+      this.radarJamSoundTimer -= dt;
+      if (this.radarJamSoundTimer <= 0) {
+        this.sound.playRadarJamStatic();
+        this.radarJamSoundTimer = 0.9 + Math.random() * 0.9;
+      }
+    }
 
     if (inp.escapeJustPressed) {
       if (this.openContainer || this.bagOpen || this.bigMapOpen) {
@@ -1155,6 +1320,7 @@ export class RaidEngine {
     if (inp.healHpJustPressed) this.triggerDedicatedHealHp();
     if (inp.antiradJustPressed) this.triggerSmartAntirad();
     if (inp.grenadeJustPressed) this.throwFragGrenade();
+    if (inp.flashbangJustPressed) this.throwFlashbang();
     if (inp.boltJustPressed) this.throwStalkerBolt();
 
     // Update Magnifying-Glass Search Reveal when a Loot Container is open!
@@ -1188,6 +1354,14 @@ export class RaidEngine {
                 this.pushToast(`🔴 摸出绝密大红：【${def.cnName}】(估值 ₽${def.price.toLocaleString()})！快塞进安全箱！`);
               } else if (def.rarity === 'legendary') {
                 this.pushToast(`🟡 发现传说物资：【${def.cnName}】(₽${def.price.toLocaleString()})！`);
+              }
+              // Trigger Item Anti-Theft / Tracking Security Alarm when revealing sensitive loot!
+              if (def.alarmLevel && !targetStack.alarmTriggered) {
+                targetStack.alarmTriggered = true;
+                const chance = def.alarmLevel === 'minor' ? 0.65 : 1.0;
+                if (Math.random() < chance) {
+                  this.triggerLootAlarm(def.alarmLevel, def.cnName);
+                }
               }
             }
           }
@@ -1509,6 +1683,10 @@ export class RaidEngine {
         this.sound.playUiClick();
         if (wasFresh && cont.items.length > 0) {
           this.addPerkCharge(cont.kind === 'iron_safe' ? 18 : cont.kind === 'artifact_pod' ? 18 : 8);
+          // Iron safes have a 45% chance of tripping a built-in electronic tamper alarm on first crack!
+          if (cont.kind === 'iron_safe' && Math.random() < 0.45) {
+            this.triggerLootAlarm('security', '铁皮保险箱电子防盗锁');
+          }
         }
       }
     }
@@ -2096,6 +2274,31 @@ export class RaidEngine {
     this.pushToast('⚠️ 没有携带 F-1 破片手雷！');
   }
 
+  public throwFlashbang(): void {
+    for (const list of [this.save.pocketSlots, this.save.backpackItems]) {
+      const idx = list.findIndex((i) => i.itemId === 'flashbang');
+      if (idx !== -1) {
+        list[idx].count -= 1;
+        if (list[idx].count <= 0) list.splice(idx, 1);
+        this.sound.playUiClick();
+        this.pushToast('⚡ 投掷扎里亚-2 闪光弹！（可转身背对防闪）');
+        this.thrown.push({
+          kind: 'flashbang',
+          fromEnemy: false,
+          x: this.px + Math.cos(this.aimAngle) * 16,
+          y: this.py + Math.sin(this.aimAngle) * 16,
+          vx: Math.cos(this.aimAngle) * 305,
+          vy: Math.sin(this.aimAngle) * 305,
+          timer: 1.05,
+          maxTime: 1.05
+        });
+        return;
+      }
+    }
+    this.sound.playError();
+    this.pushToast('⚠️ 没有携带扎里亚-2 闪光弹（可在商人处购买或军火箱搜刮）！');
+  }
+
   private moveEntityWithSlide(
     cx: number,
     cy: number,
@@ -2633,6 +2836,70 @@ export class RaidEngine {
           );
         }
         this.thrown.splice(i, 1);
+      } else if (obj.kind === 'flashbang' && obj.timer <= 0) {
+        // Zarya-2 Flashbang detonation!
+        this.spawnBurst(obj.x, obj.y, '#ffffff', 34);
+        this.spawnBurst(obj.x, obj.y, '#fff5a8', 22);
+        this.alertEnemiesBySound(obj.x, obj.y, 440);
+
+        // 1. Stun & blind enemies within 255px with line of sight!
+        let blindedCount = 0;
+        for (const e of this.enemies) {
+          const d = Math.hypot(e.x - obj.x, e.y - obj.y);
+          if (d < 255 && this.hasLineOfSight(obj.x, obj.y, e.x, e.y)) {
+            const isBoss = e.kind === 'boss_butcher' || e.kind === 'boss_warlord';
+            e.blindTimer = Math.max(e.blindTimer, isBoss ? 2.1 : 3.3);
+            e.aimWindupTimer = 0;
+            e.burstLeft = 0;
+            blindedCount++;
+            this.spawnFloatingPopup(e.x, e.y - 22, '💫 致盲眩晕!', '#fff6a6');
+          }
+        }
+        if (!obj.fromEnemy && blindedCount > 0) {
+          this.pushToast(`⚡ 闪光弹成功致盲 ${blindedCount} 名敌人！`);
+        }
+
+        // 2. Check Player FOV & Line-of-Sight: Direct view causes full Blind -> Double-Vision Ghosting!
+        const pd = Math.hypot(this.px - obj.x, this.py - obj.y);
+        let blindIntensity = 0;
+        if (pd < 370 && this.hasLineOfSight(this.px, this.py, obj.x, obj.y)) {
+          const angToFlash = Math.atan2(obj.y - this.py, obj.x - this.px);
+          const angDiff = Math.abs(this.normalizeAngle(angToFlash - this.aimAngle));
+          const distFactor = Math.max(0.28, 1 - pd / 390);
+
+          if (angDiff <= 1.32) {
+            // Directly inside player's forward vision cone!
+            blindIntensity = distFactor;
+            const blindSec = 1.45 + blindIntensity * 1.05;
+            const ghostSec = 3.2 + blindIntensity * 1.5;
+            this.flashBlindTimer = Math.max(this.flashBlindTimer, blindSec);
+            this.flashBlindMax = Math.max(this.flashBlindMax, this.flashBlindTimer);
+            this.flashGhostTimer = Math.max(this.flashGhostTimer, ghostSec);
+            this.flashGhostMax = Math.max(this.flashGhostMax, this.flashGhostTimer);
+            this.camShake = Math.max(this.camShake, 10);
+            this.pushToast('⚡ 正面吃满闪光弹！视线致盲并产生重影！');
+          } else if (angDiff <= 1.85) {
+            // Peripheral glare
+            blindIntensity = distFactor * 0.48;
+            const blindSec = 0.55 + blindIntensity * 0.55;
+            const ghostSec = 1.8 + blindIntensity * 1.0;
+            this.flashBlindTimer = Math.max(this.flashBlindTimer, blindSec);
+            this.flashBlindMax = Math.max(this.flashBlindMax, this.flashBlindTimer);
+            this.flashGhostTimer = Math.max(this.flashGhostTimer, ghostSec);
+            this.flashGhostMax = Math.max(this.flashGhostMax, this.flashGhostTimer);
+            this.camShake = Math.max(this.camShake, 5);
+            this.pushToast('⚡ 视野边缘受闪光弹波及，出现短暂重影！');
+          } else {
+            // Turned away (>106°): tactical anti-flash dodge!
+            blindIntensity = 0.1;
+            this.flashBlindTimer = Math.max(this.flashBlindTimer, 0.18);
+            this.flashBlindMax = Math.max(this.flashBlindMax, 0.3);
+            this.spawnFloatingPopup(this.px, this.py - 26, '🕶️ 成功背闪!', '#8cf5ff');
+          }
+        }
+
+        this.sound.playFlashbangDetonate(blindIntensity);
+        this.thrown.splice(i, 1);
       }
     }
   }
@@ -2923,6 +3190,21 @@ export class RaidEngine {
       if (e.attackCooldown > 0) e.attackCooldown -= dt;
       if (e.alertTimer > 0) e.alertTimer -= dt;
       if (e.slowTimer > 0) e.slowTimer = Math.max(0, e.slowTimer - dt);
+      if (e.blindTimer > 0) e.blindTimer = Math.max(0, e.blindTimer - dt);
+      if (e.flashCooldown > 0) e.flashCooldown -= dt;
+
+      // Flashed / blinded enemy stumbles blindly and cannot aim or attack!
+      if (e.blindTimer > 0) {
+        e.aimWindupTimer = 0;
+        e.burstLeft = 0;
+        e.angle += Math.sin(this.elapsed * 9 + e.id) * 2.4 * dt;
+        const step = e.speed * 0.3 * dt;
+        const res = this.moveEntityWithSlide(e.x, e.y, Math.cos(e.angle) * step, Math.sin(e.angle) * step, 11, false);
+        e.x = res.x;
+        e.y = res.y;
+        e.walkPhase += dt * 4;
+        continue;
+      }
 
       const distToPlayer = Math.hypot(this.px - e.x, e.y - this.py);
       // 60FPS mega-map optimization: sleep distant unalerted enemies (>1150px away) until player approaches!
@@ -3065,9 +3347,39 @@ export class RaidEngine {
             }
           }
         } else if (d < e.attackRange && e.attackCooldown <= 0) {
-          e.aimWindupTimer = e.kind === 'boss_warlord' ? 0.48 : 0.42;
-          e.firingRevealTimer = 0.9;
-          this.addSoundBlip(e.x, e.y, '#ffae38');
+          // Tactical Enemy Flashbang toss (Warlord Boss & Mid/High-tier Bandits give 1.1s telegraphed warning!)
+          const canThrowFlash =
+            e.flashCooldown <= 0 &&
+            d > 125 &&
+            d < 290 &&
+            (e.kind === 'boss_warlord' ||
+              (e.kind === 'bandit' &&
+                this.zone &&
+                this.zone.id !== 'cordon' &&
+                this.zone.id !== 'swamp' &&
+                Math.random() < 0.14));
+          if (canThrowFlash) {
+            e.flashCooldown = e.kind === 'boss_warlord' ? 12.5 : 18.0;
+            e.attackCooldown = 1.25;
+            const throwAng = Math.atan2(this.py - e.y, this.px - e.x) + (Math.random() - 0.5) * 0.16;
+            const throwSpd = Math.min(310, Math.max(180, d * 1.15));
+            this.thrown.push({
+              kind: 'flashbang',
+              fromEnemy: true,
+              x: e.x + Math.cos(throwAng) * 16,
+              y: e.y + Math.sin(throwAng) * 16,
+              vx: Math.cos(throwAng) * throwSpd,
+              vy: Math.sin(throwAng) * throwSpd,
+              timer: 1.1,
+              maxTime: 1.1
+            });
+            this.spawnFloatingPopup(e.x, e.y - 24, '⚡ 敌方投掷闪光弹!', '#fff275');
+            this.pushToast('⚠️ 敌人扔出闪光弹！快转身背对或躲入掩体防闪！');
+          } else {
+            e.aimWindupTimer = e.kind === 'boss_warlord' ? 0.48 : 0.42;
+            e.firingRevealTimer = 0.9;
+            this.addSoundBlip(e.x, e.y, '#ffae38');
+          }
         }
       } else {
         e.aimWindupTimer = 0;
@@ -3443,6 +3755,9 @@ export class RaidEngine {
     const grenadeCount = [...this.save.pocketSlots, ...this.save.backpackItems]
       .filter((i) => i.itemId === 'frag_grenade')
       .reduce((s, i) => s + i.count, 0);
+    const flashbangCount = [...this.save.pocketSlots, ...this.save.backpackItems]
+      .filter((i) => i.itemId === 'flashbang')
+      .reduce((s, i) => s + i.count, 0);
 
     let nearestExt: RaidHudState['nearestExtractInfo'] = null;
     if (this.map) {
@@ -3496,6 +3811,7 @@ export class RaidEngine {
       healHpCount,
       antiradCount,
       grenadeCount,
+      flashbangCount,
       nearbyPrompt: nearby ? nearby.label : null,
       extractName: this.activeExtract ? this.activeExtract.nameCn : null,
       extractProgress: this.activeExtract ? Math.min(1, this.extractTimer / this.EXTRACT_HOLD_SEC) : 0,
@@ -3531,7 +3847,15 @@ export class RaidEngine {
           Math.floor(this.py / TILE_SIZE)
         );
         return d ? { icon: d.icon, name: d.nameCn, shortTag: d.shortTag, color: d.accentColor } : null;
-      })()
+      })(),
+      activeAlarm: this.activeAlarm
+        ? {
+            level: this.activeAlarm.level,
+            label: this.activeAlarm.label,
+            timeLeft: Math.ceil(this.activeAlarm.timer)
+          }
+        : null,
+      radarJammed: this.radarJamStrength > 0.12
     });
   }
 
@@ -3672,6 +3996,15 @@ export class RaidEngine {
           e.slowTimer > 0
         );
 
+        if (e.blindTimer > 0) {
+          ctx.save();
+          ctx.font = 'bold 11px "Segoe UI", "PingFang SC", sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillStyle = '#fff59c';
+          ctx.fillText('💫 致盲', Math.round(e.x), Math.round(e.y - 20));
+          ctx.restore();
+        }
+
         // T-12W Thermal Imaging Scope Overlay: glowing FLIR heat-signature target brackets!
         if (activeEff?.hasThermal) {
           const br = e.kind === 'boss_butcher' || e.kind === 'boss_warlord' ? 22 : 15;
@@ -3708,13 +4041,35 @@ export class RaidEngine {
       this.drawTacticalLaserBeam(ctx, activeEff.rangePx);
     }
 
-    // 7. Thrown Bolts & F-1 Grenades + Player Tracer Bullets
+    // 7. Thrown Bolts, F-1 Grenades & Zarya-2 Flashbangs + Player Tracer Bullets
     for (const t of this.thrown) {
-      ctx.fillStyle = t.kind === 'grenade' ? '#4f6b3a' : '#cfd8dc';
-      ctx.fillRect(Math.round(t.x - 3), Math.round(t.y - 3), 6, 6);
-      if (t.kind === 'grenade' && Math.floor(t.timer * 10) % 2 === 0) {
-        ctx.fillStyle = '#ff3b47';
-        ctx.fillRect(Math.round(t.x - 1), Math.round(t.y - 5), 3, 3);
+      if (t.kind === 'flashbang') {
+        // High-visibility pulsing warning ring so player can react & turn away in time!
+        const pulse = 0.5 + 0.5 * Math.sin(this.elapsed * 26);
+        ctx.save();
+        ctx.strokeStyle = t.fromEnemy
+          ? `rgba(255, 232, 92, ${0.55 + pulse * 0.4})`
+          : `rgba(180, 245, 255, ${0.5 + pulse * 0.35})`;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(t.x, t.y, 12 + pulse * 8, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = '#e8f4ff';
+        ctx.fillRect(Math.round(t.x - 3), Math.round(t.y - 4), 6, 8);
+        ctx.fillStyle = '#ffe852';
+        ctx.fillRect(Math.round(t.x - 2), Math.round(t.y - 2), 4, 3);
+        ctx.font = 'bold 10px "Segoe UI", "PingFang SC", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#fff380';
+        ctx.fillText(t.fromEnemy ? '⚡背对!' : '⚡闪光', Math.round(t.x), Math.round(t.y - 12));
+        ctx.restore();
+      } else {
+        ctx.fillStyle = t.kind === 'grenade' ? '#4f6b3a' : '#cfd8dc';
+        ctx.fillRect(Math.round(t.x - 3), Math.round(t.y - 3), 6, 6);
+        if (t.kind === 'grenade' && Math.floor(t.timer * 10) % 2 === 0) {
+          ctx.fillStyle = '#ff3b47';
+          ctx.fillRect(Math.round(t.x - 1), Math.round(t.y - 5), 3, 3);
+        }
       }
     }
 
@@ -3960,7 +4315,28 @@ export class RaidEngine {
 
     ctx.restore();
 
-    // 14. Top-Right PDA Tactical Minimap (always crisp & clickable to expand!)
+    // 13.5 Flashbang Double-Vision Afterimage Ghosting + Peak Whiteout Blind Overlay!
+    if (this.flashGhostTimer > 0 || this.flashBlindTimer > 0) {
+      this.renderFlashbangPostFx(ctx, W, H);
+    }
+
+    // 13.8 Security Alarm Perimeter Red/Amber Strobe Pulse!
+    if (this.activeAlarm) {
+      const pulse = 0.5 + 0.5 * Math.sin(this.elapsed * (this.activeAlarm.level === 'lockdown' ? 12 : 8));
+      const rgb =
+        this.activeAlarm.level === 'lockdown'
+          ? '255, 28, 48'
+          : this.activeAlarm.level === 'security'
+            ? '255, 118, 36'
+            : '255, 206, 64';
+      const grad = ctx.createRadialGradient(W * 0.5, H * 0.5, W * 0.28, W * 0.5, H * 0.5, W * 0.68);
+      grad.addColorStop(0, 'rgba(0,0,0,0)');
+      grad.addColorStop(1, `rgba(${rgb}, ${0.14 + pulse * 0.22})`);
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, W, H);
+    }
+
+    // 14. Top-Right Circular Phosphor-Green Sweep Tactical Radar (with Boss EMP Jamming!)
     this.renderMinimap(ctx, W);
 
     // 15. PC Tactical Crosshair (when not on touch or modal)
@@ -4288,99 +4664,337 @@ export class RaidEngine {
     this.minimapTerrainCanvas = c;
   }
 
-  private renderMinimap(ctx: CanvasRenderingContext2D, screenW: number): void {
-    if (!this.map || !this.minimapTerrainCanvas) return;
-    const size = screenW < 640 ? 104 : 136;
-    const mx = screenW - size - 12;
-    const my = 54;
-    const S = this.map.width;
+  private renderFlashbangPostFx(ctx: CanvasRenderingContext2D, W: number, H: number): void {
+    // Stage 2: Realistic Double-Vision / Triple-Ghosting Afterimage while recovering from flash!
+    if (this.flashGhostTimer > 0) {
+      if (!this.flashGhostCanvas || this.flashGhostCanvas.width !== W || this.flashGhostCanvas.height !== H) {
+        this.flashGhostCanvas = document.createElement('canvas');
+        this.flashGhostCanvas.width = W;
+        this.flashGhostCanvas.height = H;
+      }
+      const gCtx = this.flashGhostCanvas.getContext('2d');
+      if (gCtx) {
+        gCtx.clearRect(0, 0, W, H);
+        gCtx.drawImage(this.canvas, 0, 0);
 
-    // Local zoomed tactical radar viewport (96×96 tiles around player on huge 184~312 maps, full map if <=96!)
-    const viewTiles = Math.min(S, 96);
+        const ratio = Math.min(1, this.flashGhostTimer / Math.max(0.1, this.flashGhostMax));
+        const swayX = Math.sin(this.elapsed * 4.5) * 18 * ratio;
+        const swayY = Math.cos(this.elapsed * 3.4) * 11 * ratio;
+        const splitX = (14 + Math.sin(this.elapsed * 7.2) * 5) * ratio;
+        const splitY = (7 + Math.cos(this.elapsed * 5.8) * 4) * ratio;
+
+        ctx.save();
+        ctx.globalAlpha = 0.42 * ratio;
+        ctx.drawImage(this.flashGhostCanvas, swayX + splitX, swayY + splitY);
+        ctx.globalAlpha = 0.34 * ratio;
+        ctx.drawImage(this.flashGhostCanvas, -swayX * 0.8 - splitX * 0.9, -swayY * 0.7 - splitY * 0.8);
+        // Subtle luminous retinal burn bloom
+        ctx.globalAlpha = 0.16 * ratio;
+        ctx.fillStyle = '#f5fff8';
+        ctx.fillRect(0, 0, W, H);
+        ctx.restore();
+      }
+    }
+
+    // Stage 1: Intense Whiteout Blinding Flash (fades smoothly into Stage 2 double-vision!)
+    if (this.flashBlindTimer > 0) {
+      const r = Math.min(1, this.flashBlindTimer / Math.max(0.1, this.flashBlindMax));
+      const alpha = r > 0.45 ? 0.96 : (r / 0.45) * 0.96;
+      ctx.save();
+      ctx.fillStyle = `rgba(255, 255, 248, ${alpha})`;
+      ctx.fillRect(0, 0, W, H);
+      ctx.restore();
+    }
+  }
+
+  private renderMinimap(ctx: CanvasRenderingContext2D, screenW: number): void {
+    if (!this.map) return;
+    const radius = screenW < 640 ? 54 : 72;
+    const cx = screenW - radius - 14;
+    const cy = 54 + radius;
+    const S = this.map.width;
+    const viewRadiusTiles = Math.min(S * 0.5, 44); // ~1760px tactical radar range!
+    const scale = radius / viewRadiusTiles;
     const ptx = this.px / TILE_SIZE;
     const pty = this.py / TILE_SIZE;
-    const srcX = Math.max(0, Math.min(S - viewTiles, ptx - viewTiles * 0.5));
-    const srcY = Math.max(0, Math.min(S - viewTiles, pty - viewTiles * 0.5));
-    const scale = size / viewTiles;
+    const jam = this.radarJamStrength;
 
     ctx.save();
-    ctx.fillStyle = 'rgba(10, 16, 13, 0.9)';
-    ctx.strokeStyle = '#4c6652';
-    ctx.lineWidth = 2;
-    ctx.fillRect(mx, my, size, size);
 
-    // Single blazing-fast cached terrain blit (<0.1ms even on 312×312!)
-    ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(this.minimapTerrainCanvas, srcX, srcY, viewTiles, viewTiles, mx, my, size, size);
-    ctx.strokeRect(mx, my, size, size);
+    // 1. Circular Phosphor Radar Housing & Clip
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    ctx.fillStyle = jam > 0.2 ? 'rgba(18, 10, 12, 0.94)' : 'rgba(4, 18, 10, 0.93)';
+    ctx.fill();
+    ctx.clip();
 
-    // Extraction markers (clamped to radar edge if outside local 96-tile window so direction is ALWAYS visible!)
-    for (const ext of this.map.extractions) {
-      const rawX = mx + (ext.x / TILE_SIZE - srcX) * scale;
-      const rawY = my + (ext.y / TILE_SIZE - srcY) * scale;
-      const clampedX = Math.max(mx + 4, Math.min(mx + size - 4, rawX));
-      const clampedY = Math.max(my + 4, Math.min(my + size - 4, rawY));
-      const isEdge = rawX !== clampedX || rawY !== clampedY;
-      ctx.fillStyle = ext.costRubles > 0 ? '#ffd24c' : '#4dff88';
+    // Subtle radial phosphor glow inside radar screen
+    const bgGrad = ctx.createRadialGradient(cx, cy, 4, cx, cy, radius);
+    bgGrad.addColorStop(0, jam > 0.25 ? 'rgba(72, 24, 28, 0.36)' : 'rgba(20, 96, 48, 0.32)');
+    bgGrad.addColorStop(1, 'rgba(2, 10, 5, 0.08)');
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(cx - radius, cy - radius, radius * 2, radius * 2);
+
+    // 2. Subtle Green-Tinted Terrain Underlay (centered strictly on player!)
+    if (this.minimapTerrainCanvas) {
+      ctx.save();
+      ctx.globalAlpha = 0.34;
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(
+        this.minimapTerrainCanvas,
+        cx - ptx * scale,
+        cy - pty * scale,
+        S * scale,
+        S * scale
+      );
+      // Phosphor emerald color wash over terrain
+      ctx.globalAlpha = 0.42;
+      ctx.fillStyle = '#062612';
+      ctx.fillRect(cx - radius, cy - radius, radius * 2, radius * 2);
+      ctx.restore();
+    }
+
+    // 3. Crisp Tactical Building Silhouettes (regular buildings in radar green, High-Value vaults in pale amber!)
+    for (const r of this.map.rooms) {
+      const rx = cx + (r.x - ptx) * scale;
+      const ry = cy + (r.y - pty) * scale;
+      const rw = Math.max(3, r.w * scale);
+      const rh = Math.max(3, r.h * scale);
+      if (rx + rw < cx - radius || rx > cx + radius || ry + rh < cy - radius || ry > cy + radius) continue;
+      ctx.fillStyle = r.highValue ? 'rgba(120, 105, 36, 0.48)' : 'rgba(30, 118, 62, 0.45)';
+      ctx.fillRect(rx, ry, rw, rh);
+      ctx.strokeStyle = r.highValue ? 'rgba(255, 214, 86, 0.85)' : 'rgba(76, 232, 128, 0.65)';
+      ctx.lineWidth = r.highValue ? 1.2 : 0.9;
+      ctx.strokeRect(rx, ry, rw, rh);
+    }
+
+    // 4. Concentric Range Rings & Crosshair Gridlines
+    ctx.strokeStyle = 'rgba(72, 245, 132, 0.22)';
+    ctx.lineWidth = 1;
+    for (const frac of [0.33, 0.66, 0.98]) {
       ctx.beginPath();
-      ctx.arc(clampedX, clampedY, isEdge ? 3.2 : 4.2, 0, Math.PI * 2);
+      ctx.arc(cx, cy, radius * frac, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.beginPath();
+    ctx.moveTo(cx - radius, cy);
+    ctx.lineTo(cx + radius, cy);
+    ctx.moveTo(cx, cy - radius);
+    ctx.lineTo(cx, cy + radius);
+    ctx.stroke();
+
+    // 5. Rotating Phosphor-Green Radar Sweep Sector & Leading Beam!
+    const sweepAng = this.radarSweepAngle + (jam > 0.2 ? (Math.random() - 0.5) * jam * 0.45 : 0);
+    const trailArc = 0.95; // ~55° glowing green afterglow cone
+    const trailSteps = 10;
+    for (let s = 0; s < trailSteps; s++) {
+      const a0 = sweepAng - ((s + 1) / trailSteps) * trailArc;
+      const a1 = sweepAng - (s / trailSteps) * trailArc;
+      const alpha = ((trailSteps - s) / trailSteps) * 0.26;
+      ctx.fillStyle = `rgba(68, 255, 136, ${alpha})`;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.arc(cx, cy, radius, a0, a1);
+      ctx.closePath();
       ctx.fill();
-      if (isEdge) {
-        ctx.strokeStyle = '#0a100d';
-        ctx.lineWidth = 1;
-        ctx.stroke();
-      }
     }
+    ctx.strokeStyle = 'rgba(148, 255, 186, 0.92)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx + Math.cos(sweepAng) * radius, cy + Math.sin(sweepAng) * radius);
+    ctx.stroke();
 
-    // Roaming Anomalies inside local radar window
+    // 6. Anomalies inside Radar Sweep Range (cyan pulse rings)
     for (const a of this.map.anomalies) {
-      const atx = a.x / TILE_SIZE;
-      const aty = a.y / TILE_SIZE;
-      if (atx < srcX || atx > srcX + viewTiles || aty < srcY || aty > srcY + viewTiles) continue;
-      const seen =
-        Math.hypot(a.x - this.px, a.y - this.py) < 520 ||
-        this.exploredTiles[Math.floor(aty) * S + Math.floor(atx)] === 1;
-      if (seen) {
-        ctx.strokeStyle = a.kind === 'acid' ? '#c6ff47' : a.kind === 'vortex' ? '#e09eff' : '#5cf2ff';
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.arc(mx + (atx - srcX) * scale, my + (aty - srcY) * scale, 3.2, 0, Math.PI * 2);
-        ctx.stroke();
-      }
+      const dx = (a.x / TILE_SIZE - ptx) * scale;
+      const dy = (a.y / TILE_SIZE - pty) * scale;
+      if (dx * dx + dy * dy > (radius - 3) * (radius - 3)) continue;
+      ctx.strokeStyle = a.kind === 'acid' ? '#c6ff47' : a.kind === 'vortex' ? '#e09eff' : '#5cf2ff';
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.arc(cx + dx, cy + dy, 3.1, 0, Math.PI * 2);
+      ctx.stroke();
     }
 
-    // Scanner Lv.4 shows unopened Iron Safes inside local radar window!
+    // 7. Scanner Lv.4 Iron Safes (gold squares)
     if (this.save.hideout.scannerLv >= 4) {
       for (const c of this.map.containers) {
         if (c.kind === 'iron_safe' && c.items.length > 0) {
-          const ctxT = c.x / TILE_SIZE;
-          const ctyT = c.y / TILE_SIZE;
-          if (ctxT < srcX || ctxT > srcX + viewTiles || ctyT < srcY || ctyT > srcY + viewTiles) continue;
-          ctx.fillStyle = '#ff5c66';
-          ctx.fillRect(mx + (ctxT - srcX) * scale - 2, my + (ctyT - srcY) * scale - 2, 4, 4);
+          const dx = (c.x / TILE_SIZE - ptx) * scale;
+          const dy = (c.y / TILE_SIZE - pty) * scale;
+          if (dx * dx + dy * dy > (radius - 4) * (radius - 4)) continue;
+          ctx.fillStyle = '#ffd24c';
+          ctx.fillRect(cx + dx - 2.5, cy + dy - 2.5, 5, 5);
         }
       }
     }
 
-    // Player dot & aim direction tick
-    const pmx = mx + (ptx - srcX) * scale;
-    const pmy = my + (pty - srcY) * scale;
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.moveTo(pmx, pmy);
-    ctx.lineTo(pmx + Math.cos(this.aimAngle) * 8, pmy + Math.sin(this.aimAngle) * 8);
-    ctx.stroke();
+    // 8. Enemies Presented by Distinct Tactical Radar Symbols (revealed by sweep glow / proximity / gunfire!)
+    if (jam < 0.88) {
+      for (const e of this.enemies) {
+        const dx = (e.x / TILE_SIZE - ptx) * scale;
+        const dy = (e.y / TILE_SIZE - pty) * scale;
+        const dPx = Math.hypot(dx, dy);
+        if (dPx > radius - 4) continue;
+        const worldDist = Math.hypot(e.x - this.px, e.y - this.py);
+        const closeGlow = worldDist < 260 || e.firingRevealTimer > 0 ? 0.85 : 0;
+        const visAlpha = Math.max(e.radarPingAlpha, closeGlow) * (1 - jam * 0.45);
+        if (visAlpha <= 0.06) continue;
 
-    ctx.fillStyle = '#3bf0ff';
+        const ex = cx + dx + (jam > 0.2 ? (Math.random() - 0.5) * jam * 4 : 0);
+        const ey = cy + dy + (jam > 0.2 ? (Math.random() - 0.5) * jam * 4 : 0);
+        ctx.save();
+        ctx.globalAlpha = Math.min(1, visAlpha);
+
+        if (e.kind === 'boss_butcher' || e.kind === 'boss_warlord') {
+          // Boss: Pulsing Magenta-Red Diamond + Threat Ring!
+          const pulse = 0.5 + 0.5 * Math.sin(this.elapsed * 8);
+          ctx.strokeStyle = '#ff3878';
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.arc(ex, ey, 5.5 + pulse * 3, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.fillStyle = '#ff2e63';
+          ctx.beginPath();
+          ctx.moveTo(ex, ey - 5);
+          ctx.lineTo(ex + 5, ey);
+          ctx.lineTo(ex, ey + 5);
+          ctx.lineTo(ex - 5, ey);
+          ctx.closePath();
+          ctx.fill();
+        } else if (e.kind === 'bandit') {
+          // Armed Bandit: Sharp Amber Triangle ▲
+          ctx.fillStyle = '#ffd24c';
+          ctx.beginPath();
+          ctx.moveTo(ex, ey - 4);
+          ctx.lineTo(ex + 3.6, ey + 3);
+          ctx.lineTo(ex - 3.6, ey + 3);
+          ctx.closePath();
+          ctx.fill();
+        } else if (e.kind === 'armored_zombie') {
+          // Armored Zombie: Double-Ring Crimson Dot ◎
+          ctx.strokeStyle = '#ff4252';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.arc(ex, ey, 3.6, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.fillStyle = '#ff4252';
+          ctx.beginPath();
+          ctx.arc(ex, ey, 1.8, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (e.kind === 'fast_hound') {
+          // Mutant Hound: Small Fast Orange Dot •
+          ctx.fillStyle = '#ff9c3b';
+          ctx.beginPath();
+          ctx.arc(ex, ey, 2.0, 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          // Regular Zombie: Red Dot ●
+          ctx.fillStyle = '#ff5260';
+          ctx.beginPath();
+          ctx.arc(ex, ey, 2.4, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+    }
+
+    // 9. Extractions (clamped cleanly along circular bezel rim if out of radar range!)
+    for (const ext of this.map.extractions) {
+      const dx = (ext.x / TILE_SIZE - ptx) * scale;
+      const dy = (ext.y / TILE_SIZE - pty) * scale;
+      const dist = Math.hypot(dx, dy);
+      const maxR = radius - 5;
+      const isEdge = dist > maxR;
+      const ex = isEdge ? cx + (dx / dist) * maxR : cx + dx;
+      const ey = isEdge ? cy + (dy / dist) * maxR : cy + dy;
+      ctx.fillStyle = ext.costRubles > 0 ? '#ffd24c' : '#4dff88';
+      ctx.beginPath();
+      ctx.arc(ex, ey, isEdge ? 3.2 : 4.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#04120a';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+
+    // 10. Boss EMP Radar Jamming Distortion (static snow, glitch scanlines, phantom blips!)
+    if (jam > 0.08) {
+      const noiseCount = Math.floor(jam * 95);
+      for (let n = 0; n < noiseCount; n++) {
+        const ang = Math.random() * Math.PI * 2;
+        const rr = Math.sqrt(Math.random()) * radius;
+        ctx.fillStyle =
+          Math.random() < 0.45
+            ? `rgba(120, 255, 165, ${0.35 + jam * 0.5})`
+            : Math.random() < 0.5
+              ? `rgba(255, 70, 96, ${0.4 + jam * 0.5})`
+              : `rgba(235, 255, 240, ${0.3 + jam * 0.4})`;
+        ctx.fillRect(cx + Math.cos(ang) * rr, cy + Math.sin(ang) * rr, 2 + Math.random() * 4, 1.5);
+      }
+      // Horizontal glitch tear bars
+      const bars = Math.ceil(jam * 5);
+      for (let b = 0; b < bars; b++) {
+        const by = cy - radius + Math.random() * radius * 2;
+        ctx.fillStyle = `rgba(92, 255, 148, ${0.14 + jam * 0.25})`;
+        ctx.fillRect(cx - radius, by, radius * 2, 2 + Math.random() * 3);
+      }
+      // Occasional fake phantom red blip to simulate signal spoofing!
+      if (Math.random() < jam * 0.65) {
+        const fang = Math.random() * Math.PI * 2;
+        const fr = (0.25 + Math.random() * 0.65) * radius;
+        ctx.fillStyle = 'rgba(255, 58, 92, 0.72)';
+        ctx.beginPath();
+        ctx.arc(cx + Math.cos(fang) * fr, cy + Math.sin(fang) * fr, 3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // 11. Center Player Beacon & Aim FOV Wedge
+    ctx.fillStyle = 'rgba(92, 242, 255, 0.18)';
     ctx.beginPath();
-    ctx.arc(pmx, pmy, 3.2, 0, Math.PI * 2);
+    ctx.moveTo(cx, cy);
+    ctx.arc(cx, cy, 20, this.aimAngle - 0.65, this.aimAngle + 0.65);
+    ctx.closePath();
     ctx.fill();
 
-    ctx.fillStyle = '#9bb5a0';
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx + Math.cos(this.aimAngle) * 9, cy + Math.sin(this.aimAngle) * 9);
+    ctx.stroke();
+
+    ctx.fillStyle = '#5cf2ff';
+    ctx.beginPath();
+    ctx.arc(cx, cy, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+
+    // 12. Crisp Outer Circular Radar Bezel Ring & Status Label
+    ctx.save();
+    ctx.strokeStyle = jam > 0.2 ? '#ff4d63' : '#45e680';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(18, 48, 28, 0.85)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius + 2.5, 0, Math.PI * 2);
+    ctx.stroke();
+
     ctx.font = 'bold 10px monospace';
-    ctx.textAlign = 'left';
-    ctx.fillText(`КПК · 雷达 ${S}×${S} [M]`, mx + 2, my + size + 12);
+    ctx.textAlign = 'center';
+    if (jam > 0.15) {
+      ctx.fillStyle = Math.floor(this.elapsed * 8) % 2 === 0 ? '#ff4d63' : '#ffd24c';
+      ctx.fillText('⚡ SIGNAL JAMMED · 首领干扰', cx, cy + radius + 14);
+    } else {
+      ctx.fillStyle = '#7ef2a6';
+      ctx.fillText(`КПК 雷达 ${S}×${S} [M]`, cx, cy + radius + 14);
+    }
     ctx.restore();
   }
 

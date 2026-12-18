@@ -102,7 +102,8 @@ export function createDefaultSave(): PlayerSave {
     pocketSlots: [
       createItemStack('ai2_medkit', 1),
       createItemStack('bandage', 2),
-      createItemStack('antirad_vodka', 1)
+      createItemStack('antirad_vodka', 1),
+      createItemStack('flashbang', 1)
     ],
     backpackItems: [
       createItemStack('ammo_12g', 16),
