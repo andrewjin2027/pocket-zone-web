@@ -1773,7 +1773,10 @@ export class RaidEngine {
   public snapTouchAimToNearestEnemy(): void {
     let bestAngle = this.aimAngle;
     let bestDist = 420;
+    const wStack = this.getActiveWeaponStack();
+    const hasThermal = Boolean(wStack ? computeWeaponStats(wStack)?.hasThermal : false);
     for (const e of this.enemies) {
+      if (this.isEnemyHiddenInGrassFromPlayer(e, hasThermal)) continue;
       const d = Math.hypot(e.x - this.px, e.y - this.py);
       if (d < bestDist && this.hasLineOfSight(this.px, this.py, e.x, e.y)) {
         bestDist = d;
@@ -1783,6 +1786,18 @@ export class RaidEngine {
     this.aimAngle = bestAngle;
     this.input.touchAimAngle = bestAngle;
     this.input.touchAimActive = true;
+  }
+
+  private isEnemyHiddenInGrassFromPlayer(e: ActiveEnemy, hasThermal: boolean): boolean {
+    if (!this.map) return false;
+    const eTile = this.map.tiles[Math.floor(e.y / TILE_SIZE)]?.[Math.floor(e.x / TILE_SIZE)];
+    if (eTile !== 'tall_grass') return false;
+    // Mutual visibility when BOTH player and enemy are inside tall grass!
+    if (this.currentFootTile === 'tall_grass') return false;
+    // Thermal scope sees heat through bushes; firing gunfire or face-to-face bump (<52px) also reveals!
+    if (hasThermal || e.firingRevealTimer > 0) return false;
+    if (Math.hypot(e.x - this.px, e.y - this.py) < 52) return false;
+    return true;
   }
 
   private getActiveWeaponStack(): ItemStack | null {
@@ -3397,12 +3412,16 @@ export class RaidEngine {
       const angFromPlayer = Math.abs(
         this.normalizeAngle(Math.atan2(e.y - this.py, e.x - this.px) - this.aimAngle)
       );
-      // Tall-grass stealth concealment (-42% enemy sight distance while player hasn't fired recently!)
-      const playerConcealed =
-        this.currentFootTile === 'tall_grass' && this.elapsed - this.lastShotTime > 2.2;
+      // Symmetrical Tall-Grass Concealment:
+      // - Player in tall grass & enemy OUTSIDE grass (and player hasn't fired recently): enemy cannot see player except face-bump (<52px)!
+      // - BOTH player and enemy in tall grass: mutual visibility!
+      const playerInGrass = this.currentFootTile === 'tall_grass';
+      const enemyInGrass = eTile === 'tall_grass';
+      const playerHiddenFromEnemy =
+        playerInGrass && !enemyInGrass && this.elapsed - this.lastShotTime > 2.2;
       // Ranged enemies outside player's vision cone have shorter awareness so they don't snipe from deep off-cone fog!
       const baseSightLimit = isRangedEnemy && angFromPlayer >= 1.15 ? 245 : 355;
-      const sightLimit = playerConcealed ? baseSightLimit * 0.58 : baseSightLimit;
+      const sightLimit = playerHiddenFromEnemy ? 52 : baseSightLimit;
       const seesPlayer = distToPlayer < sightLimit && this.hasLineOfSight(e.x, e.y, this.px, this.py);
 
       // Enemies focus strictly on the Player (no off-screen AI-vs-AI skirmishes leaving mysterious half-HP enemies!)
@@ -4047,8 +4066,8 @@ export class RaidEngine {
       const hidden = this.elapsed - this.lastShotTime > 2.2;
       return {
         icon: '🌿',
-        name: hidden ? '隐蔽灌木(潜行中)' : '隐蔽灌木(开枪暴露)',
-        effect: hidden ? '敌侦测-42% · 移速-10%' : '刚开枪暂暴露 · 移速-10%',
+        name: hidden ? '隐蔽灌木(草丛潜行)' : '隐蔽灌木(开枪暴露)',
+        effect: hidden ? '草外互不可见 · 同在草丛互见 · 移速-10%' : '刚开枪暂暴露(2.2s) · 移速-10%',
         color: hidden ? '#6bf29c' : '#ffd24c'
       };
     }
@@ -4162,7 +4181,12 @@ export class RaidEngine {
       const inCloseSense = d < closeSenseDist;
       const inCone = angDiff < 1.15 && d < coneMaxDist;
       const revealedByGunfire = e.firingRevealTimer > 0 && d < 370;
-      if ((inCloseSense || inCone || revealedByGunfire) && this.hasLineOfSight(this.px, this.py, e.x, e.y)) {
+      const hiddenInGrass = this.isEnemyHiddenInGrassFromPlayer(e, Boolean(activeEff?.hasThermal));
+      if (
+        !hiddenInGrass &&
+        (inCloseSense || inCone || revealedByGunfire) &&
+        this.hasLineOfSight(this.px, this.py, e.x, e.y)
+      ) {
         drawPixelEnemy(
           ctx,
           e.kind,
@@ -5038,7 +5062,10 @@ export class RaidEngine {
 
     // 8. Enemies Presented by Distinct Tactical Radar Symbols (revealed by sweep glow / proximity / gunfire!)
     if (jam < 0.88) {
+      const wStackRadar = this.getActiveWeaponStack();
+      const hasThermalRadar = Boolean(wStackRadar ? computeWeaponStats(wStackRadar)?.hasThermal : false);
       for (const e of this.enemies) {
+        if (this.isEnemyHiddenInGrassFromPlayer(e, hasThermalRadar)) continue;
         const dx = (e.x / TILE_SIZE - ptx) * scale;
         const dy = (e.y / TILE_SIZE - pty) * scale;
         const dPx = Math.hypot(dx, dy);

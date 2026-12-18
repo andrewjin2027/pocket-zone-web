@@ -468,7 +468,7 @@ export class GameUI {
             <strong style="color:#fff; font-size:13px;">📖 禁区「搜·打·撤」生存法则：</strong><br>
             • <strong>🔍 读条搜刮大红</strong>：推门进入建筑搜刮<strong>铁皮保险箱、军火箱与强盗背包</strong>，放大镜鉴定出<span style="color:#ff5c66; font-weight:700;">【绝密大红 / 神器】</span>立刻塞入 <strong>🔒安全箱</strong>，就算撤离失败也稳赚不赔！<br>
             • <strong>🔩 异象抗性与摸神器</strong>：禁区稀有移动异象（⚡电弧 / ☣️强酸 / 🌀引力）会造成辐射、中毒与流血！强采神器核需消耗 <strong>35 体力</strong>并依靠护甲的<strong>抗辐射/抗流血/抗中毒</strong>减伤扛住反噬（穿 <strong>SSP-99 防化服</strong> 或先按 <strong>B 扔螺母</strong>可大幅减伤）！<br>
-            • <strong>🛣️ 特殊战术地形</strong>：中/高阶大地图新增 6 种地貌——<strong>🛣️柏油公路</strong>(移速+10%省力)、<strong>🌿隐蔽灌木</strong>(潜行降敌侦测-42%)、<strong>🥾泥泞浅滩</strong>(双方减速)、<strong>🪨碎石瓦砾</strong>(冲刺惊怪/慢走无声)、<strong>⛓️铁丝网</strong>(重减速/冲刺刮伤流血)、<strong>☣️毒液泄区</strong>(腐蚀中毒/防化减免)、<strong>☢️核尘热斑</strong>(高辐射/抗辐减免)！<br>
+            • <strong>🛣️ 特殊战术地形</strong>：中/高阶大地图新增 6 种地貌——<strong>🛣️柏油公路</strong>(移速+10%省力)、<strong>🌿隐蔽灌木</strong>(草外互不可见/同在草丛互见/热成像透视)、<strong>🥾泥泞浅滩</strong>(双方减速)、<strong>🪨碎石瓦砾</strong>(冲刺惊怪/慢走无声)、<strong>⛓️铁丝网</strong>(重减速/冲刺刮伤流血)、<strong>☣️毒液泄区</strong>(腐蚀中毒/防化减免)、<strong>☢️核尘热斑</strong>(高辐射/抗辐减免)！<br>
             • <strong>🟢 装甲车撤离</strong>：右上角雷达与左上角罗盘实时指引<strong>绿色撤离点</strong>，踏入绿圈坚守 5.5 秒即可携带满包战利品撤回地堡！<br>
             • <strong>💳 刷卡高爆率密室</strong>：每张地图藏有带<strong>🟩绿 / 🟦蓝 / 🟥红电子锁</strong>的高爆率密封密室！门禁卡仅极小概率从敌人尸体掉落（不会每次进图都能进，摸到请立刻塞入🔒安全箱跨局携带，刷卡消耗 1 张）！<br>
             • <strong>🚨 警报物资 & 雷达干扰 & 闪光弹</strong>：鉴定高危电子/大红物资或强撬保险箱可能触发<strong>三级警铃</strong>（招来附近敌人、精英增援甚至引来 Boss 围剿！）；右上角为<strong>圆形绿光扫描雷达</strong>（建筑轮廓 / ●丧尸 / ▲强盗 / ◆首领），靠近 Boss 会触发<strong>电磁花屏干扰</strong>；按 <strong>[X] 投掷闪光弹</strong>可致盲敌人，若爆炸时在自己视野内也会导致<strong>白屏致盲 → 双影重影</strong>，转身背对即可防闪！<br>
