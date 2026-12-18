@@ -296,6 +296,22 @@ export class SoundManager {
     this.playTone(120 + Math.random() * 160, 80, 0.05, 'sawtooth', 0.045);
   }
 
+  /**
+   * Electronic Keycard Reader swipe chime (ok = crisp access-granted double-chirp + bolt unlock;
+   * denied = short electronic access-denied buzz)
+   */
+  public playKeycardSwipe(ok: boolean): void {
+    if (this.muted) return;
+    if (ok) {
+      this.playTone(980, 1280, 0.06, 'sine', 0.22);
+      setTimeout(() => this.playTone(1480, 1760, 0.1, 'triangle', 0.24), 75);
+      setTimeout(() => this.playDoor(), 160);
+    } else {
+      this.playTone(340, 260, 0.08, 'square', 0.16);
+      setTimeout(() => this.playTone(250, 180, 0.1, 'square', 0.16), 95);
+    }
+  }
+
   public playQuestComplete(): void {
     this.playBuffer('quest_done', 0.55, 1.0);
   }

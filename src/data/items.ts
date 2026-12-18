@@ -1850,6 +1850,54 @@ export const ITEMS: Record<string, ItemDef> = {
     shortTag: '终极大红 ₽98k · ☢️最高警报',
     description: '【禁区最高机密·绝密大红】记录切尔诺贝利异变真相的核心终端！触发最高级封锁警铃，直接吸引精英增援与首领围剿！',
     alarmLevel: 'lockdown'
+  },
+
+  // ================= ELECTRONIC SECURITY KEYCARDS (极小概率敌人掉落 · 刷卡密室钥匙) =================
+  keycard_green: {
+    id: 'keycard_green',
+    cnName: '🟩 绿色军区门禁卡',
+    ruName: 'Зелёная ключ-карта',
+    category: 'keycard',
+    rarity: 'rare',
+    price: 18500,
+    weightKg: 0.05,
+    maxStack: 3,
+    searchSec: 0.75,
+    icon: '💳',
+    shortTag: '刷绿卡密室(极稀有)',
+    description: '【刷卡密室凭证】极小概率由敌人掉落！靠近带绿色电子锁的密室大门按 [F] 刷卡消耗 1 张，开启高爆率军械/医疗密室！可塞入安全箱跨局携带。',
+    keycardTier: 'green'
+  },
+  keycard_blue: {
+    id: 'keycard_blue',
+    cnName: '🟦 蓝色科研门禁卡',
+    ruName: 'Синяя ключ-карта',
+    category: 'keycard',
+    rarity: 'epic',
+    price: 36000,
+    weightKg: 0.05,
+    maxStack: 3,
+    searchSec: 0.95,
+    icon: '💳',
+    shortTag: '刷蓝卡金库(极稀有)',
+    description: '【中/高阶密室凭证】极小概率由中/高阶敌人与首领掉落！刷开蓝色电子密室（含高爆率保险箱与稀有改枪配件），建议立刻塞进安全箱！',
+    keycardTier: 'blue'
+  },
+  keycard_red: {
+    id: 'keycard_red',
+    cnName: '🟥 红色绝密门禁卡',
+    ruName: 'Красная ключ-карта',
+    category: 'keycard',
+    rarity: 'mythic',
+    price: 88000,
+    weightKg: 0.05,
+    maxStack: 3,
+    searchSec: 1.35,
+    icon: '💳',
+    shortTag: '大红·终极红卡金库',
+    description: '【终极绝密凭证·大红】仅极小概率由高阶禁区敌人与首领掉落！刷开实验室/石棺红色终极金库（双保险箱+顶级大红高爆率），务必存入安全箱！',
+    keycardTier: 'red',
+    alarmLevel: 'security'
   }
 };
 

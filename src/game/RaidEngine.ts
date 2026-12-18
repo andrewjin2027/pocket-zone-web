@@ -54,6 +54,7 @@ import {
   EnemyKind,
   ExtractionPoint,
   ItemStack,
+  KeycardTier,
   LootContainer,
   PlayerSave,
   RaidEventModifier,
@@ -2464,9 +2465,71 @@ export class RaidEngine {
     return false;
   }
 
+  private getLockedDoorTier(t: TileKind | undefined): KeycardTier | null {
+    if (t === 'door_locked_green') return 'green';
+    if (t === 'door_locked_blue') return 'blue';
+    if (t === 'door_locked_red') return 'red';
+    return null;
+  }
+
+  private getKeycardMeta(tier: KeycardTier): { itemId: string; label: string; color: string } {
+    if (tier === 'red') return { itemId: 'keycard_red', label: '🟥 红色绝密门禁卡', color: '#ff425c' };
+    if (tier === 'blue') return { itemId: 'keycard_blue', label: '🟦 蓝色科研门禁卡', color: '#45b8ff' };
+    return { itemId: 'keycard_green', label: '🟩 绿色军区门禁卡', color: '#4dff88' };
+  }
+
+  private findCarriedKeycard(tier: KeycardTier): { list: ItemStack[]; index: number } | null {
+    const targetId = this.getKeycardMeta(tier).itemId;
+    for (const list of [this.save.pocketSlots, this.save.backpackItems, this.save.safeBoxItems]) {
+      const idx = list.findIndex((i) => i.itemId === targetId && i.count > 0);
+      if (idx !== -1) return { list, index: idx };
+    }
+    return null;
+  }
+
   private toggleDoorTile(tx: number, ty: number): void {
     if (!this.map) return;
     const cur = this.map.tiles[ty]?.[tx];
+    const lockedTier = this.getLockedDoorTier(cur);
+    if (lockedTier) {
+      const meta = this.getKeycardMeta(lockedTier);
+      const found = this.findCarriedKeycard(lockedTier);
+      if (!found) {
+        this.sound.playKeycardSwipe(false);
+        this.spawnFloatingPopup(
+          (tx + 0.5) * TILE_SIZE,
+          ty * TILE_SIZE - 8,
+          `🔒 需${lockedTier === 'red' ? '红' : lockedTier === 'blue' ? '蓝' : '绿'}卡`,
+          meta.color
+        );
+        this.pushToast(`🔒 电子门禁锁闭！需要【${meta.label}】刷卡解锁（敌人极小概率掉落）`);
+        return;
+      }
+      // Consume 1 keycard & unlock the sealed high-loot vault room!
+      const st = found.list[found.index];
+      st.count -= 1;
+      if (st.count <= 0) found.list.splice(found.index, 1);
+      this.map.tiles[ty][tx] = 'door_open';
+      const rid = this.map.roomIds[ty]?.[tx] ?? -1;
+      if (rid >= 0 && this.map.rooms[rid]) {
+        this.map.rooms[rid].lockedCardTier = undefined;
+      }
+      this.sound.playKeycardSwipe(true);
+      this.spawnBurst((tx + 0.5) * TILE_SIZE, (ty + 0.5) * TILE_SIZE, meta.color, 18);
+      this.spawnFloatingPopup((tx + 0.5) * TILE_SIZE, ty * TILE_SIZE - 8, '💳 刷卡解锁成功!', meta.color);
+      this.pushToast(`💳 消耗 1 张【${meta.label}】，高爆率刷卡密室已解锁！`);
+
+      // High-tier sealed vaults can trigger a security/lockdown alarm upon swipe!
+      const alarmChance = lockedTier === 'red' ? 0.55 : 0.35;
+      if (Math.random() < alarmChance) {
+        this.triggerLootAlarm(
+          lockedTier === 'red' ? 'lockdown' : 'security',
+          lockedTier === 'red' ? '红卡绝密金库门禁' : lockedTier === 'blue' ? '蓝卡加密室门禁' : '绿卡密室门禁'
+        );
+      }
+      return;
+    }
+
     if (cur === 'door_closed') {
       this.map.tiles[ty][tx] = 'door_open';
       this.sound.playDoor();
@@ -2523,6 +2586,23 @@ export class RaidEngine {
         const tx = ptx + dx;
         const ty = pty + dy;
         const t = this.map.tiles[ty]?.[tx];
+        const lockedTier = this.getLockedDoorTier(t);
+        if (lockedTier) {
+          const cx = (tx + 0.5) * TILE_SIZE;
+          const cy = (ty + 0.5) * TILE_SIZE;
+          if (Math.hypot(cx - this.px, cy - this.py) < 62) {
+            const meta = this.getKeycardMeta(lockedTier);
+            const hasCard = Boolean(this.findCarriedKeycard(lockedTier));
+            return {
+              type: 'door',
+              tx,
+              ty,
+              label: hasCard
+                ? `💳 刷【${meta.label}】解锁高爆密室 (耗1张)`
+                : `🔒 需【${meta.label}】刷卡解锁（敌人极小概率掉落）`
+            };
+          }
+        }
         if (t === 'door_closed' || t === 'door_open') {
           const cx = (tx + 0.5) * TILE_SIZE;
           const cy = (ty + 0.5) * TILE_SIZE;
@@ -3047,6 +3127,33 @@ export class RaidEngine {
     }
   }
 
+  private rollRareEnemyKeycard(kind: EnemyKind): string | null {
+    if (!this.zone) return null;
+    const isBoss = kind === 'boss_butcher' || kind === 'boss_warlord';
+    const chance = isBoss
+      ? 0.16
+      : kind === 'bandit'
+        ? 0.022
+        : kind === 'armored_zombie'
+          ? 0.012
+          : 0.004;
+    if (Math.random() >= chance) return null;
+
+    const zid = this.zone.id;
+    if (zid === 'cordon' || zid === 'swamp') {
+      return 'keycard_green';
+    }
+    if (zid === 'depot' || zid === 'pripyat') {
+      if (isBoss) return 'keycard_blue';
+      return Math.random() < 0.55 ? 'keycard_green' : 'keycard_blue';
+    }
+    // High-tier lab_x4 / cnpp: Blue & ultra-rare Red Keycards!
+    if (isBoss) {
+      return Math.random() < 0.72 ? 'keycard_red' : 'keycard_blue';
+    }
+    return Math.random() < 0.42 ? 'keycard_red' : 'keycard_blue';
+  }
+
   private killEnemy(e: ActiveEnemy, byPlayer: boolean): void {
     const idx = this.enemies.indexOf(e);
     if (idx === -1) return;
@@ -3092,8 +3199,14 @@ export class RaidEngine {
       }
     }
 
-    // Drop lootable Corpse Backpack for Bandits, Bosses & Armored Zombies
+    // Drop lootable Corpse Backpack for Bandits, Bosses & Armored Zombies + Ultra-Rare Keycard Roll!
     if (!this.map || !this.zone) return;
+    const droppedKeycardId = byPlayer ? this.rollRareEnemyKeycard(e.kind) : null;
+    if (droppedKeycardId) {
+      this.spawnBurst(e.x, e.y, '#5cf2ff', 14);
+      this.spawnFloatingPopup(e.x, e.y - 24, '💳 掉落门禁卡!', '#5cf2ff');
+    }
+
     if (isBoss) {
       const bossGunPool = ['groza_14', 'rpk74m', 'svd_dragunov', 'as_val', 'vss_vintorez', 'pkm_machinegun'];
       const pickedBossGun = bossGunPool[Math.floor(Math.random() * bossGunPool.length)];
@@ -3102,6 +3215,9 @@ export class RaidEngine {
         createItemStack(epicPool[Math.floor(Math.random() * epicPool.length)], 1, false),
         createItemStack('army_medkit', 2, false)
       ];
+      if (droppedKeycardId) {
+        bossDrops.unshift(createItemStack(droppedKeycardId, 1, false));
+      }
       const redChance =
         this.zone.id === 'cnpp'
           ? 0.72
@@ -3138,6 +3254,9 @@ export class RaidEngine {
               ? ['mp153', 'pp19_bizon', 'sks_carbine', 'aks74u', 'mosin_nagant']
               : ['aks74u', 'ak74m', 'akm_762', 'saiga12k', 'mosin_nagant', 'sr2m_veresk'];
       const items: ItemStack[] = [...rollContainerLoot('corpse_bag', this.zone.lootMultiplier, this.zone.id)];
+      if (droppedKeycardId) {
+        items.unshift(createItemStack(droppedKeycardId, 1, false));
+      }
       if (Math.random() < 0.16) {
         const pickedGun = gunPool[Math.floor(Math.random() * gunPool.length)];
         const modChance = this.zone.id === 'cordon' ? 0.08 : this.zone.id === 'lab_x4' || this.zone.id === 'cnpp' ? 0.3 : 0.18;
@@ -3154,14 +3273,18 @@ export class RaidEngine {
         items,
         openedOnce: false
       });
-    } else if ((e.kind === 'armored_zombie' && Math.random() < 0.55) || Math.random() < 0.18) {
+    } else if (droppedKeycardId || (e.kind === 'armored_zombie' && Math.random() < 0.55) || Math.random() < 0.18) {
+      const zItems = rollContainerLoot('corpse_bag', this.zone.lootMultiplier * 0.85, this.zone.id);
+      if (droppedKeycardId) {
+        zItems.unshift(createItemStack(droppedKeycardId, 1, false));
+      }
       this.map.containers.push({
         id: `zom_bag_${e.id}`,
         kind: 'corpse_bag',
         nameCn: '遇难潜行者挎包',
         x: e.x,
         y: e.y,
-        items: rollContainerLoot('corpse_bag', this.zone.lootMultiplier * 0.85, this.zone.id),
+        items: zItems,
         openedOnce: false
       });
     }
@@ -4154,11 +4277,19 @@ export class RaidEngine {
       ctx.fillStyle = 'rgba(255,255,255,0.06)';
       ctx.fillRect(rx, ry, rw, rh * 0.45);
 
-      // Building stencil sign
-      ctx.fillStyle = r.highValue ? '#ffd24c' : '#c8cec4';
-      ctx.font = 'bold 12px "Segoe UI", "PingFang SC", sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText(r.highValue ? `★ ${r.nameCn}` : r.nameCn, rx + rw * 0.5, ry + rh * 0.5 + 4);
+      // Building stencil sign (distinct colored lock tag for sealed Keycard Vaults!)
+      if (r.lockedCardTier) {
+        ctx.fillStyle =
+          r.lockedCardTier === 'red' ? '#ff5c6e' : r.lockedCardTier === 'blue' ? '#58c7ff' : '#5cff96';
+        ctx.font = 'bold 12px "Segoe UI", "PingFang SC", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(`🔒💳 ${r.nameCn}`, rx + rw * 0.5, ry + rh * 0.5 + 4);
+      } else {
+        ctx.fillStyle = r.highValue ? '#ffd24c' : '#c8cec4';
+        ctx.font = 'bold 12px "Segoe UI", "PingFang SC", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(r.highValue ? `★ ${r.nameCn}` : r.nameCn, rx + rw * 0.5, ry + rh * 0.5 + 4);
+      }
       ctx.restore();
     }
 
@@ -4761,10 +4892,28 @@ export class RaidEngine {
       const rw = Math.max(3, r.w * scale);
       const rh = Math.max(3, r.h * scale);
       if (rx + rw < cx - radius || rx > cx + radius || ry + rh < cy - radius || ry > cy + radius) continue;
-      ctx.fillStyle = r.highValue ? 'rgba(120, 105, 36, 0.48)' : 'rgba(30, 118, 62, 0.45)';
+      ctx.fillStyle =
+        r.lockedCardTier === 'red'
+          ? 'rgba(185, 36, 56, 0.58)'
+          : r.lockedCardTier === 'blue'
+            ? 'rgba(32, 118, 195, 0.58)'
+            : r.lockedCardTier === 'green'
+              ? 'rgba(34, 155, 82, 0.58)'
+              : r.highValue
+                ? 'rgba(120, 105, 36, 0.48)'
+                : 'rgba(30, 118, 62, 0.45)';
       ctx.fillRect(rx, ry, rw, rh);
-      ctx.strokeStyle = r.highValue ? 'rgba(255, 214, 86, 0.85)' : 'rgba(76, 232, 128, 0.65)';
-      ctx.lineWidth = r.highValue ? 1.2 : 0.9;
+      ctx.strokeStyle =
+        r.lockedCardTier === 'red'
+          ? '#ff475e'
+          : r.lockedCardTier === 'blue'
+            ? '#47bfff'
+            : r.lockedCardTier === 'green'
+              ? '#4dff8c'
+              : r.highValue
+                ? 'rgba(255, 214, 86, 0.85)'
+                : 'rgba(76, 232, 128, 0.65)';
+      ctx.lineWidth = r.lockedCardTier ? 1.6 : r.highValue ? 1.2 : 0.9;
       ctx.strokeRect(rx, ry, rw, rh);
     }
 

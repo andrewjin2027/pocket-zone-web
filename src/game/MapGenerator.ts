@@ -16,6 +16,7 @@ import {
   EnemyKind,
   ExtractionPoint,
   ItemStack,
+  KeycardTier,
   LootContainer,
   MapTheme,
   RaidEventModifier,
@@ -350,7 +351,14 @@ export function isTileWalkable(t: TileKind): boolean {
 }
 
 export function doesTileBlockVision(t: TileKind): boolean {
-  return t === 'wall_brick' || t === 'wall_concrete' || t === 'door_closed';
+  return (
+    t === 'wall_brick' ||
+    t === 'wall_concrete' ||
+    t === 'door_closed' ||
+    t === 'door_locked_green' ||
+    t === 'door_locked_blue' ||
+    t === 'door_locked_red'
+  );
 }
 
 export function doesTileBlockBullets(t: TileKind): boolean {
@@ -358,6 +366,9 @@ export function doesTileBlockBullets(t: TileKind): boolean {
     t === 'wall_brick' ||
     t === 'wall_concrete' ||
     t === 'door_closed' ||
+    t === 'door_locked_green' ||
+    t === 'door_locked_blue' ||
+    t === 'door_locked_red' ||
     t === 'sandbag' ||
     t === 'furniture'
   );
@@ -903,15 +914,18 @@ export function generateRaidMap(zone: RaidZoneConfig, eventMod?: RaidEventModifi
     nameCn: string,
     highValue: boolean,
     concrete: boolean,
-    districtRole: DistrictRole
+    districtRole: DistrictRole,
+    lockedCardTier?: KeycardTier
   ) => {
     const roomId = rooms.length;
-    const wallKind: TileKind = concrete || zone.theme === 'laboratory' || zone.theme === 'sarcophagus'
-      ? 'wall_concrete'
-      : 'wall_brick';
-    const floorKind: TileKind = concrete || zone.theme === 'laboratory' || zone.theme === 'sarcophagus'
-      ? 'floor_tile'
-      : 'floor_wood';
+    const wallKind: TileKind =
+      lockedCardTier || concrete || zone.theme === 'laboratory' || zone.theme === 'sarcophagus'
+        ? 'wall_concrete'
+        : 'wall_brick';
+    const floorKind: TileKind =
+      lockedCardTier || concrete || zone.theme === 'laboratory' || zone.theme === 'sarcophagus'
+        ? 'floor_tile'
+        : 'floor_wood';
 
     const room: BuildingRoom = {
       id: roomId,
@@ -920,16 +934,24 @@ export function generateRaidMap(zone: RaidZoneConfig, eventMod?: RaidEventModifi
       y: by,
       w: bw,
       h: bh,
-      roofColor: highValue
-        ? '#3d2a2b'
-        : zone.theme === 'sarcophagus'
-          ? '#323036'
-          : zone.theme === 'swamp'
-            ? '#383d30'
-            : concrete
-              ? '#363d42'
-              : '#45352a',
-      highValue
+      roofColor:
+        lockedCardTier === 'red'
+          ? '#4a1c24'
+          : lockedCardTier === 'blue'
+            ? '#1d324a'
+            : lockedCardTier === 'green'
+              ? '#1e422e'
+              : highValue
+                ? '#3d2a2b'
+                : zone.theme === 'sarcophagus'
+                  ? '#323036'
+                  : zone.theme === 'swamp'
+                    ? '#383d30'
+                    : concrete
+                      ? '#363d42'
+                      : '#45352a',
+      highValue: highValue || Boolean(lockedCardTier),
+      lockedCardTier
     };
     rooms.push(room);
 
@@ -988,20 +1010,40 @@ export function generateRaidMap(zone: RaidZoneConfig, eventMod?: RaidEventModifi
       return by + 2;
     };
 
-    const doorList: Array<[number, number]> = [
-      [pickClearDoorX(), by + bh - 1], // South door
-      [Math.random() < 0.5 ? bx : bx + bw - 1, pickClearDoorY()] // West or East door
-    ];
-    if (highValue || Math.random() < 0.45) {
-      doorList.push([pickClearDoorX(), by]); // North door
-    }
-
-    for (const [dx, dy] of doorList) {
-      tiles[dy][dx] = 'door_closed';
-      buildingDoorCoords.push({ x: dx, y: dy });
+    if (lockedCardTier) {
+      // Sealed Electronic Keycard Vault: ONLY 1 reinforced locked bulkhead door (South side)!
+      const ldx = pickClearDoorX();
+      const ldy = by + bh - 1;
+      const lockedTile: TileKind =
+        lockedCardTier === 'red'
+          ? 'door_locked_red'
+          : lockedCardTier === 'blue'
+            ? 'door_locked_blue'
+            : 'door_locked_green';
+      tiles[ldy][ldx] = lockedTile;
+      // Guarantee BFS reachability to the exterior doorstep directly outside the card reader!
+      buildingDoorCoords.push({ x: ldx, y: Math.min(S - 3, ldy + 1) });
       for (let oy = -2; oy <= 2; oy++) {
         for (let ox = -2; ox <= 2; ox++) {
-          doorClearTiles.add(keyTile(dx + ox, dy + oy));
+          doorClearTiles.add(keyTile(ldx + ox, ldy + oy));
+        }
+      }
+    } else {
+      const doorList: Array<[number, number]> = [
+        [pickClearDoorX(), by + bh - 1], // South door
+        [Math.random() < 0.5 ? bx : bx + bw - 1, pickClearDoorY()] // West or East door
+      ];
+      if (highValue || Math.random() < 0.45) {
+        doorList.push([pickClearDoorX(), by]); // North door
+      }
+
+      for (const [dx, dy] of doorList) {
+        tiles[dy][dx] = 'door_closed';
+        buildingDoorCoords.push({ x: dx, y: dy });
+        for (let oy = -2; oy <= 2; oy++) {
+          for (let ox = -2; ox <= 2; ox++) {
+            doorClearTiles.add(keyTile(dx + ox, dy + oy));
+          }
         }
       }
     }
@@ -1036,44 +1078,58 @@ export function generateRaidMap(zone: RaidZoneConfig, eventMod?: RaidEventModifi
     validFloorSpots.sort(() => Math.random() - 0.5);
 
     const canHaveSafe =
+      !lockedCardTier &&
       highValue &&
       placedSafes < targetSafes &&
       (districtRole === 'core' || districtRole === 'military' || districtRole === 'hazard');
     if (canHaveSafe) placedSafes += 1;
 
-    // District-driven functional loot specialization!
-    const boxKinds: ContainerKind[] = canHaveSafe
-      ? ['iron_safe', 'military_box', 'med_cabinet']
-      : districtRole === 'medical'
-        ? Math.random() < 0.6
-          ? ['med_cabinet', 'med_cabinet']
-          : ['med_cabinet', 'wood_crate']
-        : districtRole === 'military'
-          ? Math.random() < 0.65
-            ? ['military_box', 'military_box']
-            : ['military_box', 'wood_crate']
-          : districtRole === 'hazard'
-            ? ['military_box', 'med_cabinet']
-            : districtRole === 'core'
-              ? ['military_box', 'military_box', 'med_cabinet']
-              : districtRole === 'industrial'
-                ? Math.random() < 0.55
-                  ? ['military_box', 'wood_crate']
-                  : ['wood_crate', 'wood_crate']
-                : Math.random() < 0.35
-                  ? ['wood_crate', 'med_cabinet']
-                  : ['wood_crate', 'wood_crate'];
+    // Sealed Keycard Vault rooms carry dramatically richer jackpot loot than normal rooms!
+    const boxKinds: ContainerKind[] =
+      lockedCardTier === 'red'
+        ? ['iron_safe', 'iron_safe', 'military_box']
+        : lockedCardTier === 'blue'
+          ? ['iron_safe', 'military_box', 'med_cabinet']
+          : lockedCardTier === 'green'
+            ? ['military_box', 'military_box', 'med_cabinet']
+            : canHaveSafe
+              ? ['iron_safe', 'military_box', 'med_cabinet']
+              : districtRole === 'medical'
+                ? Math.random() < 0.6
+                  ? ['med_cabinet', 'med_cabinet']
+                  : ['med_cabinet', 'wood_crate']
+                : districtRole === 'military'
+                  ? Math.random() < 0.65
+                    ? ['military_box', 'military_box']
+                    : ['military_box', 'wood_crate']
+                  : districtRole === 'hazard'
+                    ? ['military_box', 'med_cabinet']
+                    : districtRole === 'core'
+                      ? ['military_box', 'military_box', 'med_cabinet']
+                      : districtRole === 'industrial'
+                        ? Math.random() < 0.55
+                          ? ['military_box', 'wood_crate']
+                          : ['wood_crate', 'wood_crate']
+                        : Math.random() < 0.35
+                          ? ['wood_crate', 'med_cabinet']
+                          : ['wood_crate', 'wood_crate'];
 
     const roleLootMult =
-      districtRole === 'core'
-        ? 1.32
-        : districtRole === 'hazard'
-          ? 1.2
-          : districtRole === 'military'
-            ? 1.12
-            : highValue
-              ? 1.18
-              : 1.0;
+      lockedCardTier === 'red'
+        ? 2.35
+        : lockedCardTier === 'blue'
+          ? 1.95
+          : lockedCardTier === 'green'
+            ? 1.7
+            : districtRole === 'core'
+              ? 1.32
+              : districtRole === 'hazard'
+                ? 1.2
+                : districtRole === 'military'
+                  ? 1.12
+                  : highValue
+                    ? 1.18
+                    : 1.0;
 
     const nameMap: Record<ContainerKind, string> = {
       iron_safe: '机密铁皮保险箱',
@@ -1127,6 +1183,56 @@ export function generateRaidMap(zone: RaidZoneConfig, eventMod?: RaidEventModifi
         buildRoomAt(bx, by, bw, bh, pool.core, true, true, 'core');
         corePlaced = true;
       }
+    }
+  }
+
+  // 4A.5 Place Sealed Electronic Keycard High-Loot Vault Rooms (requires rare enemy-dropped Keycards!)
+  const lockedVaultPlan: Array<{ tier: KeycardTier; nameCn: string; preferRoles: DistrictRole[] }> =
+    zone.id === 'cordon'
+      ? [{ tier: 'green', nameCn: '绿卡加密军械密室', preferRoles: ['military', 'industrial'] }]
+      : zone.id === 'swamp'
+        ? [{ tier: 'green', nameCn: '绿卡走私船坞密室', preferRoles: ['military', 'hazard'] }]
+        : zone.id === 'depot'
+          ? [
+              { tier: 'green', nameCn: '绿卡军械保密库', preferRoles: ['military'] },
+              { tier: 'blue', nameCn: '蓝卡绝密总控金库', preferRoles: ['hazard', 'core'] }
+            ]
+          : zone.id === 'pripyat'
+            ? [
+                { tier: 'green', nameCn: '绿卡警局军械密室', preferRoles: ['military'] },
+                { tier: 'blue', nameCn: '蓝卡医院绝密药械库', preferRoles: ['medical', 'hazard'] }
+              ]
+            : zone.id === 'lab_x4'
+              ? [
+                  { tier: 'blue', nameCn: '蓝卡生化样本密室', preferRoles: ['hazard', 'medical'] },
+                  { tier: 'red', nameCn: '红卡绝密实验金库', preferRoles: ['core', 'military'] }
+                ]
+              : [
+                  { tier: 'blue', nameCn: '蓝卡卫戍特种装备库', preferRoles: ['military'] },
+                  { tier: 'red', nameCn: '红卡4号石棺绝密库', preferRoles: ['core', 'hazard'] },
+                  { tier: 'red', nameCn: '红卡核控终极金库', preferRoles: ['hazard', 'core'] }
+                ];
+
+  for (const vp of lockedVaultPlan) {
+    const prefD =
+      districts.find((d) => vp.preferRoles.includes(d.role)) ??
+      districts.find((d) => d.slot !== 'core') ??
+      coreDistrict;
+    let placedVault = false;
+    for (let tries = 0; tries < 240 && !placedVault; tries++) {
+      const bw = randInt(9, 11);
+      const bh = randInt(8, 9);
+      const usePref = tries < 150;
+      const minX = usePref ? Math.max(5, prefD.x0 + 2) : 6;
+      const maxX = usePref ? Math.min(S - bw - 6, prefD.x1 - bw - 2) : S - bw - 7;
+      const minY = usePref ? Math.max(5, prefD.y0 + 2) : 6;
+      const maxY = usePref ? Math.min(S - bh - 6, prefD.y1 - bh - 2) : S - bh - 7;
+      if (maxX <= minX || maxY <= minY) continue;
+      const bx = randInt(minX, maxX);
+      const by = randInt(minY, maxY);
+      if (!canPlaceBuildingRect(bx, by, bw, bh)) continue;
+      buildRoomAt(bx, by, bw, bh, vp.nameCn, true, true, prefD.role, vp.tier);
+      placedVault = true;
     }
   }
 
@@ -1194,6 +1300,7 @@ export function generateRaidMap(zone: RaidZoneConfig, eventMod?: RaidEventModifi
   if (placedSafes < targetSafes && rooms.length > 0) {
     for (const r of rooms) {
       if (placedSafes >= targetSafes) break;
+      if (r.lockedCardTier) continue; // Never count locked keycard vaults toward regular free-access safes!
       const alreadyHasSafe = containers.some(
         (c) =>
           c.kind === 'iron_safe' &&
@@ -1615,6 +1722,8 @@ export function generateRaidMap(zone: RaidZoneConfig, eventMod?: RaidEventModifi
       }
       if (reachable[ty * S + tx] === 0) continue;
       if (!isTileWalkable(tiles[ty][tx]) || tiles[ty][tx] === 'bridge') continue;
+      const rid = roomIds[ty][tx];
+      if (rid !== -1 && rooms[rid]?.lockedCardTier) continue; // Never trap enemies inside sealed keycard vaults!
       if (preferIndoors && roomIds[ty][tx] === -1 && attempt < 120) continue;
       if (!preferIndoors && roomIds[ty][tx] !== -1 && attempt < 90) continue;
       const wx = (tx + 0.5) * TILE_SIZE;

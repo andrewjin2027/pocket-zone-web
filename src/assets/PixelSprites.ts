@@ -169,6 +169,31 @@ export function getTileSprite(
       g.fillRect(1, 1, 3, 16);
       g.fillStyle = '#382a1e';
       g.fillRect(0, 9, 20, 2);
+    } else if (kind === 'door_locked_green' || kind === 'door_locked_blue' || kind === 'door_locked_red') {
+      // Reinforced Steel Electronic Keycard Bulkhead Door!
+      const ledColor =
+        kind === 'door_locked_red' ? '#ff3850' : kind === 'door_locked_blue' ? '#38b6ff' : '#42f57b';
+      const trimColor =
+        kind === 'door_locked_red' ? '#7a202b' : kind === 'door_locked_blue' ? '#1f4d78' : '#1e5c35';
+      g.fillStyle = '#2c3336';
+      g.fillRect(0, 0, 20, 20);
+      // Heavy steel slab
+      g.fillStyle = '#4a5459';
+      g.fillRect(1, 4, 18, 12);
+      g.fillStyle = '#637078';
+      g.fillRect(2, 5, 16, 3);
+      g.fillStyle = '#202629';
+      g.fillRect(1, 14, 18, 2);
+      // Colored security stripe across door
+      g.fillStyle = trimColor;
+      g.fillRect(2, 9, 10, 4);
+      // Electronic Keycard Reader Box + Glowing LED!
+      g.fillStyle = '#141a1d';
+      g.fillRect(13, 6, 5, 8);
+      g.fillStyle = ledColor;
+      g.fillRect(14, 7, 3, 2);
+      g.fillStyle = '#d4e2e8';
+      g.fillRect(14, 10, 3, 3);
     } else if (kind === 'fence') {
       g.fillStyle = theme === 'grassland' ? '#353d29' : '#313530';
       g.fillRect(0, 0, 20, 20);

@@ -52,7 +52,7 @@ import {
 
 type BunkerTab = 'deploy' | 'gunsmith' | 'stash' | 'trader' | 'hideout';
 type ShopFilter = 'all' | 'weapon' | 'mod' | 'gear' | 'ammo' | 'med';
-type StashFilter = 'all' | 'valuable' | 'artifact' | 'weapon' | 'attachment' | 'gear' | 'med' | 'ammo';
+type StashFilter = 'all' | 'valuable' | 'keycard' | 'artifact' | 'weapon' | 'attachment' | 'gear' | 'med' | 'ammo';
 type StashSortMode = 'grouped' | 'value_desc' | 'rarity_desc';
 
 const RARITY_RANK: Record<Rarity, number> = {
@@ -77,6 +77,13 @@ const STASH_GROUPS: Array<{
     shortLabel: '💎 大红/变卖',
     accent: '#ff5c66',
     match: (c) => c === 'valuable'
+  },
+  {
+    key: 'keycard',
+    title: '💳 电子门禁卡（刷卡密室凭证 · 不会一键变卖）',
+    shortLabel: '💳 门禁卡',
+    accent: '#47bfff',
+    match: (c) => c === 'keycard'
   },
   {
     key: 'artifact',
@@ -463,6 +470,7 @@ export class GameUI {
             • <strong>🔩 异象抗性与摸神器</strong>：禁区稀有移动异象（⚡电弧 / ☣️强酸 / 🌀引力）会造成辐射、中毒与流血！强采神器核需消耗 <strong>35 体力</strong>并依靠护甲的<strong>抗辐射/抗流血/抗中毒</strong>减伤扛住反噬（穿 <strong>SSP-99 防化服</strong> 或先按 <strong>B 扔螺母</strong>可大幅减伤）！<br>
             • <strong>🛣️ 特殊战术地形</strong>：中/高阶大地图新增 6 种地貌——<strong>🛣️柏油公路</strong>(移速+10%省力)、<strong>🌿隐蔽灌木</strong>(潜行降敌侦测-42%)、<strong>🥾泥泞浅滩</strong>(双方减速)、<strong>🪨碎石瓦砾</strong>(冲刺惊怪/慢走无声)、<strong>⛓️铁丝网</strong>(重减速/冲刺刮伤流血)、<strong>☣️毒液泄区</strong>(腐蚀中毒/防化减免)、<strong>☢️核尘热斑</strong>(高辐射/抗辐减免)！<br>
             • <strong>🟢 装甲车撤离</strong>：右上角雷达与左上角罗盘实时指引<strong>绿色撤离点</strong>，踏入绿圈坚守 5.5 秒即可携带满包战利品撤回地堡！<br>
+            • <strong>💳 刷卡高爆率密室</strong>：每张地图藏有带<strong>🟩绿 / 🟦蓝 / 🟥红电子锁</strong>的高爆率密封密室！门禁卡仅极小概率从敌人尸体掉落（不会每次进图都能进，摸到请立刻塞入🔒安全箱跨局携带，刷卡消耗 1 张）！<br>
             • <strong>🚨 警报物资 & 雷达干扰 & 闪光弹</strong>：鉴定高危电子/大红物资或强撬保险箱可能触发<strong>三级警铃</strong>（招来附近敌人、精英增援甚至引来 Boss 围剿！）；右上角为<strong>圆形绿光扫描雷达</strong>（建筑轮廓 / ●丧尸 / ▲强盗 / ◆首领），靠近 Boss 会触发<strong>电磁花屏干扰</strong>；按 <strong>[X] 投掷闪光弹</strong>可致盲敌人，若爆炸时在自己视野内也会导致<strong>白屏致盲 → 双影重影</strong>，转身背对即可防闪！<br>
             • <strong>💻 电脑键鼠</strong>：WASD 移动 / Shift 冲刺 / 鼠标瞄准射击 / <strong>F 或 E</strong> 开门搜刮 / R 换弹 / <strong>3 智能急救</strong>（或 4 止血 / 5 回血 / 6 抗辐） / G 手雷 / <strong>X 闪光弹</strong> / B 扔螺母 / M 战术大地图。<br>
             • <strong>📱 手机触控</strong>：左摇杆走位（撞门自动推开），<strong>右摇杆拖动 360° 瞄准连射（轻点自动锁敌点射！）</strong>，右侧大按钮一键开箱舔包。
@@ -3584,6 +3592,7 @@ export class GameUI {
             <span style="color:#4dff88;">🟢 免费撤离点</span>
             <span style="color:#ffd24c;">🟡 付费撤离(₽3000)</span>
             <span style="color:#ffd24c;">★ 高价值建筑</span>
+            <span style="color:#58c7ff;">🔒💳 刷卡密室(绿/蓝/红)</span>
             <span style="color:#78c8ff;">🌊 河道/沼泽</span>
             <span style="color:#c9985c;">🪵 木桥</span>
             <span style="color:#5cf2ff;">⚡ 异象</span>
@@ -3685,21 +3694,39 @@ export class GameUI {
       for (const r of m.rooms) {
         const cx = (r.x + r.w * 0.5) * sc;
         const cy = (r.y + r.h * 0.5) * sc;
-        if (r.highValue) {
+        if (r.lockedCardTier) {
+          const lCol =
+            r.lockedCardTier === 'red' ? '#ff425c' : r.lockedCardTier === 'blue' ? '#45b8ff' : '#4dff88';
+          g.strokeStyle = lCol;
+          g.lineWidth = 2;
+          g.strokeRect(r.x * sc, r.y * sc, r.w * sc, r.h * sc);
+          g.fillStyle = lCol;
+          g.fillRect(cx - 3, cy - 3, 6, 6);
+        } else if (r.highValue) {
           g.fillStyle = '#ffd24c';
           g.fillRect(cx - 2, cy - 2, 4, 4);
         }
-        if (highOnly && !r.highValue) continue;
-        if (drawnLabels.some((p) => Math.abs(p.x - cx) < 58 && Math.abs(p.y - cy) < 14)) continue;
+        if (highOnly && !r.highValue && !r.lockedCardTier) continue;
+        if (!r.lockedCardTier && drawnLabels.some((p) => Math.abs(p.x - cx) < 58 && Math.abs(p.y - cy) < 14)) continue;
         drawnLabels.push({ x: cx, y: cy });
         const lx = Math.max(46, Math.min(cvs.width - 46, cx));
         const ly = cy + 3;
         g.font = 'bold 9px "Segoe UI", "PingFang SC", sans-serif';
         g.textAlign = 'center';
-        g.fillStyle = 'rgba(0, 0, 0, 0.82)';
-        g.fillText(r.highValue ? `★${r.nameCn}` : r.nameCn, lx + 1, ly + 1);
-        g.fillStyle = r.highValue ? '#ffd24c' : '#d8e8dc';
-        g.fillText(r.highValue ? `★${r.nameCn}` : r.nameCn, lx, ly);
+        const lbl = r.lockedCardTier ? `🔒${r.nameCn}` : r.highValue ? `★${r.nameCn}` : r.nameCn;
+        const txtCol = r.lockedCardTier
+          ? r.lockedCardTier === 'red'
+            ? '#ff6b7e'
+            : r.lockedCardTier === 'blue'
+              ? '#66ccff'
+              : '#6bff9c'
+          : r.highValue
+            ? '#ffd24c'
+            : '#d8e8dc';
+        g.fillStyle = 'rgba(0, 0, 0, 0.85)';
+        g.fillText(lbl, lx + 1, ly + 1);
+        g.fillStyle = txtCol;
+        g.fillText(lbl, lx, ly);
       }
 
       // Draw Special Outdoor POI Crash Sites / Convoys!

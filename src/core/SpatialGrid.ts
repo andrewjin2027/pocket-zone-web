@@ -37,6 +37,9 @@ export function getItemBaseGridSize(itemId: string): { w: number; h: number } {
     tushonka: { w: 1, h: 1 },
     frag_grenade: { w: 1, h: 1 },
     flashbang: { w: 1, h: 1 },
+    keycard_green: { w: 1, h: 1 },
+    keycard_blue: { w: 1, h: 1 },
+    keycard_red: { w: 1, h: 1 },
     antirad_vodka: { w: 1, h: 2 },
     army_medkit: { w: 2, h: 1 },
 

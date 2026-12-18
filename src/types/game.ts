@@ -1,5 +1,6 @@
 export type Rarity = 'common' | 'uncommon' | 'rare' | 'epic' | 'legendary' | 'mythic';
 export type AlarmLevel = 'minor' | 'security' | 'lockdown';
+export type KeycardTier = 'green' | 'blue' | 'red';
 
 export type ItemCategory =
   | 'weapon'
@@ -10,6 +11,7 @@ export type ItemCategory =
   | 'ammo'
   | 'med'
   | 'valuable'
+  | 'keycard'
   | 'throwable';
 
 export type AmmoCaliber = '9x18' | '12g' | '545' | '762x39' | '9x39' | '762x54';
@@ -118,6 +120,7 @@ export interface ItemDef {
   med?: MedStats;
   caliber?: AmmoCaliber;
   alarmLevel?: AlarmLevel; // Revealing/looting this item can trigger an acoustic/tracking alarm!
+  keycardTier?: KeycardTier; // Electronic security keycard unlocking matching sealed high-loot vault rooms!
 }
 
 export interface ItemStack {
@@ -229,6 +232,9 @@ export type TileKind =
   | 'wall_concrete'
   | 'door_closed'
   | 'door_open'
+  | 'door_locked_green'
+  | 'door_locked_blue'
+  | 'door_locked_red'
   | 'fence'
   | 'water'
   | 'sandbag'
@@ -243,6 +249,7 @@ export interface BuildingRoom {
   h: number;
   roofColor: string;
   highValue: boolean;
+  lockedCardTier?: KeycardTier; // If set, room is sealed behind an electronic keycard bulkhead!
 }
 
 export type ContainerKind = 'wood_crate' | 'military_box' | 'med_cabinet' | 'iron_safe' | 'corpse_bag' | 'artifact_pod';
