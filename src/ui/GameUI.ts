@@ -2789,7 +2789,7 @@ export class GameUI {
             <span id="r-rad-warn-tag" style="display:none; color:#d4ff4d; font-weight:900;">☢️ 辐射掉血!</span>
           </div>
 
-          <div class="hud-box" id="r-ext-compass" style="font-size:12px; font-weight:800; color:#4dff88; border-color:#3a7a4e;">
+          <div class="hud-box" id="r-ext-compass" style="font-size:11px; font-weight:800; color:#69c983; border-left:3px solid #69c983;">
             🟢 撤离点指引计算中...
           </div>
 
@@ -2817,9 +2817,9 @@ export class GameUI {
         <div id="r-minimap-hotspot" class="pointer-auto" title="点击展开战术大地图 [M]"
           style="position:fixed; right:12px; top:52px; width:148px; height:164px; border-radius:50%; cursor:pointer;"></div>
 
-        <div id="r-autopilot-banner" style="display:none; position:fixed; top:50px; left:50%; transform:translateX(-50%); z-index:26; padding:5px 14px; border-radius:999px; font-size:12px; font-weight:800; background:rgba(10,32,38,0.92); border:1.5px solid #5cf2ff; color:#8cf8ff; box-shadow:0 0 16px rgba(92,242,255,0.35); pointer-events:none; white-space:nowrap;"></div>
+        <div id="r-autopilot-banner" class="autopilot-banner" style="display:none;"></div>
 
-        <div id="r-alarm-banner" style="display:none; position:fixed; top:84px; left:50%; transform:translateX(-50%); z-index:25; padding:6px 16px; border-radius:6px; font-size:12px; font-weight:900; background:rgba(48,8,12,0.92); border:2px solid #ff4252; color:#ff9ca4; box-shadow:0 0 18px rgba(255,48,68,0.45); pointer-events:none; white-space:nowrap;"></div>
+        <div id="r-alarm-banner" class="alarm-banner" style="display:none;"></div>
 
         <div class="toast-stack" id="r-toasts"></div>
 
@@ -3728,12 +3728,12 @@ export class GameUI {
 
     host.innerHTML = `
       <div class="raid-overlay-modal">
-        <div class="loot-window" style="max-width:620px; text-align:center;">
+        <div class="loot-window liminaut-window" style="max-width:620px; text-align:center;">
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; gap:8px; flex-wrap:wrap;">
-            <strong style="font-size:15px; color:var(--pz-green);">📟 КПК 战术全域地图${archTitle}</strong>
+            <strong style="font-size:14px; color:var(--pz-green); font-family:var(--pz-mono);">📟 КПК 战术全域地图${archTitle}</strong>
             <button class="pz-btn pz-btn-green" id="btn-close-map">关闭地图 (M)</button>
           </div>
-          <canvas id="big-map-canvas" width="520" height="520" style="width:min(520px, 86vw); height:min(520px, 86vw); border:2px solid var(--pz-border-bright); border-radius:4px; background:#0d1410;"></canvas>
+          <canvas id="big-map-canvas" width="520" height="520" style="width:min(520px, 86vw); height:min(520px, 86vw); border:2px solid var(--pz-border-bright); border-radius:1px; background:#101316; image-rendering:pixelated;"></canvas>
           <div style="display:flex; justify-content:center; gap:10px; flex-wrap:wrap; font-size:11px; margin-top:10px; color:#c8d4cb;">
             <span>🔵 你的位置</span>
             <span style="color:#4dff88;">🟢 免费撤离点</span>
@@ -3951,10 +3951,10 @@ export class GameUI {
 
     this.root.innerHTML = `
       <div class="bunker-screen" style="align-items:center; justify-content:center; padding:16px;">
-        <div class="panel-card" style="width:min(640px, 96vw); padding:20px; border-color:${s.extracted ? '#4dff88' : 'var(--pz-red)'};">
+        <div class="panel-card" style="width:min(640px, 96vw); padding:20px; border-color:${s.extracted ? '#69c983' : 'var(--pz-red)'}; border-top:3px solid ${s.extracted ? '#69c983' : 'var(--pz-red)'};">
           <div style="text-align:center;">
-            <div style="font-size:12px; font-weight:800; color:var(--pz-muted);">${s.zone.ruName} · ${s.zone.cnName}</div>
-            <h1 style="margin:6px 0; font-size:26px; color:${s.extracted ? '#4dff88' : '#ff525e'};">
+            <div style="font-size:11px; font-weight:800; color:var(--pz-muted); font-family:var(--pz-mono); letter-spacing:0.8px;">${s.zone.ruName} · ${s.zone.cnName}</div>
+            <h1 style="margin:6px 0; font-size:23px; color:${s.extracted ? '#69c983' : '#d95a63'}; letter-spacing:0.6px;">
               ${s.extracted ? '🟢 成功撤离禁区 · EXTRACTION COMPLETE' : '🔴 行动阵亡 · KILLED IN ACTION'}
             </h1>
             <div style="font-size:13px; color:#c8d4cb;">
@@ -3973,7 +3973,7 @@ export class GameUI {
             </div>
           </div>
 
-          <div style="background:rgba(0,0,0,0.35); border-radius:5px; padding:12px; display:flex; justify-content:space-around; flex-wrap:wrap; gap:10px; font-size:13px;">
+          <div style="background:#101417; border:1px solid #2d363e; border-radius:1px; padding:11px; display:flex; justify-content:space-around; flex-wrap:wrap; gap:10px; font-size:12px; font-family:var(--pz-mono);">
             <span>🧟 击杀丧尸/变异体：<strong>${s.killsZombies}</strong></span>
             <span>🔫 击毙武装强盗：<strong>${s.killsBandits}</strong></span>
             <span>⏱ 行动耗时：<strong>${mins}分${secs}秒</strong></span>

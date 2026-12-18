@@ -5892,29 +5892,54 @@ export class RaidEngine {
 
     ctx.restore();
 
-    // 12. Crisp Outer Circular Radar Bezel Ring & Status Label
+    // 12. Dark Charcoal Steel Radar Housing Bezel Ring & Crisp Status Tag
     ctx.save();
-    ctx.strokeStyle = jam > 0.2 ? '#ff4d63' : '#45e680';
-    ctx.lineWidth = 2.4;
+    ctx.strokeStyle = '#0c0f12';
+    ctx.lineWidth = 6.5;
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius + 3.2, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = '#38444e';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius + 3.2, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = jam > 0.2 ? '#d95a63' : '#58c97d';
+    ctx.lineWidth = 1.8;
     ctx.beginPath();
     ctx.arc(cx, cy, radius, 0, Math.PI * 2);
     ctx.stroke();
 
-    ctx.strokeStyle = 'rgba(18, 48, 28, 0.85)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.arc(cx, cy, radius + 2.5, 0, Math.PI * 2);
-    ctx.stroke();
+    // Subtle steel cardinal mounting notches (N/E/S/W)
+    ctx.strokeStyle = '#6c7e8c';
+    ctx.lineWidth = 2;
+    for (let i = 0; i < 4; i++) {
+      const a = i * (Math.PI / 2);
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(a) * (radius + 0.5), cy + Math.sin(a) * (radius + 0.5));
+      ctx.lineTo(cx + Math.cos(a) * (radius + 6.5), cy + Math.sin(a) * (radius + 6.5));
+      ctx.stroke();
+    }
 
+    const labelText = jam > 0.15 ? '⚡ SIGNAL JAMMED · 首领干扰' : `КПК 雷达 ${S}×${S} [M]`;
     ctx.font = 'bold 10px monospace';
     ctx.textAlign = 'center';
+    const lw = Math.ceil(ctx.measureText(labelText).width) + 10;
+    const lx = Math.round(cx - lw / 2);
+    const ly = Math.round(cy + radius + 5);
+    ctx.fillStyle = 'rgba(18, 22, 26, 0.92)';
+    ctx.fillRect(lx, ly, lw, 15);
+    ctx.strokeStyle = jam > 0.15 ? '#c94e59' : '#3d4a54';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(lx + 0.5, ly + 0.5, lw - 1, 14);
     if (jam > 0.15) {
-      ctx.fillStyle = Math.floor(this.elapsed * 8) % 2 === 0 ? '#ff4d63' : '#ffd24c';
-      ctx.fillText('⚡ SIGNAL JAMMED · 首领干扰', cx, cy + radius + 14);
+      ctx.fillStyle = Math.floor(this.elapsed * 8) % 2 === 0 ? '#f0717a' : '#e6b44c';
     } else {
-      ctx.fillStyle = '#7ef2a6';
-      ctx.fillText(`КПК 雷达 ${S}×${S} [M]`, cx, cy + radius + 14);
+      ctx.fillStyle = '#8ad4a1';
     }
+    ctx.fillText(labelText, cx, ly + 11);
     ctx.restore();
   }
 
