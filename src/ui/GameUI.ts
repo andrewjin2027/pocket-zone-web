@@ -306,10 +306,10 @@ export class GameUI {
     const maxWeight = getMaxCarryWeightKg(this.save);
     const touchLabel =
       this.save.touchMode === 'auto'
-        ? `📱 触控: 自动(${this.isTouchControlsEnabled() ? '开' : '关'})`
+        ? `${pxIcon('deploy', 12)} 触控: 自动(${this.isTouchControlsEnabled() ? '开' : '关'})`
         : this.save.touchMode === 'on'
-          ? '📱 触控: 常开'
-          : '🖥️ 触控: 关闭';
+          ? `${pxIcon('deploy', 12)} 触控: 常开`
+          : `${pxIcon('map', 12)} 触控: 关闭`;
 
     const readyQuests = QUESTS.filter((q) => {
       if (this.save.completedQuests.includes(q.id)) return false;
@@ -1320,54 +1320,54 @@ export class GameUI {
 
     const statMetersHtml = [
       {
-        label: `💥 单发威力 ${modStats.pellets > 1 ? `(霰弹 ${modStats.pellets} 颗弹丸)` : ''} · 🛡️穿甲 Lv.${modStats.armorPen}/6`,
+        label: `${pxIcon('gun', 12)} 单发${modStats.pellets > 1 ? `(${modStats.pellets}弹丸)` : ''} · 穿甲Lv.${modStats.armorPen}/6`,
         valHtml: `${modStats.burstDamage}${fmtDelta(modStats.burstDamage - baseStats.burstDamage)}${fmtDelta(modStats.armorPen - baseStats.armorPen, '穿甲')}`,
         pct: Math.min(100, (modStats.burstDamage / 145) * 100),
-        color: '#ff6e59'
+        color: '#e06358'
       },
       {
-        label: `⚡ 理论射速 (${modStats.automatic ? '全自动连发' : '半自动点射'})`,
-        valHtml: `${modStats.rpm} 发/分${fmtDelta(modStats.rpm - baseStats.rpm, ' RPM')}`,
+        label: `${pxIcon('bolt', 12)} 射速 (${modStats.automatic ? '全自动' : '半自动'})`,
+        valHtml: `${modStats.rpm} RPM${fmtDelta(modStats.rpm - baseStats.rpm)}`,
         pct: Math.min(100, (modStats.rpm / 960) * 100),
-        color: '#f0b840'
+        color: '#e6b44c'
       },
       {
-        label: `📏 有效射程 (超距保底伤害 ${Math.round(modStats.falloffMinRatio * 100)}%)`,
-        valHtml: `${modStats.rangeMeters} 米${fmtDelta(modStats.rangeMeters - baseStats.rangeMeters, 'm')}`,
+        label: `${pxIcon('compass', 12)} 射程 (保底${Math.round(modStats.falloffMinRatio * 100)}%)`,
+        valHtml: `${modStats.rangeMeters}m${fmtDelta(modStats.rangeMeters - baseStats.rangeMeters, 'm')}`,
         pct: Math.min(100, (modStats.rangeMeters / 45) * 100),
-        color: '#63b8ff'
+        color: '#639cd6'
       },
       {
-        label: `🎯 射击精准度 (弹道散布 ±${(modStats.spreadDeg * 0.5).toFixed(1)}°)`,
+        label: `${pxIcon('sniper', 12)} 精准度 (±${(modStats.spreadDeg * 0.5).toFixed(1)}°)`,
         valHtml: `${modStats.accuracyPct}%${fmtDelta(modStats.accuracyPct - baseStats.accuracyPct, '%')}`,
         pct: modStats.accuracyPct,
-        color: '#63e688'
+        color: '#69c983'
       },
       {
-        label: `🔊 枪声惊怪半径 (${modStats.silenced ? '🔇微声消音·隐蔽猎杀' : '📢未消音·易惊动尸群'})`,
-        valHtml: `${modStats.noiseMeters} 米${fmtDelta(modStats.noiseMeters - baseStats.noiseMeters, 'm', true)}`,
+        label: `${pxIcon(modStats.silenced ? 'sound_off' : 'sound_on', 12)} 噪音 (${modStats.silenced ? '微声消音' : '未消音'})`,
+        valHtml: `${modStats.noiseMeters}m${fmtDelta(modStats.noiseMeters - baseStats.noiseMeters, 'm', true)}`,
         pct: Math.min(100, (modStats.noiseMeters / 42) * 100),
-        color: modStats.silenced ? '#5cf2ff' : '#ff8c42'
+        color: modStats.silenced ? '#67c4d1' : '#e68d4c'
       },
       {
-        label: `🔋 弹匣容量 & 换弹速度`,
-        valHtml: `${modStats.magSize} 发${fmtDelta(modStats.magSize - baseStats.magSize, '发')} ｜ ${modStats.reloadTime.toFixed(2)}s${fmtDelta(modStats.reloadTime - baseStats.reloadTime, 's', true)}`,
+        label: `${pxIcon('ammo', 12)} 弹匣 & 换弹`,
+        valHtml: `${modStats.magSize}发${fmtDelta(modStats.magSize - baseStats.magSize)} ｜ ${modStats.reloadTime.toFixed(2)}s${fmtDelta(modStats.reloadTime - baseStats.reloadTime, 's', true)}`,
         pct: Math.min(100, (modStats.magSize / 75) * 100),
-        color: '#c299ff'
+        color: '#a882e8'
       },
       {
-        label: `🏃 持枪机动移速 & 总重`,
-        valHtml: `${Math.round(modStats.moveSpeedMult * 100)}%${fmtDelta(Math.round((modStats.moveSpeedMult - baseStats.moveSpeedMult) * 100), '%')} ｜ ${getStackWeightKg(gunStack).toFixed(2)} kg`,
+        label: `${pxIcon('weight', 12)} 机动 & 总重`,
+        valHtml: `${Math.round(modStats.moveSpeedMult * 100)}%${fmtDelta(Math.round((modStats.moveSpeedMult - baseStats.moveSpeedMult) * 100), '%')} ｜ ${getStackWeightKg(gunStack).toFixed(2)}kg`,
         pct: Math.min(100, Math.max(20, (modStats.moveSpeedMult - 0.5) * 165)),
-        color: '#8ce0a4'
+        color: '#7cc994'
       }
     ]
       .map(
         (m) => `
         <div class="stat-meter-row">
           <div class="stat-meter-top">
-            <span style="color:#c4d4c8;">${m.label}</span>
-            <span style="color:#fff;">${m.valHtml}</span>
+            <span style="color:#c4d0d6; display:inline-flex; align-items:center; gap:4px; white-space:nowrap;">${m.label}</span>
+            <span style="color:#f0f4f7; white-space:nowrap;">${m.valHtml}</span>
           </div>
           <div class="bar-track" style="height:7px;">
             <div class="bar-fill" style="width:${Math.round(m.pct)}%; background:${m.color};"></div>
@@ -1378,10 +1378,10 @@ export class GameUI {
       .join('');
 
     const slotMeta: Array<{ slot: ModSlot; icon: string; title: string; desc: string }> = [
-      { slot: 'muzzle', icon: '🔇', title: '枪口装置 (ДУЛЬНЫЙ СРЕЗ)', desc: '消音器大幅降低惊怪噪音，制退器/收束器提升精准与威力' },
-      { slot: 'optic', icon: '🎯', title: '光学瞄具 (ПРИЦЕЛ)', desc: '红点/全息改善散布，高倍镜延伸视野，T-12W热成像高亮锁敌' },
-      { slot: 'grip', icon: '🟢', title: '下挂握把 / 战术激光 (ЦЕВЬЁ)', desc: '战术握把降低散布提升机动，Perst-4投射局内实时绿激光束' },
-      { slot: 'mag', icon: '🔋', title: '弹匣与供弹具 (МАГАЗИН)', desc: '并联快拔弹匣极速换弹，扩容弹匣/弹鼓提供持久火力压制' }
+      { slot: 'muzzle', icon: pxIcon('sound_off', 13), title: '枪口装置 (ДУЛЬНЫЙ СРЕЗ)', desc: '消音器大幅降低惊怪噪音，制退器/收束器提升精准与威力' },
+      { slot: 'optic', icon: pxIcon('sniper', 13), title: '光学瞄具 (ПРИЦЕЛ)', desc: '红点/全息改善散布，高倍镜延伸视野，T-12W热成像高亮锁敌' },
+      { slot: 'grip', icon: pxIcon('wrench', 13), title: '下挂握把 / 战术激光 (ЦЕВЬЁ)', desc: '战术握把降低散布提升机动，Perst-4投射局内实时绿激光束' },
+      { slot: 'mag', icon: pxIcon('ammo', 13), title: '弹匣与供弹具 (МАГАЗИН)', desc: '并联快拔弹匣极速换弹，扩容弹匣/弹鼓提供持久火力压制' }
     ];
 
     const allOwnedAttachments: Array<{ st: ItemStack; srcLabel: string }> = [
@@ -1566,13 +1566,13 @@ export class GameUI {
                 return `
                   <div style="margin-top:8px; padding:7px 9px; background:rgba(0,0,0,0.34); border-radius:5px; border:1px solid rgba(110,145,120,0.35);">
                     <div style="display:flex; justify-content:space-between; align-items:center; font-size:11px; gap:8px; flex-wrap:wrap;">
-                      <span>🔧 枪械耐久：<strong style="color:${gMeta.color};">${gCond}% (${gMeta.label})</strong> ${gCond < 35 ? '<span style="color:#ff5c66;">⚠️ 局内极易卡壳！</span>' : gCond < 55 ? '<span style="color:#ffd24c;">精度略降</span>' : ''}</span>
+                      <span>${pxIcon('wrench', 12)} 枪械耐久：<strong style="color:${gMeta.color};">${gCond}% (${gMeta.label})</strong> ${gCond < 35 ? '<span style="color:#d95a63;">易卡壳</span>' : gCond < 55 ? '<span style="color:#e6b44c;">精度略降</span>' : ''}</span>
                       ${
                         rep.missing > 0
-                          ? `<button class="pz-btn ${this.save.rubles >= finalCost ? 'pz-btn-amber' : ''}" data-repair-gun="${gunStack.uid}" ${this.save.rubles < finalCost ? 'disabled' : ''} style="padding:3px 9px; font-size:11px;">
-                              🛠️ 修复至100% (₽${finalCost.toLocaleString()}${hasBoltParts ? ' · 耗1零件7折' : ''})
+                          ? `<button class="pz-btn ${this.save.rubles >= finalCost ? 'pz-btn-amber' : ''}" data-repair-gun="${gunStack.uid}" ${this.save.rubles < finalCost ? 'disabled' : ''} style="padding:3px 9px; font-size:11px; display:inline-flex; align-items:center; gap:4px;">
+                              ${pxIcon('wrench', 11)} 修复至100% (₽${finalCost.toLocaleString()}${hasBoltParts ? ' · 7折' : ''})
                             </button>`
-                          : `<span style="color:#5dff8e; font-size:11px; font-weight:700;">✓ 机械状态完美</span>`
+                          : `<span style="color:#69c983; font-size:11px; font-weight:700;">✓ 机械状态完美</span>`
                       }
                     </div>
                     <div class="bar-track" style="height:6px; margin-top:5px;">
@@ -1584,10 +1584,10 @@ export class GameUI {
               <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;">
                 ${
                   this.save.loadout.primary?.uid !== gunStack.uid && this.save.loadout.secondary?.uid !== gunStack.uid
-                    ? `<button class="pz-btn pz-btn-green" data-equip-from-bench="${gunStack.uid}">🔫 立即装备上身</button>`
+                    ? `<button class="pz-btn pz-btn-green" data-equip-from-bench="${gunStack.uid}">${pxIcon('gun', 12)} 立即装备上身</button>`
                     : `<span class="stat-chip" style="font-size:11px; color:var(--pz-green); border-color:var(--pz-green);">✓ 当前已装备出击</span>`
                 }
-                <button class="pz-btn pz-btn-amber" data-goto-shop-cat="mod">🛒 采购更多改装配件</button>
+                <button class="pz-btn pz-btn-amber" data-goto-shop-cat="mod">${pxIcon('shop', 12)} 采购更多改装配件</button>
               </div>
             </div>
 
