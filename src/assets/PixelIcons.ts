@@ -1,4 +1,4 @@
-import { WeaponClass } from '../types/game';
+import { ItemDef, WeaponClass } from '../types/game';
 
 /**
  * Crisp 16x16 integer-grid pixel-art SVG icon set for Pocket Zone: Extraction.
@@ -428,3 +428,462 @@ export const WEAPON_CLASS_META: Record<WeaponClass, WeaponClassTacticalMeta> = {
     icon: 'lmg'
   }
 };
+
+/* ================= BESPOKE PIXEL-ART ITEM ICONS (ALL 76 ITEMS) ================= */
+
+const WEAPON_ITEM_SVG: Record<string, { w: number; h: number; body: string }> = {
+  pistol: {
+    w: 16,
+    h: 16,
+    body: `
+      <rect x="2" y="4" width="10" height="3" fill="#9eaab3"/>
+      <rect x="2" y="4" width="10" height="1" fill="#cad4db"/>
+      <rect x="12" y="5" width="2" height="1" fill="#5e6b75"/>
+      <rect x="3" y="7" width="3" height="6" fill="#3e464d"/>
+      <rect x="4" y="8" width="1" height="4" fill="#63513a"/>
+      <rect x="6" y="7" width="3" height="2" fill="#6b7780"/>
+      <rect x="7" y="8" width="1" height="1" fill="#181c20"/>
+    `
+  },
+  revolver: {
+    w: 16,
+    h: 16,
+    body: `
+      <rect x="1" y="5" width="12" height="2" fill="#a8b5bf"/>
+      <rect x="1" y="5" width="12" height="1" fill="#d9e2e8"/>
+      <rect x="13" y="5" width="2" height="2" fill="#6d7b85"/>
+      <rect x="4" y="7" width="4" height="3" fill="#5a656e"/>
+      <rect x="5" y="7" width="2" height="2" fill="#7c8a94"/>
+      <rect x="2" y="9" width="3" height="4" fill="#6e472b"/>
+      <rect x="3" y="10" width="1" height="3" fill="#8f603c"/>
+    `
+  },
+  smg: {
+    w: 24,
+    h: 14,
+    body: `
+      <rect x="1" y="5" width="4" height="2" fill="#4e5961"/>
+      <rect x="1" y="7" width="1" height="2" fill="#4e5961"/>
+      <rect x="5" y="4" width="12" height="4" fill="#63707a"/>
+      <rect x="6" y="4" width="10" height="1" fill="#92a0ab"/>
+      <rect x="17" y="5" width="5" height="2" fill="#49535c"/>
+      <rect x="22" y="5" width="1" height="2" fill="#7c8b96"/>
+      <rect x="12" y="8" width="2" height="5" fill="#2e353b"/>
+      <rect x="13" y="9" width="1" height="3" fill="#4c5761"/>
+      <rect x="7" y="8" width="2" height="4" fill="#3a4249"/>
+    `
+  },
+  shotgun: {
+    w: 26,
+    h: 12,
+    body: `
+      <rect x="1" y="5" width="6" height="4" fill="#7d4f2d"/>
+      <rect x="2" y="5" width="5" height="1" fill="#a66d42"/>
+      <rect x="7" y="4" width="16" height="2" fill="#6d7a85"/>
+      <rect x="8" y="4" width="14" height="1" fill="#a8b5bf"/>
+      <rect x="7" y="6" width="14" height="2" fill="#4e5a63"/>
+      <rect x="12" y="6" width="5" height="2" fill="#8a5630"/>
+      <rect x="23" y="4" width="2" height="2" fill="#3d464d"/>
+    `
+  },
+  ak: {
+    w: 26,
+    h: 13,
+    body: `
+      <rect x="1" y="5" width="5" height="4" fill="#82522d"/>
+      <rect x="1" y="5" width="4" height="1" fill="#ab7040"/>
+      <rect x="6" y="4" width="11" height="3" fill="#505b63"/>
+      <rect x="7" y="4" width="9" height="1" fill="#7c8994"/>
+      <rect x="14" y="4" width="4" height="2" fill="#915d34"/>
+      <rect x="17" y="5" width="7" height="1" fill="#626f78"/>
+      <rect x="24" y="4" width="1" height="2" fill="#3f4950"/>
+      <rect x="12" y="7" width="3" height="4" fill="#734526"/>
+      <rect x="13" y="10" width="2" height="2" fill="#5e371e"/>
+      <rect x="7" y="7" width="2" height="4" fill="#3b434a"/>
+    `
+  },
+  sniper: {
+    w: 28,
+    h: 12,
+    body: `
+      <rect x="1" y="5" width="6" height="4" fill="#5b664f"/>
+      <rect x="7" y="5" width="10" height="2" fill="#4e5961"/>
+      <rect x="17" y="5" width="9" height="1" fill="#7a8894"/>
+      <rect x="26" y="4" width="1" height="3" fill="#9eb0bd"/>
+      <rect x="8" y="2" width="7" height="2" fill="#293138"/>
+      <rect x="9" y="2" width="2" height="2" fill="#67c4d1"/>
+      <rect x="14" y="2" width="1" height="2" fill="#e6b44c"/>
+      <rect x="12" y="7" width="2" height="3" fill="#3b434a"/>
+      <rect x="8" y="7" width="2" height="3" fill="#4f5945"/>
+    `
+  },
+  vss: {
+    w: 26,
+    h: 12,
+    body: `
+      <rect x="1" y="5" width="6" height="4" fill="#785030"/>
+      <rect x="2" y="6" width="3" height="2" fill="#181c20"/>
+      <rect x="7" y="4" width="8" height="3" fill="#465057"/>
+      <rect x="15" y="4" width="10" height="3" fill="#2d343a"/>
+      <rect x="16" y="4" width="8" height="1" fill="#596670"/>
+      <rect x="8" y="2" width="6" height="2" fill="#242b30"/>
+      <rect x="9" y="2" width="1" height="2" fill="#67c4d1"/>
+      <rect x="12" y="7" width="2" height="4" fill="#2d3338"/>
+    `
+  },
+  lmg: {
+    w: 28,
+    h: 14,
+    body: `
+      <rect x="1" y="5" width="5" height="4" fill="#63533d"/>
+      <rect x="6" y="4" width="12" height="4" fill="#535f69"/>
+      <rect x="7" y="4" width="10" height="1" fill="#82909c"/>
+      <rect x="18" y="5" width="8" height="2" fill="#414b52"/>
+      <rect x="26" y="4" width="1" height="3" fill="#7a8894"/>
+      <rect x="11" y="8" width="5" height="5" fill="#4f6142"/>
+      <rect x="12" y="9" width="3" height="1" fill="#e6b44c"/>
+      <rect x="21" y="7" width="1" height="5" fill="#2f373d"/>
+      <rect x="23" y="7" width="1" height="5" fill="#2f373d"/>
+    `
+  }
+};
+
+function attachmentSvgBody(id: string): string {
+  if (id === 'mod_choke_12g') {
+    return `
+      <rect x="4" y="5" width="8" height="6" fill="#63707a"/>
+      <rect x="5" y="6" width="6" height="4" fill="#8d9ca6"/>
+      <rect x="12" y="6" width="2" height="4" fill="#3a434a"/>
+      <rect x="2" y="6" width="2" height="4" fill="#e68d4c"/>
+    `;
+  }
+  if (id === 'mod_comp_dtk') {
+    return `
+      <rect x="2" y="6" width="12" height="4" fill="#5e6b75"/>
+      <rect x="3" y="5" width="10" height="1" fill="#9aa8b2"/>
+      <rect x="5" y="6" width="2" height="3" fill="#181c20"/>
+      <rect x="9" y="6" width="2" height="3" fill="#181c20"/>
+    `;
+  }
+  if (id.startsWith('mod_supp_')) {
+    const tint = id === 'mod_supp_alpha' ? '#3d4c54' : '#4a5748';
+    const hi = id === 'mod_supp_alpha' ? '#6b828f' : '#73856f';
+    return `
+      <rect x="2" y="5" width="12" height="6" fill="${tint}"/>
+      <rect x="3" y="5" width="10" height="2" fill="${hi}"/>
+      <rect x="4" y="10" width="8" height="1" fill="#242b26"/>
+      <rect x="1" y="6" width="1" height="4" fill="#8fa0ab"/>
+      <rect x="14" y="7" width="1" height="2" fill="#181c20"/>
+    `;
+  }
+  if (id === 'mod_optic_thermal') {
+    return `
+      <rect x="2" y="4" width="12" height="7" fill="#303840"/>
+      <rect x="3" y="5" width="7" height="5" fill="#1a121c"/>
+      <rect x="4" y="6" width="5" height="3" fill="#e67e3c"/>
+      <rect x="5" y="7" width="2" height="1" fill="#fff099"/>
+      <rect x="10" y="5" width="3" height="5" fill="#4f5c66"/>
+      <rect x="5" y="11" width="6" height="2" fill="#596670"/>
+    `;
+  }
+  if (id === 'mod_optic_pso1') {
+    return `
+      <rect x="1" y="5" width="14" height="5" fill="#49574e"/>
+      <rect x="2" y="5" width="12" height="1" fill="#778a7d"/>
+      <rect x="1" y="6" width="2" height="3" fill="#67c4d1"/>
+      <rect x="13" y="6" width="2" height="3" fill="#9ce8f2"/>
+      <rect x="6" y="3" width="4" height="2" fill="#e6b44c"/>
+      <rect x="5" y="10" width="6" height="3" fill="#353f38"/>
+    `;
+  }
+  if (id.startsWith('mod_optic_')) {
+    return `
+      <rect x="3" y="4" width="10" height="6" fill="#38424a"/>
+      <rect x="4" y="5" width="8" height="4" fill="#162126"/>
+      <rect x="7" y="6" width="2" height="2" fill="#ff4d5a"/>
+      <rect x="4" y="10" width="8" height="2" fill="#596670"/>
+    `;
+  }
+  if (id === 'mod_laser_perst') {
+    return `
+      <rect x="2" y="5" width="10" height="6" fill="#3d493c"/>
+      <rect x="10" y="6" width="3" height="4" fill="#1e241d"/>
+      <rect x="11" y="7" width="4" height="2" fill="#69f08a"/>
+      <rect x="4" y="4" width="4" height="1" fill="#7c8f7a"/>
+    `;
+  }
+  if (id.startsWith('mod_grip_')) {
+    return `
+      <rect x="4" y="3" width="8" height="3" fill="#596670"/>
+      <rect x="6" y="6" width="4" height="8" fill="#3e474f"/>
+      <rect x="7" y="7" width="2" height="6" fill="#788894"/>
+    `;
+  }
+  if (id === 'mod_mag_drum') {
+    return `
+      <rect x="6" y="2" width="4" height="4" fill="#596670"/>
+      <rect x="3" y="5" width="10" height="9" fill="#353e45"/>
+      <rect x="4" y="6" width="8" height="7" fill="#4f5c66"/>
+      <rect x="6" y="8" width="4" height="3" fill="#e6b44c"/>
+    `;
+  }
+  return `
+    <rect x="5" y="2" width="6" height="4" fill="#4d5861"/>
+    <rect x="6" y="6" width="5" height="5" fill="#705136"/>
+    <rect x="7" y="10" width="5" height="4" fill="#5e422b"/>
+    <rect x="5" y="3" width="6" height="1" fill="#e6b44c"/>
+  `;
+}
+
+function armorSvgBody(def: ItemDef): string {
+  const c1 = def.armor?.suitColor ?? '#4f6152';
+  const c2 = def.armor?.accentColor ?? '#344036';
+  const isExo = def.id === 'exo_suit';
+  return `
+    <rect x="4" y="2" width="3" height="2" fill="${c2}"/>
+    <rect x="9" y="2" width="3" height="2" fill="${c2}"/>
+    <rect x="3" y="4" width="10" height="9" fill="${c1}"/>
+    <rect x="5" y="5" width="6" height="5" fill="${c2}"/>
+    <rect x="6" y="6" width="4" height="2" fill="${isExo ? '#67c4d1' : '#8fa0ab'}"/>
+    ${isExo ? `<rect x="2" y="4" width="2" height="6" fill="#788894"/><rect x="12" y="4" width="2" height="6" fill="#788894"/><rect x="7" y="2" width="2" height="2" fill="#e6b44c"/>` : ''}
+    <rect x="4" y="11" width="8" height="2" fill="${c2}"/>
+  `;
+}
+
+function backpackSvgBody(id: string): string {
+  const col =
+    id === 'raid_6sh118' ? '#4f5e42' : id === 'berkut_pack' ? '#5e6b4a' : id === 'hunter_pack' ? '#70583c' : '#635d4f';
+  const hi =
+    id === 'raid_6sh118' ? '#738762' : id === 'berkut_pack' ? '#829468' : id === 'hunter_pack' ? '#967652' : '#877f6d';
+  return `
+    <rect x="5" y="2" width="6" height="2" fill="${hi}"/>
+    <rect x="3" y="4" width="10" height="10" fill="${col}"/>
+    <rect x="2" y="6" width="2" height="6" fill="${hi}"/>
+    <rect x="12" y="6" width="2" height="6" fill="${hi}"/>
+    <rect x="4" y="5" width="8" height="3" fill="${hi}"/>
+    <rect x="6" y="9" width="4" height="3" fill="#2c332d"/>
+    <rect x="7" y="8" width="2" height="2" fill="#e6b44c"/>
+  `;
+}
+
+function ammoSvgBody(def: ItemDef): string {
+  const cal = def.caliber ?? '9x18';
+  if (cal === '12g') {
+    return `
+      <rect x="3" y="4" width="4" height="9" fill="#c93e46"/>
+      <rect x="3" y="11" width="4" height="2" fill="#e6b44c"/>
+      <rect x="9" y="4" width="4" height="9" fill="#c93e46"/>
+      <rect x="9" y="11" width="4" height="2" fill="#e6b44c"/>
+      <rect x="4" y="5" width="1" height="5" fill="#f0868c"/>
+      <rect x="10" y="5" width="1" height="5" fill="#f0868c"/>
+    `;
+  }
+  const boxCol =
+    cal === '9x18' ? '#5e6b75' : cal === '545' ? '#496b59' : cal === '762x39' ? '#70583c' : cal === '9x39' ? '#363b42' : '#6b6036';
+  const tipCol = cal === '9x39' ? '#c93e46' : cal === '545' ? '#69c983' : '#e6b44c';
+  return `
+    <rect x="2" y="5" width="12" height="9" fill="${boxCol}"/>
+    <rect x="3" y="6" width="10" height="7" fill="#1e2429" opacity="0.35"/>
+    <rect x="4" y="2" width="2" height="4" fill="#d4a442"/>
+    <rect x="7" y="2" width="2" height="4" fill="#d4a442"/>
+    <rect x="10" y="2" width="2" height="4" fill="#d4a442"/>
+    <rect x="4" y="2" width="2" height="1" fill="${tipCol}"/>
+    <rect x="7" y="2" width="2" height="1" fill="${tipCol}"/>
+    <rect x="10" y="2" width="2" height="1" fill="${tipCol}"/>
+    <rect x="4" y="9" width="8" height="2" fill="${tipCol}"/>
+  `;
+}
+
+function medSvgBody(id: string): string {
+  if (id === 'bandage') return PIXEL_PATHS.bandage;
+  if (id === 'ai2_medkit') {
+    return `
+      <rect x="3" y="3" width="10" height="10" fill="#e67e35"/>
+      <rect x="4" y="4" width="8" height="8" fill="#f0954d"/>
+      <rect x="7" y="5" width="2" height="6" fill="#fff2de"/>
+      <rect x="5" y="7" width="6" height="2" fill="#fff2de"/>
+    `;
+  }
+  if (id === 'army_medkit') {
+    return `
+      <rect x="2" y="4" width="12" height="10" fill="#4f6e52"/>
+      <rect x="5" y="2" width="6" height="2" fill="#344a36"/>
+      <rect x="4" y="6" width="8" height="6" fill="#d9e0e6"/>
+      <rect x="7" y="7" width="2" height="4" fill="#d95a63"/>
+      <rect x="6" y="8" width="4" height="2" fill="#d95a63"/>
+    `;
+  }
+  if (id === 'antirad_vodka') {
+    return `
+      <rect x="6" y="2" width="4" height="3" fill="#c94952"/>
+      <rect x="5" y="5" width="6" height="9" fill="#9cc7db"/>
+      <rect x="6" y="6" width="2" height="7" fill="#d6f0fa"/>
+      <rect x="5" y="8" width="6" height="4" fill="#e6e1d5"/>
+      <rect x="6" y="9" width="4" height="1" fill="#4f88c2"/>
+    `;
+  }
+  if (id === 'antirad_pills') {
+    return `
+      <rect x="3" y="4" width="10" height="9" fill="#d9e0e6"/>
+      <rect x="4" y="5" width="3" height="3" fill="#e6b44c"/>
+      <rect x="9" y="5" width="3" height="3" fill="#e6b44c"/>
+      <rect x="4" y="9" width="3" height="3" fill="#c8d94c"/>
+      <rect x="9" y="9" width="3" height="3" fill="#c8d94c"/>
+    `;
+  }
+  // Tushonka tin can
+  return `
+    <rect x="3" y="5" width="10" height="8" fill="#c94952"/>
+    <rect x="3" y="4" width="10" height="2" fill="#b8c4cc"/>
+    <rect x="3" y="12" width="10" height="1" fill="#8fa0ab"/>
+    <rect x="4" y="7" width="8" height="3" fill="#e6b44c"/>
+    <rect x="6" y="8" width="4" height="1" fill="#5e371e"/>
+  `;
+}
+
+function valuableSvgBody(id: string): string {
+  if (id === 'scrap_bolts') {
+    return `
+      <rect x="3" y="5" width="5" height="5" fill="#7d8f99"/>
+      <rect x="4" y="6" width="3" height="3" fill="#181c20"/>
+      <rect x="8" y="4" width="5" height="5" fill="#9fb0ba"/>
+      <rect x="9" y="5" width="3" height="3" fill="#181c20"/>
+      <rect x="5" y="10" width="6" height="3" fill="#b8844c"/>
+    `;
+  }
+  if (id === 'mutant_claw') {
+    return `
+      <rect x="9" y="3" width="3" height="4" fill="#d9d1c5"/>
+      <rect x="7" y="5" width="4" height="4" fill="#bfb5a6"/>
+      <rect x="4" y="8" width="5" height="4" fill="#998f80"/>
+      <rect x="3" y="11" width="3" height="2" fill="#b33942"/>
+      <rect x="10" y="2" width="2" height="2" fill="#f0ebe1"/>
+    `;
+  }
+  if (id === 'stalker_pda') {
+    return `
+      <rect x="2" y="3" width="12" height="10" fill="#3a454d"/>
+      <rect x="3" y="4" width="8" height="8" fill="#14291d"/>
+      <rect x="4" y="5" width="5" height="2" fill="#69c983"/>
+      <rect x="4" y="8" width="6" height="1" fill="#4f9963"/>
+      <rect x="12" y="5" width="1" height="2" fill="#e6b44c"/>
+      <rect x="12" y="9" width="1" height="2" fill="#d95a63"/>
+    `;
+  }
+  if (id === 'intel_usb') {
+    return `
+      <rect x="4" y="3" width="8" height="3" fill="#b8c4cc"/>
+      <rect x="5" y="4" width="2" height="1" fill="#36414a"/>
+      <rect x="9" y="4" width="2" height="1" fill="#36414a"/>
+      <rect x="3" y="6" width="10" height="8" fill="#2d3b45"/>
+      <rect x="5" y="8" width="6" height="2" fill="#67c4d1"/>
+      <rect x="7" y="11" width="2" height="1" fill="#69c983"/>
+    `;
+  }
+  if (id === 'military_radio') {
+    return `
+      <rect x="11" y="1" width="1" height="4" fill="#9fb0ba"/>
+      <rect x="4" y="5" width="8" height="10" fill="#465742"/>
+      <rect x="5" y="6" width="6" height="3" fill="#18261a"/>
+      <rect x="6" y="7" width="4" height="1" fill="#69c983"/>
+      <rect x="5" y="10" width="2" height="2" fill="#2c332d"/>
+      <rect x="9" y="10" width="2" height="2" fill="#e6b44c"/>
+    `;
+  }
+  if (id === 'gold_watch') {
+    return `
+      <rect x="6" y="2" width="4" height="2" fill="#e6b44c"/>
+      <rect x="4" y="4" width="8" height="8" fill="#d9a13b"/>
+      <rect x="5" y="5" width="6" height="6" fill="#fff0c2"/>
+      <rect x="7" y="6" width="2" height="3" fill="#2c2414"/>
+      <rect x="7" y="8" width="3" height="1" fill="#2c2414"/>
+      <rect x="6" y="12" width="4" height="2" fill="#b8842a"/>
+    `;
+  }
+  if (id === 'gpu_card') {
+    return `
+      <rect x="1" y="4" width="14" height="8" fill="#2e353b"/>
+      <rect x="2" y="5" width="5" height="6" fill="#4a5661"/>
+      <rect x="9" y="5" width="5" height="6" fill="#4a5661"/>
+      <rect x="4" y="7" width="1" height="2" fill="#67c4d1"/>
+      <rect x="11" y="7" width="1" height="2" fill="#67c4d1"/>
+      <rect x="3" y="12" width="6" height="1" fill="#e6b44c"/>
+    `;
+  }
+  if (id === 'ledx_scanner') {
+    return `
+      <rect x="2" y="3" width="12" height="10" fill="#d9e0e6"/>
+      <rect x="3" y="4" width="10" height="5" fill="#182126"/>
+      <rect x="4" y="5" width="8" height="3" fill="#e6535d"/>
+      <rect x="6" y="6" width="4" height="1" fill="#fff0b0"/>
+      <rect x="4" y="10" width="3" height="2" fill="#d95a63"/>
+      <rect x="9" y="10" width="3" height="2" fill="#596670"/>
+    `;
+  }
+  // Nuclear blackbox
+  return `
+    <rect x="2" y="4" width="12" height="9" fill="#e66c2c"/>
+    <rect x="3" y="5" width="10" height="7" fill="#c94f1e"/>
+    <rect x="5" y="2" width="6" height="2" fill="#3a434a"/>
+    <rect x="4" y="7" width="8" height="3" fill="#1c1f22"/>
+    <rect x="5" y="8" width="2" height="1" fill="#ffd966"/>
+    <rect x="9" y="8" width="2" height="1" fill="#ff4d5a"/>
+  `;
+}
+
+function keycardSvgBody(def: ItemDef): string {
+  const tier = def.keycardTier ?? 'green';
+  const main = tier === 'red' ? '#c9414b' : tier === 'blue' ? '#3d82c4' : '#3ca868';
+  const hi = tier === 'red' ? '#f07880' : tier === 'blue' ? '#7ec0f7' : '#7ae0a3';
+  return `
+    <rect x="1" y="3" width="14" height="10" fill="${main}"/>
+    <rect x="2" y="4" width="12" height="1" fill="${hi}"/>
+    <rect x="3" y="6" width="3" height="3" fill="#ffd261"/>
+    <rect x="8" y="6" width="5" height="1" fill="#f0f5f7"/>
+    <rect x="8" y="8" width="4" height="1" fill="#d6e2e8"/>
+    <rect x="1" y="10" width="14" height="2" fill="#1a1f24"/>
+  `;
+}
+
+function artifactSvgBody(def: ItemDef): string {
+  const g = def.artifact?.glowColor ?? '#67c4d1';
+  return `
+    <rect x="5" y="2" width="6" height="12" fill="${g}" opacity="0.35"/>
+    <rect x="2" y="5" width="12" height="6" fill="${g}" opacity="0.35"/>
+    <rect x="4" y="4" width="8" height="8" fill="${g}"/>
+    <rect x="5" y="3" width="6" height="10" fill="${g}" opacity="0.75"/>
+    <rect x="6" y="6" width="4" height="4" fill="#ffffff" opacity="0.9"/>
+    <rect x="5" y="5" width="2" height="2" fill="#fff7d6"/>
+  `;
+}
+
+/**
+ * Render a razor-sharp pixel-art SVG icon for ANY item in Pocket Zone: Extraction.
+ * When `wideWeapon` is true, horizontal weapon silhouettes render at full wide aspect ratio
+ * inside 2D spatial grids so AKs / SVDs / PKMs look like real weapons laid out in your pack!
+ */
+export function pxItemIcon(def: ItemDef, size = 16, wideWeapon = false, rotated = false): string {
+  if (def.category === 'weapon' && def.weapon) {
+    const spec = WEAPON_ITEM_SVG[def.weapon.spriteStyle] ?? WEAPON_ITEM_SVG.ak;
+    if (wideWeapon) {
+      const w = Math.max(size, Math.round(size * (spec.w / spec.h) * 0.85));
+      const h = Math.round(w * (spec.h / spec.w));
+      const rotStyle = rotated ? ` style="transform:rotate(90deg);"` : '';
+      return `<svg class="px-icon px-item-weapon" width="${w}" height="${h}" viewBox="0 0 ${spec.w} ${spec.h}" shape-rendering="crispEdges"${rotStyle} aria-hidden="true">${spec.body}</svg>`;
+    }
+    return `<svg class="px-icon px-item-weapon" width="${Math.round(size * 1.45)}" height="${size}" viewBox="0 0 ${spec.w} ${spec.h}" shape-rendering="crispEdges" aria-hidden="true">${spec.body}</svg>`;
+  }
+
+  let body = PIXEL_PATHS.crate;
+  if (def.category === 'attachment') body = attachmentSvgBody(def.id);
+  else if (def.category === 'armor') body = armorSvgBody(def);
+  else if (def.category === 'backpack') body = backpackSvgBody(def.id);
+  else if (def.category === 'ammo') body = ammoSvgBody(def);
+  else if (def.category === 'med') body = medSvgBody(def.id);
+  else if (def.category === 'throwable') body = def.id === 'flashbang' ? PIXEL_PATHS.flash : PIXEL_PATHS.grenade;
+  else if (def.category === 'artifact') body = artifactSvgBody(def);
+  else if (def.category === 'valuable') body = valuableSvgBody(def.id);
+  else if (def.category === 'keycard') body = keycardSvgBody(def);
+
+  return `<svg class="px-icon" width="${size}" height="${size}" viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true">${body}</svg>`;
+}

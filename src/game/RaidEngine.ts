@@ -300,6 +300,7 @@ export class RaidEngine {
   private hitmarkerTimer = 0;
   private hitmarkerMax = 0.14;
   private hitmarkerKind: 'hit' | 'armor' | 'crit' | 'kill' = 'hit';
+  private steadyLockSoundPlayed = false;
   // Security Alarm, Flashbang Blind/Ghosting, and Circular Sweep Radar state
   private activeAlarm: { level: AlarmLevel; label: string; timer: number } | null = null;
   private flashBlindTimer = 0;
@@ -504,6 +505,7 @@ export class RaidEngine {
     this.currentDynamicSpreadDeg = 3.5;
     this.hitmarkerTimer = 0;
     this.hitmarkerKind = 'hit';
+    this.steadyLockSoundPlayed = false;
 
     this.killsZombies = 0;
     this.killsBandits = 0;
@@ -2052,6 +2054,14 @@ export class RaidEngine {
     this.playerIsMoving = isMoving;
     this.playerIsSprinting = wantsSprint;
     this.stillTimer = isMoving ? 0 : Math.min(2.0, this.stillTimer + dt);
+    if (activeEff?.weaponClass === 'sniper' && this.stillTimer >= 0.35) {
+      if (!this.steadyLockSoundPlayed) {
+        this.steadyLockSoundPlayed = true;
+        this.sound.playSteadyLock();
+      }
+    } else {
+      this.steadyLockSoundPlayed = false;
+    }
 
     if (isMoving) {
       if (this.openContainer && Math.hypot(inp.moveX, inp.moveY) > 0.45) {
@@ -2305,7 +2315,10 @@ export class RaidEngine {
                 ? 1.1
                 : 1.9;
     this.camShake = Math.min(8.5, this.camShake + (eff.silenced ? shakeAdd * 0.55 : shakeAdd));
-    this.sound.playGunshot(eff.soundKind, eff.silenced, 1.0);
+    this.sound.playGunshot(eff.soundKind, eff.silenced, 1.0, {
+      weaponClass: cls,
+      isSteadyShot
+    });
 
     const muzzleX = this.px + Math.cos(this.aimAngle) * 20;
     const muzzleY = this.py + Math.sin(this.aimAngle) * 20;
@@ -3678,6 +3691,7 @@ export class RaidEngine {
                 : penMult < 0.88
                   ? 'armor'
                   : 'hit';
+            this.sound.playHitFeedback(this.hitmarkerKind);
 
             const popColor = isSteadyCrit
               ? '#ffd966'

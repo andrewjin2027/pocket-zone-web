@@ -1,8 +1,9 @@
-import { AlarmLevel, Rarity } from '../types/game';
+import { AlarmLevel, Rarity, WeaponClass } from '../types/game';
 
 export class SoundManager {
   private ctx: AudioContext | null = null;
   private buffers = new Map<string, AudioBuffer>();
+  private noiseBuffer: AudioBuffer | null = null;
   private ambientSource: AudioBufferSourceNode | null = null;
   private ambientGain: GainNode | null = null;
   private muted = false;
@@ -50,6 +51,16 @@ export class SoundManager {
     }
     if (this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
+    }
+    if (!this.noiseBuffer && this.ctx) {
+      // Pre-generate 1.0s reusable white-noise buffer for layered firearm cracks, tails & casings (zero GC!)
+      const len = Math.floor(this.ctx.sampleRate * 1.0);
+      const nb = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+      const data = nb.getChannelData(0);
+      for (let i = 0; i < len; i++) {
+        data[i] = Math.random() * 2 - 1;
+      }
+      this.noiseBuffer = nb;
     }
     if (!this.loadingStarted) {
       this.loadingStarted = true;
@@ -134,37 +145,172 @@ export class SoundManager {
   public playGunshot(
     kind: 'handgun' | 'shotgun' | 'smg' | 'rifle' | 'heavy',
     silenced = false,
-    distanceFactor = 1.0
+    distanceFactor = 1.0,
+    opts?: { weaponClass?: WeaponClass; isSteadyShot?: boolean }
   ): void {
     if (this.muted) return;
+    this.unlock();
+    const df = Math.max(0.12, Math.min(1.0, distanceFactor));
+    const cls = opts?.weaponClass;
+    const isPlayerShot = df >= 0.92;
+
     if (silenced) {
-      // Crisp suppressed VSS "thwip" synth + subtle mechanical click
-      this.playSuppressedShot(0.42 * distanceFactor);
+      // 3-layer tactical suppressed "thwip-chuff-clack" (replaces flat single beep!)
+      this.playSuppressedShot(0.46 * df, cls, isPlayerShot);
       return;
     }
+
     const key = `${kind}_fire`;
-    const vol = (kind === 'shotgun' || kind === 'heavy' ? 0.58 : 0.46) * distanceFactor;
-    const rate = 0.95 + Math.random() * 0.1;
-    if (!this.playBuffer(key, vol, rate)) {
-      this.playTone(150, 50, 0.09, 'sawtooth', vol * 0.5);
+    const isSniper = cls === 'sniper';
+    const isShotgun = cls === 'shotgun' || kind === 'shotgun';
+    const isLmg = cls === 'lmg';
+    const baseVol = (isShotgun || isSniper || kind === 'heavy' ? 0.56 : isLmg ? 0.5 : 0.44) * df;
+    const pitchJitter = isSniper
+      ? 0.88 + Math.random() * 0.06
+      : isLmg
+        ? 0.9 + Math.random() * 0.08
+        : isShotgun
+          ? 0.92 + Math.random() * 0.08
+          : 0.95 + Math.random() * 0.1;
+
+    // Layer 1: Organic recorded sample body
+    if (!this.playBuffer(key, baseVol, pitchJitter)) {
+      this.playTone(isSniper ? 180 : 145, 42, isShotgun ? 0.14 : 0.09, 'sawtooth', baseVol * 0.45);
+    }
+
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+
+    // Layer 2: Sub-bass chamber punch (gives tactile weight!)
+    const punchFreq = isShotgun ? 115 : isSniper ? 150 : isLmg ? 128 : cls === 'smg' ? 175 : 155;
+    const punchDur = isShotgun ? 0.14 : isSniper ? 0.15 : isLmg ? 0.1 : 0.075;
+    const punchVol = (isShotgun || isSniper ? 0.34 : isLmg ? 0.24 : cls === 'smg' ? 0.12 : 0.16) * df;
+    this.playLayeredOsc(now, punchFreq, 34, punchDur, 'sine', punchVol);
+
+    // Layer 3: High-frequency supersonic crack / transient snap
+    const crackVol = (isSniper ? 0.26 : opts?.isSteadyShot ? 0.3 : isShotgun ? 0.22 : cls === 'smg' ? 0.13 : 0.16) * df;
+    const crackFreq = isSniper ? 2600 : isShotgun ? 1150 : cls === 'smg' ? 2400 : 1900;
+    this.playNoiseBurst(now, isSniper ? 0.055 : 0.035, crackFreq, 'highpass', 1.0, crackVol);
+
+    // Layer 4: Environmental rolling tail / canyon echo (distinct per caliber!)
+    const tailDur = isSniper ? 0.56 : isShotgun ? 0.38 : isLmg ? 0.26 : kind === 'rifle' ? 0.24 : 0.16;
+    const tailVol = (isSniper ? 0.22 : isShotgun ? 0.18 : isLmg ? 0.12 : 0.09) * df;
+    this.playNoiseBurst(now + 0.025, tailDur, isSniper ? 780 : 620, 'lowpass', 0.8, tailVol);
+
+    // Layer 5: Delayed mechanical bolt/slide cycle clack (subtle metallic realism!)
+    if (isPlayerShot) {
+      const boltDelay = isSniper ? 0.12 : isShotgun ? 0.095 : isLmg ? 0.048 : cls === 'smg' ? 0.036 : 0.058;
+      this.playNoiseBurst(now + boltDelay, 0.026, isSniper ? 3200 : 2500, 'bandpass', 4.5, isSniper ? 0.12 : 0.07);
+
+      // Layer 6: Delayed spent brass casing clink (or dull plastic hull thump for 12G shotgun!)
+      const casingDelay = 0.25 + Math.random() * 0.14;
+      if (isShotgun) {
+        this.playLayeredOsc(now + casingDelay, 210 + Math.random() * 45, 95, 0.045, 'triangle', 0.055);
+      } else if (cls !== 'smg' || Math.random() < 0.45) {
+        const pingBase = isSniper || isLmg ? 3900 : 4800;
+        this.playLayeredOsc(now + casingDelay, pingBase + Math.random() * 850, pingBase * 0.92, 0.032, 'sine', 0.036);
+      }
     }
   }
 
-  private playSuppressedShot(vol: number): void {
+  private playSuppressedShot(vol: number, cls?: WeaponClass, isPlayerShot = true): void {
     this.unlock();
     if (!this.ctx) return;
     const now = this.ctx.currentTime;
+    const isHeavy = cls === 'sniper' || cls === 'lmg';
+    // Damped pneumatic thump
+    this.playLayeredOsc(now, isHeavy ? 250 : 320, 62, isHeavy ? 0.075 : 0.058, 'triangle', vol * 0.72);
+    // Tight muffled gas chuff
+    this.playNoiseBurst(now, isHeavy ? 0.068 : 0.048, isHeavy ? 1400 : 1900, 'bandpass', 2.2, vol * 0.48);
+    // Audible crisp metallic bolt action clack!
+    if (isPlayerShot) {
+      this.playNoiseBurst(now + 0.045, 0.024, 3400, 'bandpass', 5.0, vol * 0.3);
+      if (cls === 'sniper') {
+        this.playLayeredOsc(now + 0.31, 4100 + Math.random() * 600, 3800, 0.028, 'sine', 0.025);
+      }
+    }
+  }
+
+  /**
+   * Layered Hitmarker audio feedback matching crosshair × flash:
+   * hit = tight thud tick, armor = metallic deflection ping, crit = bright double-tick, kill = visceral confirm chime!
+   */
+  public playHitFeedback(kind: 'hit' | 'armor' | 'crit' | 'kill'): void {
+    if (this.muted) return;
+    this.unlock();
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    if (kind === 'armor') {
+      this.playLayeredOsc(now, 2150 + Math.random() * 300, 1480, 0.055, 'triangle', 0.14);
+      this.playNoiseBurst(now, 0.022, 3800, 'bandpass', 6, 0.08);
+    } else if (kind === 'crit') {
+      this.playLayeredOsc(now, 1420, 1960, 0.045, 'triangle', 0.16);
+      this.playLayeredOsc(now + 0.032, 2240, 2600, 0.065, 'sine', 0.14);
+    } else if (kind === 'kill') {
+      this.playLayeredOsc(now, 160, 52, 0.12, 'sine', 0.24);
+      this.playLayeredOsc(now + 0.02, 740, 980, 0.09, 'triangle', 0.16);
+      this.playLayeredOsc(now + 0.065, 1180, 1340, 0.08, 'sine', 0.11);
+    } else {
+      this.playLayeredOsc(now, 960 + Math.random() * 120, 620, 0.024, 'triangle', 0.085);
+    }
+  }
+
+  /**
+   * Ultra-subtle optic breath-lock click once when Sniper enters Steady-Aim bonus!
+   */
+  public playSteadyLock(): void {
+    if (this.muted) return;
+    this.unlock();
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    this.playLayeredOsc(now, 1680, 1920, 0.028, 'sine', 0.055);
+  }
+
+  private playLayeredOsc(
+    startTime: number,
+    startFreq: number,
+    endFreq: number,
+    duration: number,
+    type: OscillatorType,
+    vol: number
+  ): void {
+    if (!this.ctx) return;
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(340, now);
-    osc.frequency.exponentialRampToValueAtTime(75, now + 0.065);
-    gain.gain.setValueAtTime(vol, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
+    osc.type = type;
+    osc.frequency.setValueAtTime(Math.max(20, startFreq), startTime);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), startTime + duration);
+    gain.gain.setValueAtTime(Math.max(0.0005, vol), startTime);
+    gain.gain.exponentialRampToValueAtTime(0.0005, startTime + duration);
     osc.connect(gain);
     gain.connect(this.ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.075);
+    osc.start(startTime);
+    osc.stop(startTime + duration + 0.015);
+  }
+
+  private playNoiseBurst(
+    startTime: number,
+    duration: number,
+    filterFreq: number,
+    filterType: BiquadFilterType,
+    q: number,
+    vol: number
+  ): void {
+    if (!this.ctx || !this.noiseBuffer) return;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = filterType;
+    filter.frequency.setValueAtTime(filterFreq, startTime);
+    filter.Q.setValueAtTime(q, startTime);
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(Math.max(0.0005, vol), startTime);
+    gain.gain.exponentialRampToValueAtTime(0.0005, startTime + duration);
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.ctx.destination);
+    src.start(startTime, Math.random() * Math.max(0.1, 0.9 - duration));
+    src.stop(startTime + duration + 0.02);
   }
 
   public playReload(kind: 'handgun' | 'shotgun' | 'smg' | 'rifle' | 'heavy'): void {

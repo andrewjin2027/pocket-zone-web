@@ -1,4 +1,4 @@
-import { WEAPON_CLASS_META, pxIcon, weatherIconName } from '../assets/PixelIcons';
+import { WEAPON_CLASS_META, pxIcon, pxItemIcon, weatherIconName } from '../assets/PixelIcons';
 import { TILE_SIZE, drawPixelStalker } from '../assets/PixelSprites';
 import { SoundManager } from '../audio/SoundManager';
 import { RaidInput } from '../core/RaidInput';
@@ -388,10 +388,11 @@ export class GameUI {
 
     const fmtEquipGunLine = (def: typeof pGun, eff: typeof pEff) => {
       if (!def || !eff) return '<span style="color:#888;">未装备</span>';
-      const modIcons = eff.installedMods.map((m) => m.icon).join('');
-      return `<strong>${def.icon} ${def.cnName}</strong> ${modIcons ? `<span style="color:var(--pz-cyan); font-size:12px;">[${modIcons}]</span>` : ''}
-        <div style="font-size:11px; color:#aec0b3; margin-top:2px;">
-          ${eff.classCn} · 💥${eff.pellets > 1 ? `${eff.damage}×${eff.pellets}` : eff.damage} ｜ ⚡${eff.rpm}发/分 ｜ 📏射程${eff.rangeMeters}m ｜ 👁️视野${Math.round(eff.visionRangePx / 18)}m/${eff.visionFovDeg}° ｜ 🔊${eff.silenced ? `🔇消音${eff.noiseMeters}m` : `噪音${eff.noiseMeters}m`} ｜ 🛡️穿甲Lv.${eff.armorPen}
+      const clsMeta = WEAPON_CLASS_META[eff.weaponClass];
+      const modIcons = eff.installedMods.map((m) => pxItemIcon(m, 12)).join('');
+      return `<strong style="display:inline-flex; align-items:center; gap:5px; flex-wrap:wrap;">${pxItemIcon(def, 15)} <span class="wc-badge" style="color:${clsMeta.color};">${clsMeta.code}</span> ${def.cnName}</strong> ${modIcons ? `<span style="display:inline-flex; align-items:center; gap:2px; vertical-align:-2px; margin-left:3px;">${modIcons}</span>` : ''}
+        <div style="font-size:11px; color:#aec0b3; margin-top:2px; font-family:var(--pz-mono);">
+          ${eff.classCn} · 伤${eff.pellets > 1 ? `${eff.damage}×${eff.pellets}` : eff.damage} ｜ ${eff.rpm}RPM ｜ 射程${eff.rangeMeters}m ｜ 视野${Math.round(eff.visionRangePx / 18)}m/${eff.visionFovDeg}° ｜ ${eff.silenced ? `消音${eff.noiseMeters}m` : `噪音${eff.noiseMeters}m`} ｜ <span style="white-space:nowrap;">穿甲Lv.${eff.armorPen}</span>
         </div>`;
     };
 
@@ -449,12 +450,12 @@ export class GameUI {
             <div style="display:flex; flex-direction:column; gap:7px; font-size:13px;">
               <div>主武器：${fmtEquipGunLine(pGun, pEff)}</div>
               <div>副武器：${fmtEquipGunLine(sGun, sEff)}</div>
-              <div>护甲防护：<strong>${
+              <div>护甲防护：<strong style="display:inline-flex; align-items:center; gap:5px; flex-wrap:wrap;">${
                 armor
-                  ? `${armor.icon} ${armor.cnName} <span style="font-size:11px; color:#9de8c0;">(☢️辐${Math.round((armor.armor?.radProtection ?? 0) * 100)}% 🩸血${Math.round((armor.armor?.bleedProtection ?? 0) * 100)}% ☠️毒${Math.round((armor.armor?.poisonProtection ?? 0) * 100)}%)</span>`
-                  : '<span style="color:#ff7b82;">无护甲 (易受伤/无法硬抗异象!)</span>'
+                  ? `${pxItemIcon(armor, 14)} ${armor.cnName} <span style="font-size:11px; color:#9de8c0; font-family:var(--pz-mono);">(辐${Math.round((armor.armor?.radProtection ?? 0) * 100)}% 血${Math.round((armor.armor?.bleedProtection ?? 0) * 100)}% 毒${Math.round((armor.armor?.poisonProtection ?? 0) * 100)}%)</span>`
+                  : '<span style="color:#e0727a;">无护甲（难以硬抗异象）</span>'
               }</strong></div>
-              <div>战术背包：<strong>${pack ? `${pack.icon} ${pack.cnName}` : '基础行囊'}</strong>（${bpD.cols}×${bpD.rows} 网格 · 已占 ${bpUsed}/${bpD.cols * bpD.rows} 格）</div>
+              <div>战术背包：<strong style="display:inline-flex; align-items:center; gap:5px;">${pack ? `${pxItemIcon(pack, 14)} ${pack.cnName}` : '基础行囊'}</strong>（${bpD.cols}×${bpD.rows} 网格 · 已占 ${bpUsed}/${bpD.cols * bpD.rows} 格）</div>
               <div>🔒 保险安全箱：<strong style="color:var(--pz-cyan);">${safeD.cols}×${safeD.rows} 网格 (已占 ${safeUsed}/${safeD.cols * safeD.rows} 格)</strong>（手动拼图摆放 · 阵亡不掉！）</div>
               ${
                 art.hpRegenPerSec > 0 || art.speedBonus > 0 || art.damageReductionBonus > 0
@@ -523,7 +524,7 @@ export class GameUI {
         ${
           eff.installedMods.length > 0
             ? `<div class="mod-badge-strip">${eff.installedMods
-                .map((m) => `<span class="mod-chip">${m.icon} ${m.shortTag}</span>`)
+                .map((m) => `<span class="mod-chip">${pxItemIcon(m, 11)} ${m.shortTag}</span>`)
                 .join('')}</div>`
             : ''
         }
@@ -539,7 +540,7 @@ export class GameUI {
         style="background:${rm.bg}; border-color:${rm.border};">
         <div>
           <div class="item-head">
-            <span style="color:${rm.color};">${def.icon} ${def.cnName}</span>
+            <span style="color:${rm.color}; display:inline-flex; align-items:center; gap:5px; min-width:0;">${pxItemIcon(def, 16)} <span style="overflow:hidden; text-overflow:ellipsis;">${def.cnName}</span></span>
             <span class="grid-size-pill">${(() => {
               const sz = getItemBaseGridSize(st.itemId);
               return `${sz.w}×${sz.h}`;
@@ -599,7 +600,7 @@ export class GameUI {
     return `
       <div class="spatial-toolbar-active">
         <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
-          <span style="color:${rm.color}; font-weight:900;">${def.icon} ${def.cnName}</span>
+          <span style="color:${rm.color}; font-weight:900; display:inline-flex; align-items:center; gap:5px;">${pxItemIcon(def, 16)} ${def.cnName}</span>
           <span class="grid-size-pill">${sz.w}×${sz.h}${st.rotated ? ' ↻' : ''}</span>
           <span style="font-size:11px; color:#b7c9bb;">${zone === 'container' ? '点击右侧安全箱/背包空格直接摆放' : '点击任意空格放置'}</span>
         </div>
@@ -681,7 +682,7 @@ export class GameUI {
         title="${def.cnName} (${w}×${h})${wCond !== null ? ` · 耐久 ${wCond}% (${wMeta!.label})` : ''} · 估值 ₽${val.toLocaleString()} · ${zone === 'container' ? '点击选中 / 拖拽入包 / 双击快捷拾取' : '点击选中 / 拖拽摆放 / 按R旋转'}"
         style="grid-column:${gx + 1} / span ${w}; grid-row:${gy + 1} / span ${h}; background:${rm.bg}; border-color:${isSel ? '#ffe266' : rm.border};">
         <span class="sp-item-dim">${w}×${h}${st.rotated ? '↻' : ''}</span>
-        <div class="sp-item-icon">${def.icon}</div>
+        <div class="sp-item-icon">${pxItemIcon(def, compact ? 22 : def.weapon && (w >= 3 || h >= 3) ? 30 : w >= 2 && h >= 2 ? 32 : 26, Boolean(def.weapon && (w >= 2 || h >= 2)), Boolean(st.rotated && def.weapon))}</div>
         <div class="sp-item-meta">
           <div class="sp-item-name" style="color:${rm.color};">${compact ? def.cnName.slice(0, 4) : def.cnName}</div>
           ${!compact ? `<div class="sp-item-val">${wCond !== null && wCond < 85 ? `<span style="color:${wMeta!.color};">🔧${wCond}%</span> · ` : ''}₽${val >= 1000 ? `${(val / 1000).toFixed(val >= 10000 ? 0 : 1)}k` : val}</div>` : ''}
@@ -1126,8 +1127,8 @@ export class GameUI {
           ${
             def && st
               ? `
-              <div style="font-size:13px; font-weight:800; color:${rm!.color}; margin:4px 0;">
-                ${def.icon} ${def.cnName}
+              <div style="font-size:13px; font-weight:800; color:${rm!.color}; margin:4px 0; display:flex; align-items:center; gap:5px;">
+                ${pxItemIcon(def, 16)} <span>${def.cnName}</span>
                 ${eff && eff.installedMods.length > 0 ? `<span style="color:var(--pz-cyan); font-size:11px;">(${eff.installedMods.length}改)</span>` : ''}
               </div>
               ${
@@ -1440,7 +1441,7 @@ export class GameUI {
                 ? `
                 <div style="background:${instRm.bg}; border:1px solid ${instRm.border}; border-radius:5px; padding:8px;">
                   <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
-                    <strong style="font-size:12px; color:${instRm.color};">${installedDef.icon} ${installedDef.cnName}</strong>
+                    <strong style="font-size:12px; color:${instRm.color}; display:inline-flex; align-items:center; gap:5px;">${pxItemIcon(installedDef, 16)} ${installedDef.cnName}</strong>
                     <button class="pz-btn pz-btn-red" data-detach-mod="${slot}" style="padding:3px 8px; font-size:11px;">卸下</button>
                   </div>
                   <div style="font-size:11px; color:#cfd9d1; margin-top:4px;">${installedDef.description}</div>
@@ -1464,8 +1465,8 @@ export class GameUI {
                         return `
                           <div class="mod-compat-option" style="border-color:${mRm.border};">
                             <div style="flex:1;">
-                              <div style="font-weight:800; color:${mRm.color};">
-                                ${mDef.icon} ${mDef.cnName} ${st.count > 1 ? `×${st.count}` : ''}
+                              <div style="font-weight:800; color:${mRm.color}; display:flex; align-items:center; gap:5px;">
+                                ${pxItemIcon(mDef, 14)} ${mDef.cnName} ${st.count > 1 ? `×${st.count}` : ''}
                                 <span style="color:var(--pz-muted); font-weight:600;">(${srcLabel})</span>
                               </div>
                               <div style="font-size:10px; color:#bdc9c0; margin-top:1px;">${mDef.description}</div>
@@ -1984,8 +1985,8 @@ export class GameUI {
                 return `
                   <div class="slot-box" style="background:${rm.bg}; border-color:${rm.border}; min-height:124px;">
                     <div>
-                      <div style="font-size:13px; font-weight:800; color:${rm.color};">
-                        ${it.icon} ${it.cnName} ${buyQty > 1 ? `×${buyQty}` : ''}
+                      <div style="font-size:13px; font-weight:800; color:${rm.color}; display:flex; align-items:center; gap:5px;">
+                        ${pxItemIcon(it, 16)} <span>${it.cnName} ${buyQty > 1 ? `×${buyQty}` : ''}</span>
                       </div>
                       ${shopSpecsHtml}
                       <div style="font-size:11px; color:#c8d1ca; margin-top:5px; line-height:1.35;">${it.description}</div>
@@ -3601,7 +3602,7 @@ export class GameUI {
           <div class="paperdoll-slot-lbl">${label}</div>
           ${
             def && st
-              ? `<div class="paperdoll-slot-name" style="color:${rm!.color};" title="${def.cnName}">${def.icon} ${def.cnName}</div>
+              ? `<div class="paperdoll-slot-name" style="color:${rm!.color}; display:flex; align-items:center; gap:4px;" title="${def.cnName}">${pxItemIcon(def, 14)} <span style="overflow:hidden; text-overflow:ellipsis;">${def.cnName}</span></div>
                  <div class="paperdoll-slot-foot">
                    <span>${sub}</span>
                    <button class="paperdoll-unequip-btn" data-raid-unequip="${slotKey}">卸下</button>
@@ -3625,7 +3626,7 @@ export class GameUI {
         <div class="paperdoll-pocket-cell" ${isMed ? `data-bag-use-med="${st.uid}"` : `data-bag-pocket-safe="${st.uid}"`}
           style="border-color:${rm.border}; background:${rm.bg};"
           title="${def.cnName} · 点击${isMed ? '立即使用' : '移入安全箱'}">
-          <span style="font-size:16px; line-height:1;">${def.icon}</span>
+          <span style="line-height:1;">${pxItemIcon(def, 20)}</span>
           <span style="font-size:9px; color:${rm.color}; font-weight:800; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${def.cnName.slice(0, 5)}</span>
           <span style="font-size:8px; color:#9eb0bd;">${st.count > 1 ? `×${st.count}` : isMed ? '点用' : '存箱'}</span>
         </div>
@@ -4090,7 +4091,7 @@ export class GameUI {
                     const rm = RARITY_META[def.rarity];
                     return `
                       <div class="slot-box" style="background:${rm.bg}; border-color:${rm.border}; min-height:60px;">
-                        <div style="font-size:12px; font-weight:800; color:${rm.color};">${def.icon} ${def.cnName} ${hi.count > 1 ? `×${hi.count}` : ''}</div>
+                        <div style="font-size:12px; font-weight:800; color:${rm.color}; display:flex; align-items:center; gap:5px;">${pxItemIcon(def, 15)} <span>${def.cnName} ${hi.count > 1 ? `×${hi.count}` : ''}</span></div>
                         <div style="display:flex; justify-content:space-between; font-size:11px; margin-top:4px;">
                           <span style="color:var(--pz-amber);">₽${(def.price * hi.count).toLocaleString()}</span>
                           ${hi.inSafeBox ? `<span style="color:var(--pz-cyan);">🔒安全箱</span>` : ''}

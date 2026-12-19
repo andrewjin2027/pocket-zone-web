@@ -1335,8 +1335,25 @@ body {
 }
 
 .sp-item-icon {
-  font-size: 18px;
-  line-height: 1.1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  min-height: 24px;
+}
+
+.sp-item-icon .px-icon {
+  filter: drop-shadow(0 2px 2px rgba(0, 0, 0, 0.55));
+}
+
+.sp-shape-wide .sp-item-icon .px-item-weapon {
+  max-width: 78px;
+  height: auto;
+}
+
+.sp-shape-big .sp-item-icon .px-item-weapon {
+  max-width: 112px;
+  height: auto;
 }
 
 .sp-item-name {
