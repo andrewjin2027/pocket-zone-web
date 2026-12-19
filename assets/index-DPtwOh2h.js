@@ -667,8 +667,8 @@ var Oi=Object.defineProperty;var Wi=(r,t,e)=>t in r?Oi(r,t,{enumerable:!0,config
       </div>
     `}renderItemCardHtml(t,e,i,o="",s=!1){const n=I[t.itemId];if(!n)return"";const c=It[n.rarity],a=s?Ut(t):xt(t),l=he(t),h=n.rarity==="mythic"?"mythic-pulse":"",d=n.weapon?gt(t):null,f=d&&t.mag!==void 0?`${d.classCn} · 弹匣${t.mag}/${d.magSize} · 耐久${Ft(t)}%`:n.attachment?`配件槽: ${n.attachment.slotCn}`:n.armor&&t.durability!==void 0?`耐久 ${t.durability}/${n.armor.maxDurability}`:t.count>1?`数量 ×${t.count}`:n.shortTag,p=d?`
         <div class="weapon-mini-specs">
-          <div>💥${d.pellets>1?`${d.damage}×${d.pellets}`:d.damage} · ⚡${d.rpm}发/分 · 📏${d.rangeMeters}m</div>
-          <div>🔊${d.silenced?`<span style="color:#7df7ff;">🔇${d.noiseMeters}m</span>`:`${d.noiseMeters}m`} · 🛡️穿甲Lv.${d.armorPen} · 🎯${d.accuracyPct}%</div>
+          <div>伤${d.pellets>1?`${d.damage}×${d.pellets}`:d.damage} · ${d.rpm}RPM · ${d.rangeMeters}m</div>
+          <div>${d.silenced?`<span style="color:#67c4d1;">消${d.noiseMeters}m</span>`:`噪${d.noiseMeters}m`} · 穿Lv.${d.armorPen} · 精${d.accuracyPct}%</div>
         </div>
         ${d.installedMods.length>0?`<div class="mod-badge-strip">${d.installedMods.map(u=>`<span class="mod-chip">${_t(u,11)} ${u.shortTag}</span>`).join("")}</div>`:""}
       `:n.attachment?`<div class="weapon-mini-specs" style="border-left-color:#b494ff;">
@@ -726,8 +726,8 @@ var Oi=Object.defineProperty;var Wi=(r,t,e)=>t in r?Oi(r,t,{enumerable:!0,config
         <span class="sp-item-dim">${c}×${a}${e.rotated?"↻":""}</span>
         <div class="sp-item-icon">${_t(i,f?22:i.weapon&&(c>=3||a>=3)?30:c>=2&&a>=2?32:26,!!(i.weapon&&(c>=2||a>=2)),!!(e.rotated&&i.weapon))}</div>
         <div class="sp-item-meta">
-          <div class="sp-item-name" style="color:${o.color};">${f?i.cnName.slice(0,4):i.cnName}</div>
-          ${f?"":`<div class="sp-item-val">${p!==null&&p<85?`<span style="color:${u.color};">🔧${p}%</span> · `:""}₽${h>=1e3?`${(h/1e3).toFixed(h>=1e4?0:1)}k`:h}</div>`}
+          <div class="sp-item-name" style="color:${o.color};${f&&e.count>1?" font-size:9px; padding-right:12px;":""}">${f?i.cnName.slice(0,e.count>1?2:4):i.cnName}</div>
+          ${f?"":`<div class="sp-item-val" style="white-space:nowrap;">${p!==null&&p<85?`<span style="color:${u.color};">${p}%</span> · `:""}₽${h>=1e3?`${(h/1e3).toFixed(h>=1e4?0:1)}k`:h}</div>`}
         </div>
         ${e.count>1?`<span class="sp-item-qty">×${e.count}</span>`:""}
       </div>
@@ -776,13 +776,13 @@ var Oi=Object.defineProperty;var Wi=(r,t,e)=>t in r?Oi(r,t,{enumerable:!0,config
                 ${_t(n,16)} <span>${n.cnName}</span>
                 ${a&&a.installedMods.length>0?`<span style="color:var(--pz-cyan); font-size:11px;">(${a.installedMods.length}改)</span>`:""}
               </div>
-              ${a?`<div style="font-size:10px; color:#bfd0c3; margin-bottom:4px;">
-                      💥${a.pellets>1?`${a.damage}×${a.pellets}`:a.damage} · ⚡${a.rpm}RPM · 📏${a.rangeMeters}m · 🔊${a.silenced?`🔇${a.noiseMeters}m`:`${a.noiseMeters}m`} · 穿甲Lv.${a.armorPen}
+              ${a?`<div style="font-size:10px; color:#b8c7ce; margin-bottom:4px; font-family:var(--pz-mono);">
+                      伤${a.pellets>1?`${a.damage}×${a.pellets}`:a.damage} · ${a.rpm}RPM · ${a.rangeMeters}m · ${a.silenced?`消${a.noiseMeters}m`:`噪${a.noiseMeters}m`} · 穿Lv.${a.armorPen}
                     </div>`:""}
               <div style="display:flex; justify-content:space-between; align-items:center; font-size:11px; gap:4px;">
                 <span>${n.armor&&s.durability!==void 0?`耐久 ${s.durability}/${n.armor.maxDurability}`:a?`弹匣 ${s.mag??a.magSize}/${a.magSize}`:n.shortTag}</span>
                 <div style="display:flex; gap:4px;">
-                  ${a?`<button class="pz-btn pz-btn-amber" data-open-gunsmith="${s.uid}" style="padding:2px 7px; font-size:10px;">🔧 改装</button>`:""}
+                  ${a?`<button class="pz-btn pz-btn-amber" data-open-gunsmith="${s.uid}" style="padding:2px 7px; font-size:10px; display:inline-flex; align-items:center; gap:3px;">${E("wrench",10)} 改装</button>`:""}
                   <button class="pz-btn" data-unequip="${i}" style="padding:2px 7px; font-size:10px;">卸下</button>
                 </div>
               </div>
