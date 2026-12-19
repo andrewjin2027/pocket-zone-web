@@ -63,7 +63,8 @@ import {
   RaidSummary,
   RaidZoneConfig,
   RoguelikePerkDef,
-  TileKind
+  TileKind,
+  WeaponClass
 } from '../types/game';
 
 interface ActiveEnemy {
@@ -116,6 +117,15 @@ interface Bullet {
   armorPen: number;
   life: number;
   color: string;
+  weaponClass?: WeaponClass;
+  pierceLeft?: number;
+  piercedEnemyIds?: number[];
+  knockbackPx?: number;
+  suppressSec?: number;
+  isSteadyShot?: boolean;
+  tracerLen?: number;
+  tracerWidth?: number;
+  silenced?: boolean;
 }
 
 interface ThrownObject {
@@ -191,8 +201,11 @@ export interface RaidHudState {
   rubles: number;
   activeSlot: 'primary' | 'secondary';
   weaponName: string;
+  weaponClass: WeaponClass | null;
   weaponDurability: number;
   weaponJammed: boolean;
+  steadyAimLocked: boolean;
+  weaponBurstTag: string;
   mag: number;
   magMax: number;
   reserveAmmo: number;
@@ -276,6 +289,17 @@ export class RaidEngine {
   private terrainHazardTimer = 0;
   private rubbleNoiseCooldown = 0;
   private lastShotTime = -10;
+  // Tactile weapon-class gunfeel & dynamic pixel crosshair state
+  private recoilHeat = 0; // 0..1 sustained fire bloom
+  private continuousShots = 0;
+  private lastFireElapsed = -10;
+  private playerIsMoving = false;
+  private playerIsSprinting = false;
+  private stillTimer = 0;
+  private currentDynamicSpreadDeg = 3.5;
+  private hitmarkerTimer = 0;
+  private hitmarkerMax = 0.14;
+  private hitmarkerKind: 'hit' | 'armor' | 'crit' | 'kill' = 'hit';
   // Security Alarm, Flashbang Blind/Ghosting, and Circular Sweep Radar state
   private activeAlarm: { level: AlarmLevel; label: string; timer: number } | null = null;
   private flashBlindTimer = 0;
@@ -471,6 +495,15 @@ export class RaidEngine {
     this.bigMapOpen = false;
     this.activeExtract = null;
     this.extractTimer = 0;
+    this.recoilHeat = 0;
+    this.continuousShots = 0;
+    this.lastFireElapsed = -10;
+    this.playerIsMoving = false;
+    this.playerIsSprinting = false;
+    this.stillTimer = 0;
+    this.currentDynamicSpreadDeg = 3.5;
+    this.hitmarkerTimer = 0;
+    this.hitmarkerKind = 'hit';
 
     this.killsZombies = 0;
     this.killsBandits = 0;
@@ -1625,7 +1658,24 @@ export class RaidEngine {
     if (this.muzzleFlashTimer > 0) this.muzzleFlashTimer -= dt;
     if (this.hurtFlashTimer > 0) this.hurtFlashTimer -= dt;
     if (this.boltCooldown > 0) this.boltCooldown -= dt;
+    if (this.hitmarkerTimer > 0) this.hitmarkerTimer = Math.max(0, this.hitmarkerTimer - dt);
     if (this.camShake > 0) this.camShake = Math.max(0, this.camShake - dt * 18);
+
+    // Per-class recoil heat decay & burst tracking (so pistols snap back instantly while AR/LMG feel weightier!)
+    const activeStForFeel = this.getActiveWeaponStack();
+    const activeEffForFeel = activeStForFeel ? computeWeaponStats(activeStForFeel) : null;
+    const feelCls = activeEffForFeel?.weaponClass ?? 'pistol';
+    const decayRate =
+      feelCls === 'pistol' ? 3.2 : feelCls === 'smg' ? 2.1 : feelCls === 'sniper' ? 2.4 : feelCls === 'shotgun' ? 1.9 : feelCls === 'lmg' ? 1.15 : 1.7;
+    if (this.recoilHeat > 0) {
+      this.recoilHeat = Math.max(0, this.recoilHeat - dt * decayRate);
+    }
+    if (this.elapsed - this.lastFireElapsed > (feelCls === 'lmg' ? 0.42 : 0.28)) {
+      this.continuousShots = 0;
+    }
+    if (activeEffForFeel) {
+      this.currentDynamicSpreadDeg = this.computeEffectiveSpreadDeg(activeEffForFeel, getWeaponCondition(activeStForFeel));
+    }
     if (this.activeAlarm) {
       this.activeAlarm.timer -= dt;
       if (this.activeAlarm.timer <= 0) this.activeAlarm = null;
@@ -1999,6 +2049,9 @@ export class RaidEngine {
       (1 + artBonuses.speedBonus + ghostStacks * 0.06) *
       overWeightPenalty;
     const moveSpeed = (wantsSprint ? baseSpeed * 1.38 : this.medTimer > 0 ? baseSpeed * 0.65 : baseSpeed);
+    this.playerIsMoving = isMoving;
+    this.playerIsSprinting = wantsSprint;
+    this.stillTimer = isMoving ? 0 : Math.min(2.0, this.stillTimer + dt);
 
     if (isMoving) {
       if (this.openContainer && Math.hypot(inp.moveX, inp.moveY) > 0.45) {
@@ -2204,37 +2257,122 @@ export class RaidEngine {
     const missingHpRatio = Math.max(0, 1 - this.hp / Math.max(1, this.maxHp));
     const dmgMult = (1 + hollowStacks * 0.08) * (1 + berserkStacks * 0.22 * missingHpRatio);
     const effRange = eff.rangePx * (1 + apStacks * 0.1);
-    const wearSpreadMult = curDur < 45 ? 1 + ((45 - curDur) / 45) * 0.45 : 1.0;
-    const effSpread = eff.spreadDeg * Math.pow(0.93, rapidStacks) * wearSpreadMult;
+    const cls = eff.weaponClass;
 
-    this.fireCooldown = Math.max(0.055, eff.fireRate * Math.pow(0.92, rapidStacks));
-    this.muzzleFlashTimer = 0.055;
-    this.camShake = Math.min(
-      7.5,
-      this.camShake + (eff.soundKind === 'shotgun' || eff.soundKind === 'heavy' ? 4.5 : eff.silenced ? 1.0 : 1.8)
-    );
+    // Track continuous burst count BEFORE computing spread so AR 1-3 stay razor tight & LMG stabilizes after 4+!
+    if (this.elapsed - this.lastFireElapsed <= (cls === 'lmg' ? 0.42 : 0.28)) {
+      this.continuousShots += 1;
+    } else {
+      this.continuousShots = 1;
+    }
+    this.lastFireElapsed = this.elapsed;
+
+    const effSpread = this.computeEffectiveSpreadDeg(eff, curDur);
+    this.currentDynamicSpreadDeg = effSpread;
+    const isSteadyShot = cls === 'sniper' && this.stillTimer >= 0.35;
+
+    // Distinct per-class recoil heat impulse & tactile camera punch
+    const heatAdd =
+      cls === 'pistol'
+        ? 0.16
+        : cls === 'smg'
+          ? 0.12
+          : cls === 'shotgun'
+            ? 0.65
+            : cls === 'sniper'
+              ? 0.85
+              : cls === 'lmg'
+                ? this.continuousShots >= 4
+                  ? 0.04
+                  : 0.18
+                : this.continuousShots <= 3
+                  ? 0.12
+                  : 0.24;
+    this.recoilHeat = Math.min(1.0, this.recoilHeat + heatAdd);
+
+    this.fireCooldown = Math.max(0.052, eff.fireRate * Math.pow(0.92, rapidStacks));
+    this.muzzleFlashTimer = cls === 'shotgun' ? 0.085 : cls === 'sniper' ? 0.075 : 0.055;
+    const shakeAdd =
+      cls === 'shotgun'
+        ? 5.6
+        : cls === 'sniper'
+          ? 5.2
+          : cls === 'lmg'
+            ? 2.8
+            : cls === 'pistol'
+              ? 1.15
+              : cls === 'smg'
+                ? 1.1
+                : 1.9;
+    this.camShake = Math.min(8.5, this.camShake + (eff.silenced ? shakeAdd * 0.55 : shakeAdd));
     this.sound.playGunshot(eff.soundKind, eff.silenced, 1.0);
 
     const muzzleX = this.px + Math.cos(this.aimAngle) * 20;
     const muzzleY = this.py + Math.sin(this.aimAngle) * 20;
 
-    // Eject bouncing brass casing particle
-    const sideAng = this.aimAngle + Math.PI * 0.55;
+    // Eject bouncing casing particle (oversized brass for LMG/sniper, red hull for 12g shotgun!)
+    const sideAng = this.aimAngle + Math.PI * 0.55 + (Math.random() - 0.5) * 0.25;
+    const casingSize = cls === 'lmg' || cls === 'sniper' ? 4 : cls === 'shotgun' ? 4 : 3;
     this.particles.push({
       x: this.px + Math.cos(this.aimAngle) * 10,
       y: this.py + Math.sin(this.aimAngle) * 10,
-      vx: Math.cos(sideAng) * (45 + Math.random() * 30),
-      vy: Math.sin(sideAng) * (45 + Math.random() * 30),
-      size: 3,
-      color: eff.caliber === '12g' ? '#d93838' : '#f0c441',
-      life: 0.45,
-      maxLife: 0.45
+      vx: Math.cos(sideAng) * (48 + Math.random() * 32),
+      vy: Math.sin(sideAng) * (48 + Math.random() * 32),
+      size: casingSize,
+      color: eff.caliber === '12g' ? '#d93838' : cls === 'sniper' ? '#ffdd7a' : '#e6b44c',
+      life: 0.48,
+      maxLife: 0.48
     });
+
+    // Chunky muzzle blast smoke puff for shotguns / snipers / LMGs (subtle wisp for suppressed guns)
+    const puffCount = cls === 'shotgun' ? 5 : cls === 'sniper' ? 3 : cls === 'lmg' ? 2 : 0;
+    for (let k = 0; k < puffCount; k++) {
+      const pa = this.aimAngle + (Math.random() - 0.5) * (cls === 'shotgun' ? 0.65 : 0.35);
+      const pv = 45 + Math.random() * 65;
+      this.particles.push({
+        x: muzzleX,
+        y: muzzleY,
+        vx: Math.cos(pa) * pv,
+        vy: Math.sin(pa) * pv,
+        size: cls === 'shotgun' ? 5 : 4,
+        color: eff.silenced ? 'rgba(180,210,220,0.6)' : 'rgba(225,215,190,0.72)',
+        life: 0.22 + Math.random() * 0.1,
+        maxLife: 0.32
+      });
+    }
 
     const frostActive = this.perkCount('perk_frost_ammo') > 0;
     const expActive = this.perkCount('perk_explosive_tip') > 0;
+    const baseBulletColor = frostActive
+      ? '#7cf7ff'
+      : expActive
+        ? '#ff9838'
+        : isSteadyShot
+          ? '#ffd966'
+          : eff.silenced
+            ? '#a9dde6'
+            : cls === 'lmg'
+              ? '#ffd066'
+              : '#ffe27a';
+    const tracerLen =
+      cls === 'sniper' ? 0.062 : cls === 'lmg' ? 0.042 : cls === 'shotgun' ? 0.022 : cls === 'smg' ? 0.022 : 0.032;
+    const tracerWidth =
+      cls === 'sniper' ? 3.2 : cls === 'lmg' ? 3.0 : cls === 'shotgun' ? 2.2 : cls === 'smg' ? 2.0 : 2.5;
+
     for (let p = 0; p < eff.pellets; p++) {
-      const spreadRad = ((Math.random() - 0.5) * effSpread * Math.PI) / 180;
+      // Shotguns guarantee a dead-center core pellet + tight inner cluster + outer choke ring!
+      let spreadRad: number;
+      if (cls === 'shotgun' && eff.pellets > 1) {
+        if (p === 0) {
+          spreadRad = (Math.random() - 0.5) * 0.022;
+        } else {
+          const ringFrac = ((p - 1) / Math.max(1, eff.pellets - 2) - 0.5) * 2;
+          const jitter = (Math.random() - 0.5) * 0.28;
+          spreadRad = ((ringFrac * 0.85 + jitter) * effSpread * 0.5 * Math.PI) / 180;
+        }
+      } else {
+        spreadRad = ((Math.random() - 0.5) * effSpread * Math.PI) / 180;
+      }
       const ang = this.aimAngle + spreadRad;
       this.bullets.push({
         fromPlayer: true,
@@ -2248,15 +2386,57 @@ export class RaidEngine {
         damage: Math.round(eff.damage * dmgMult),
         effectiveRangePx: effRange,
         falloffMinRatio: eff.falloffMinRatio,
-        armorPen: eff.armorPen + apStacks,
+        armorPen: eff.armorPen + apStacks + (isSteadyShot ? 1 : 0),
         life: (effRange * 1.35) / eff.projectileSpeed,
-        color: frostActive ? '#7cf7ff' : expActive ? '#ff9838' : eff.silenced ? '#9ef5ff' : '#ffe27a'
+        color: baseBulletColor,
+        weaponClass: cls,
+        pierceLeft: cls === 'sniper' ? 1 : 0,
+        piercedEnemyIds: cls === 'sniper' ? [] : undefined,
+        knockbackPx: cls === 'shotgun' ? 8.5 : cls === 'sniper' ? 10 : cls === 'lmg' ? 2.5 : 0,
+        suppressSec: cls === 'lmg' ? 0.55 : 0,
+        isSteadyShot,
+        tracerLen,
+        tracerWidth,
+        silenced: eff.silenced
       });
     }
 
     // Gunfire noise alerts nearby zombies & bandits (suppressors shrink noise radius drastically!)
     this.lastShotTime = this.elapsed;
     this.alertEnemiesBySound(this.px, this.py, eff.noiseRadiusPx);
+  }
+
+  private computeEffectiveSpreadDeg(eff: EffectiveWeaponStats, curDur: number): number {
+    const rapidStacks = this.perkCount('perk_rapid_fire');
+    const wearMult = curDur < 45 ? 1 + ((45 - curDur) / 45) * 0.45 : 1.0;
+    const cls = eff.weaponClass;
+
+    let classMult = 1.0;
+    if (cls === 'pistol') {
+      // Quick-draw crisp first shot, tiny move penalty!
+      classMult = (this.continuousShots <= 1 ? 0.82 : 1.0) + this.recoilHeat * 0.35 + (this.playerIsSprinting ? 0.22 : this.playerIsMoving ? 0.08 : 0);
+    } else if (cls === 'smg') {
+      // Run-and-gun close-quarters hose: minimal moving penalty!
+      classMult = 1.0 + this.recoilHeat * 0.42 + (this.playerIsSprinting ? 0.16 : this.playerIsMoving ? 0.05 : 0);
+    } else if (cls === 'shotgun') {
+      classMult = 1.0 + this.recoilHeat * 0.28 + (this.playerIsMoving ? 0.08 : 0);
+    } else if (cls === 'ar') {
+      // Controlled-burst rifle: shots 1-3 stay razor tight, sustained auto blooms!
+      const burstMult = this.continuousShots <= 3 ? 0.72 : 1.0 + Math.min(0.65, (this.continuousShots - 3) * 0.08);
+      classMult = burstMult + this.recoilHeat * 0.38 + (this.playerIsSprinting ? 0.45 : this.playerIsMoving ? 0.18 : 0);
+    } else if (cls === 'sniper') {
+      // Precision steady-aim lock when standing still >= 0.35s!
+      if (this.stillTimer >= 0.35) {
+        classMult = 0.42 + this.recoilHeat * 0.35;
+      } else {
+        classMult = (this.playerIsMoving ? 2.15 : 1.05) + this.recoilHeat * 0.45;
+      }
+    } else if (cls === 'lmg') {
+      // Reverse recoil: heavier while moving, bipod tightens after 4+ continuous rounds!
+      const anchorMult = this.continuousShots >= 4 ? 0.76 : 1.12;
+      classMult = anchorMult + (this.playerIsSprinting ? 0.75 : this.playerIsMoving ? 0.38 : 0);
+    }
+    return eff.spreadDeg * Math.pow(0.93, rapidStacks) * wearMult * classMult;
   }
 
   private alertEnemiesBySound(sx: number, sy: number, radius: number): void {
@@ -3398,7 +3578,9 @@ export class RaidEngine {
 
       if (b.fromPlayer) {
         let hit = false;
+        let removeBullet = false;
         for (const e of [...this.enemies]) {
+          if (b.piercedEnemyIds?.includes(e.id)) continue;
           const hitR = e.kind === 'boss_butcher' || e.kind === 'boss_warlord' ? 21 : 14;
           if (Math.hypot(e.x - b.x, e.y - b.y) <= hitR) {
             // 1. Realistic Distance Damage Falloff past effective range
@@ -3429,15 +3611,47 @@ export class RaidEngine {
               penMult = 1.08;
             }
 
-            // 3. Roguelike Crit (Hollow Point), Frost Slow & Explosive Tip AoE!
+            // 2.5 Weapon-Class Signature Combat Bonus!
+            let classMult = 1.0;
+            const isSteadyCrit = Boolean(b.isSteadyShot);
+            if (b.weaponClass === 'smg' && targetArmor <= 1 && distTraveled <= 185) {
+              classMult *= 1.12; // Close-quarters hollow-spray shred vs unarmored!
+            } else if (b.weaponClass === 'shotgun' && distTraveled <= 125) {
+              classMult *= 1.18; // Point-blank stopping power!
+            } else if (isSteadyCrit) {
+              classMult *= 1.35; // Steady-aim sniper precision headshot/vital strike!
+            }
+            const isPiercedHit = Boolean(b.piercedEnemyIds && b.piercedEnemyIds.length > 0);
+            if (isPiercedHit) {
+              classMult *= 0.75;
+            }
+
+            // 3. Roguelike Crit (Hollow Point), Frost Slow, LMG Suppression & Explosive Tip AoE!
             const critChance = this.perkCount('perk_hollow_point') * 0.07;
-            const isCrit = critChance > 0 && Math.random() < critChance;
+            const isCrit = isSteadyCrit || (critChance > 0 && Math.random() < critChance);
             const finalDmg = Math.max(
               2,
-              Math.round(b.damage * distMult * penMult * (isCrit ? 1.4 : 1.0))
+              Math.round(b.damage * distMult * penMult * classMult * (isCrit && !isSteadyCrit ? 1.4 : 1.0))
             );
             if (this.perkCount('perk_frost_ammo') > 0) {
               e.slowTimer = Math.max(e.slowTimer, 1.5);
+            }
+            if (b.suppressSec && b.suppressSec > 0) {
+              const isBoss = e.kind === 'boss_butcher' || e.kind === 'boss_warlord';
+              e.slowTimer = Math.max(e.slowTimer, isBoss ? b.suppressSec * 0.45 : b.suppressSec);
+            }
+
+            // Physical knockback & micro-stagger for shotgun / sniper / LMG hits (wall-safe!)
+            if (b.knockbackPx && b.knockbackPx > 0) {
+              const isBoss = e.kind === 'boss_butcher' || e.kind === 'boss_warlord';
+              const kb = b.knockbackPx * (isBoss ? 0.25 : e.kind === 'armored_zombie' ? 0.55 : 1.0);
+              const bLen = Math.hypot(b.vx, b.vy) || 1;
+              const kx = e.x + (b.vx / bLen) * kb;
+              const ky = e.y + (b.vy / bLen) * kb;
+              if (!this.collidesWorld(kx, ky, isBoss ? 14 : 10)) {
+                e.x = kx;
+                e.y = ky;
+              }
             }
 
             const expStacks = this.perkCount('perk_explosive_tip');
@@ -3448,27 +3662,66 @@ export class RaidEngine {
               for (const other of [...this.enemies]) {
                 if (other.id !== e.id && Math.hypot(other.x - b.x, other.y - b.y) <= 55) {
                   this.damageEnemy(other, splashDmg, true);
-                  this.spawnFloatingPopup(other.x, other.y - 14, `-${splashDmg} 💥`, '#ff9c38');
+                  this.spawnFloatingPopup(other.x, other.y - 14, `-${splashDmg}`, '#ff9c38');
                 }
               }
             }
 
+            const killedNow = e.hp - finalDmg <= 0;
             this.damageEnemy(e, finalDmg, true);
-            const popColor = isCrit
-              ? '#ffe14d'
-              : penMult < 0.95
-                ? '#b8c4cc'
-                : penMult > 1.02
-                  ? '#ffd24c'
-                  : '#ffffff';
-            const popSuffix = isCrit ? '💥暴击' : penMult < 0.85 ? '🛡️' : '';
+            this.hitmarkerMax = killedNow ? 0.22 : 0.13;
+            this.hitmarkerTimer = this.hitmarkerMax;
+            this.hitmarkerKind = killedNow
+              ? 'kill'
+              : isSteadyCrit || isCrit
+                ? 'crit'
+                : penMult < 0.88
+                  ? 'armor'
+                  : 'hit';
+
+            const popColor = isSteadyCrit
+              ? '#ffd966'
+              : isCrit
+                ? '#ffe14d'
+                : penMult < 0.95
+                  ? '#b8c4cc'
+                  : penMult > 1.02
+                    ? '#ffd24c'
+                    : '#f0f4f7';
+            const popSuffix = isPiercedHit
+              ? ' 贯通'
+              : isSteadyCrit
+                ? ' 凝神'
+                : isCrit
+                  ? ' 暴击'
+                  : penMult < 0.85
+                    ? ' 偏转'
+                    : '';
             this.spawnFloatingPopup(e.x, e.y - 16, `-${finalDmg}${popSuffix}`, popColor);
             this.spawnBurst(b.x, b.y, this.perkCount('perk_frost_ammo') > 0 ? '#7cf7ff' : '#b81822', 6);
             hit = true;
-            break;
+
+            if (b.pierceLeft && b.pierceLeft > 0) {
+              b.pierceLeft -= 1;
+              b.piercedEnemyIds?.push(e.id);
+              this.spawnBurst(b.x, b.y, '#ffd966', 4);
+              // Leave crisp golden wake behind piercing round!
+              this.bulletWakes.push({
+                x0: b.startX,
+                y0: b.startY,
+                x1: b.x,
+                y1: b.y,
+                color: '#ffd966',
+                life: 0.22,
+                maxLife: 0.22
+              });
+            } else {
+              removeBullet = true;
+              break;
+            }
           }
         }
-        if (hit) {
+        if (hit && removeBullet) {
           this.bullets.splice(i, 1);
           continue;
         }
@@ -4242,13 +4495,13 @@ export class RaidEngine {
     const eff = wStack ? computeWeaponStats(wStack) : null;
     const modBadges = eff
       ? [
-          eff.silenced ? '🔇' : '',
-          eff.hasThermal ? '🌡️' : eff.hasOpticVisual && wStack?.mods?.optic ? '🎯' : '',
-          eff.hasLaser ? '🟢' : '',
-          wStack?.mods?.mag ? '🔋' : ''
+          eff.silenced ? '消' : '',
+          eff.hasThermal ? '热' : eff.hasOpticVisual && wStack?.mods?.optic ? '瞄' : '',
+          eff.hasLaser ? '激' : '',
+          wStack?.mods?.mag ? '扩' : ''
         ]
           .filter(Boolean)
-          .join('')
+          .join('/')
       : '';
     const armorSt = this.save.loadout.armor;
     const armorDef = armorSt ? ITEMS[armorSt.itemId]?.armor : undefined;
@@ -4309,8 +4562,19 @@ export class RaidEngine {
       rubles: this.save.rubles,
       activeSlot: this.activeWeaponSlot,
       weaponName: wDef ? `${wDef.cnName}${modBadges ? ` ${modBadges}` : ''}` : '未装备武器',
+      weaponClass: eff?.weaponClass ?? null,
       weaponDurability: getWeaponCondition(wStack),
       weaponJammed: this.weaponJammed,
+      steadyAimLocked: Boolean(eff?.weaponClass === 'sniper' && this.stillTimer >= 0.35),
+      weaponBurstTag: !eff
+        ? ''
+        : eff.weaponClass === 'sniper' && this.stillTimer >= 0.35
+          ? '凝神锁定'
+          : eff.weaponClass === 'lmg' && this.continuousShots >= 4
+            ? '压制稳定'
+            : eff.weaponClass === 'ar' && this.continuousShots >= 1 && this.continuousShots <= 3
+              ? '点射精准'
+              : '',
       mag: wStack?.mag ?? 0,
       magMax: eff?.magSize ?? 0,
       reserveAmmo: eff ? countReserveAmmo(this.save, eff.caliber) : 0,
@@ -4765,12 +5029,30 @@ export class RaidEngine {
 
     for (const b of this.bullets) {
       if (b.fromBandit) continue; // Enemy tracers are rendered above darkness shroud so they are NEVER hidden!
-      ctx.strokeStyle = b.color;
-      ctx.lineWidth = 2.6;
-      ctx.beginPath();
-      ctx.moveTo(b.x, b.y);
-      ctx.lineTo(b.x - b.vx * 0.03, b.y - b.vy * 0.03);
-      ctx.stroke();
+      const len = b.tracerLen ?? 0.03;
+      const lw = b.tracerWidth ?? 2.6;
+      if (b.weaponClass === 'sniper' || b.isSteadyShot) {
+        // High-velocity precision tracer with pale hot core
+        ctx.strokeStyle = b.isSteadyShot ? 'rgba(255, 217, 102, 0.72)' : 'rgba(255, 232, 148, 0.55)';
+        ctx.lineWidth = lw + 1.8;
+        ctx.beginPath();
+        ctx.moveTo(b.x, b.y);
+        ctx.lineTo(b.x - b.vx * len, b.y - b.vy * len);
+        ctx.stroke();
+        ctx.strokeStyle = '#fff9de';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(b.x, b.y);
+        ctx.lineTo(b.x - b.vx * len * 0.75, b.y - b.vy * len * 0.75);
+        ctx.stroke();
+      } else {
+        ctx.strokeStyle = b.color;
+        ctx.lineWidth = lw;
+        ctx.beginPath();
+        ctx.moveTo(b.x, b.y);
+        ctx.lineTo(b.x - b.vx * len, b.y - b.vy * len);
+        ctx.stroke();
+      }
     }
 
     // 8. Stalker Player Character (with live weapon attachment pixel visuals!)
@@ -5947,22 +6229,160 @@ export class RaidEngine {
     const cx = Math.round(this.cursorScreenX);
     const cy = Math.round(this.cursorScreenY);
     if (cx <= 0 && cy <= 0) return;
-    const gap = this.muzzleFlashTimer > 0 ? 9 : 5;
+
+    const wStack = this.getActiveWeaponStack();
+    const eff = wStack ? computeWeaponStats(wStack) : null;
+    const cls: WeaponClass = eff?.weaponClass ?? 'pistol';
+    const isSteady = cls === 'sniper' && this.stillTimer >= 0.35;
+    const kick = this.muzzleFlashTimer > 0 ? 4 : 0;
+
+    // Live bloom gap proportional to actual effective spread angle (never lies!)
+    const rawGap = Math.round(this.currentDynamicSpreadDeg * (cls === 'shotgun' ? 1.15 : 1.05)) + kick;
+    const gap = Math.max(
+      cls === 'sniper' ? 3 : cls === 'shotgun' ? 9 : 4,
+      Math.min(cls === 'shotgun' ? 24 : 18, rawGap)
+    );
+
+    const primaryCol = this.weaponJammed
+      ? '#d95a63'
+      : isSteady
+        ? '#ffd966'
+        : cls === 'smg'
+          ? '#7ce0ed'
+          : cls === 'shotgun'
+            ? '#f09c59'
+            : cls === 'lmg'
+              ? '#e67880'
+              : '#7ee09b';
+    const outlineCol = 'rgba(8, 10, 12, 0.88)';
+
+    // Crisp pixel horizontal/vertical rectangle helper with dark backing
+    const pxBar = (x: number, y: number, w: number, h: number, col: string) => {
+      ctx.fillStyle = outlineCol;
+      ctx.fillRect(x - 1, y - 1, w + 2, h + 2);
+      ctx.fillStyle = col;
+      ctx.fillRect(x, y, w, h);
+    };
+
     ctx.save();
-    ctx.strokeStyle = '#7dff9e';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(cx - gap - 6, cy);
-    ctx.lineTo(cx - gap, cy);
-    ctx.moveTo(cx + gap, cy);
-    ctx.lineTo(cx + gap + 6, cy);
-    ctx.moveTo(cx, cy - gap - 6);
-    ctx.lineTo(cx, cy - gap);
-    ctx.moveTo(cx, cy + gap);
-    ctx.lineTo(cx, cy + gap + 6);
-    ctx.stroke();
-    ctx.fillStyle = '#ff5c66';
-    ctx.fillRect(cx - 1, cy - 1, 2, 2);
+
+    if (cls === 'shotgun') {
+      // Wide choke corner brackets reflecting buckshot cone
+      const arm = 6;
+      const r = gap;
+      // Top-left
+      pxBar(cx - r, cy - r, arm, 2, primaryCol);
+      pxBar(cx - r, cy - r, 2, arm, primaryCol);
+      // Top-right
+      pxBar(cx + r - arm + 2, cy - r, arm, 2, primaryCol);
+      pxBar(cx + r, cy - r, 2, arm, primaryCol);
+      // Bottom-left
+      pxBar(cx - r, cy + r, arm, 2, primaryCol);
+      pxBar(cx - r, cy + r - arm + 2, 2, arm, primaryCol);
+      // Bottom-right
+      pxBar(cx + r - arm + 2, cy + r, arm, 2, primaryCol);
+      pxBar(cx + r, cy + r - arm + 2, 2, arm, primaryCol);
+      // Center bead dot
+      pxBar(cx - 1, cy - 1, 2, 2, '#f7e6b0');
+    } else if (cls === 'sniper') {
+      // Precision mil-dot crosshair + stadia ticks; locks gold when standing still >= 0.35s!
+      const len = isSteady ? 12 : 9;
+      pxBar(cx - gap - len, cy - 1, len, 2, primaryCol);
+      pxBar(cx + gap, cy - 1, len, 2, primaryCol);
+      pxBar(cx - 1, cy - gap - len, 2, len, primaryCol);
+      pxBar(cx - 1, cy + gap, 2, len, primaryCol);
+      // Rangefinder stadia notches
+      pxBar(cx - gap - 5, cy - 3, 1, 6, primaryCol);
+      pxBar(cx + gap + 4, cy - 3, 1, 6, primaryCol);
+      if (isSteady) {
+        // Locked corner diamonds when Steady-Aim bonus (+35% crit & pierce) is active!
+        const lk = gap + 15;
+        pxBar(cx - lk, cy - 1, 2, 2, '#ffd966');
+        pxBar(cx + lk - 2, cy - 1, 2, 2, '#ffd966');
+        pxBar(cx - 1, cy - lk, 2, 2, '#ffd966');
+        pxBar(cx - 1, cy + lk - 2, 2, 2, '#ffd966');
+      }
+      pxBar(cx - 1, cy - 1, 2, 2, isSteady ? '#fff3b0' : '#ff5c66');
+    } else if (cls === 'lmg') {
+      // Heavy steel reinforced anchor bracket cross + bipod bottom tick
+      const len = 8;
+      pxBar(cx - gap - len, cy - 1, len, 2, primaryCol);
+      pxBar(cx + gap, cy - 1, len, 2, primaryCol);
+      pxBar(cx - 1, cy - gap - 6, 2, 6, primaryCol);
+      pxBar(cx - 1, cy + gap, 2, 8, primaryCol);
+      pxBar(cx - 4, cy + gap + 3, 8, 2, this.continuousShots >= 4 ? '#ffd966' : primaryCol);
+      pxBar(cx - 1, cy - 1, 2, 2, this.continuousShots >= 4 ? '#ffd966' : '#f0f4f7');
+    } else if (cls === 'smg') {
+      // Compact open rapid-spray bracket cross
+      const len = 5;
+      pxBar(cx - gap - len, cy - 1, len, 2, primaryCol);
+      pxBar(cx + gap, cy - 1, len, 2, primaryCol);
+      pxBar(cx - 1, cy - gap - len, 2, len, primaryCol);
+      pxBar(cx - 1, cy + gap, 2, len, primaryCol);
+      pxBar(cx - 1, cy - 1, 2, 2, '#e8fbff');
+    } else {
+      // AR & Pistol: razor-crisp tactical pixel crosshair with dynamic burst expansion
+      const len = cls === 'ar' ? 7 : 5;
+      pxBar(cx - gap - len, cy - 1, len, 2, primaryCol);
+      pxBar(cx + gap, cy - 1, len, 2, primaryCol);
+      pxBar(cx - 1, cy - gap - len, 2, len, primaryCol);
+      pxBar(cx - 1, cy + gap, 2, len, primaryCol);
+      pxBar(cx - 1, cy - 1, 2, 2, '#f05e67');
+    }
+
+    // Pixel-stepped Reload / Jam-Clear Ring right around reticle so eyes stay on target!
+    if (this.reloadTimer > 0) {
+      const pct = Math.max(0, Math.min(1, 1 - this.reloadTimer / Math.max(0.1, this.reloadDuration)));
+      const rRing = 18;
+      ctx.strokeStyle = 'rgba(12, 16, 20, 0.85)';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(cx, cy, rRing, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = this.clearingJam ? '#d95a63' : '#e6b44c';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(cx, cy, rRing, -Math.PI * 0.5, -Math.PI * 0.5 + pct * Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Crisp Hitmarker "×" Flash (White = Hit, Grey = Armor Deflect, Gold = Crit/Steady, Red = Kill!)
+    if (this.hitmarkerTimer > 0) {
+      const alpha = Math.min(1, this.hitmarkerTimer / Math.max(0.05, this.hitmarkerMax));
+      const hmCol =
+        this.hitmarkerKind === 'kill'
+          ? '#ff4d5a'
+          : this.hitmarkerKind === 'crit'
+            ? '#ffd966'
+            : this.hitmarkerKind === 'armor'
+              ? '#9eb0bd'
+              : '#f5f7f9';
+      const inner = 4;
+      const outer = this.hitmarkerKind === 'kill' ? 11 : 8;
+      ctx.globalAlpha = alpha;
+      ctx.strokeStyle = outlineCol;
+      ctx.lineWidth = this.hitmarkerKind === 'kill' ? 4 : 3;
+      for (const sx of [-1, 1]) {
+        for (const sy of [-1, 1]) {
+          ctx.beginPath();
+          ctx.moveTo(cx + sx * inner, cy + sy * inner);
+          ctx.lineTo(cx + sx * outer, cy + sy * outer);
+          ctx.stroke();
+        }
+      }
+      ctx.strokeStyle = hmCol;
+      ctx.lineWidth = this.hitmarkerKind === 'kill' ? 2.2 : 1.6;
+      for (const sx of [-1, 1]) {
+        for (const sy of [-1, 1]) {
+          ctx.beginPath();
+          ctx.moveTo(cx + sx * inner, cy + sy * inner);
+          ctx.lineTo(cx + sx * outer, cy + sy * outer);
+          ctx.stroke();
+        }
+      }
+    }
+
     ctx.restore();
   }
 

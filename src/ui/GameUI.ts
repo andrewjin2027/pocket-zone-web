@@ -1,3 +1,4 @@
+import { WEAPON_CLASS_META, pxIcon, weatherIconName } from '../assets/PixelIcons';
 import { TILE_SIZE, drawPixelStalker } from '../assets/PixelSprites';
 import { SoundManager } from '../audio/SoundManager';
 import { RaidInput } from '../core/RaidInput';
@@ -322,29 +323,29 @@ export class GameUI {
       <div class="bunker-screen">
         <div class="bunker-topbar">
           <div class="brand-box">
-            <div class="brand-badge">☢️ POCKET ZONE</div>
+            <div class="brand-badge">${pxIcon('rad', 13)} POCKET ZONE</div>
             <div>
-              <div class="brand-title">口袋禁区：搜打撤 · БУНКЕР СТАЛКЕРА</div>
+              <div class="brand-title"><span class="status-led"></span>口袋禁区：搜打撤 <span style="color:#6d7d87; font-family:var(--pz-mono); font-size:11px; font-weight:700;">// БУНКЕР СТАЛКЕРА</span></div>
               <div class="brand-sub">${this.bunkerNotice}</div>
             </div>
           </div>
 
           <div class="stats-strip">
-            <div class="stat-chip" style="color:var(--pz-amber);">₽ ${this.save.rubles.toLocaleString()} 卢布</div>
-            <div class="stat-chip" style="color:var(--pz-green);">🎖️ Lv.${this.save.level} (${this.save.xp}/${nextXp} XP)</div>
-            <div class="stat-chip">⚖️ 负重 ${weight}/${maxWeight} kg</div>
+            <div class="stat-chip" style="color:var(--pz-amber);">${pxIcon('rubles', 13)} ₽ ${this.save.rubles.toLocaleString()}</div>
+            <div class="stat-chip" style="color:var(--pz-green);">${pxIcon('medal', 13)} Lv.${this.save.level} (${this.save.xp}/${nextXp})</div>
+            <div class="stat-chip">${pxIcon('weight', 13)} ${weight}/${maxWeight} kg</div>
             <button class="pz-btn" id="btn-touch-mode">${touchLabel}</button>
-            <button class="pz-btn" id="btn-mute">${this.sound.isMuted() ? '🔇 静音' : '🔊 音效'}</button>
+            <button class="pz-btn" id="btn-mute">${this.sound.isMuted() ? `${pxIcon('sound_off', 13)} 静音` : `${pxIcon('sound_on', 13)} 音效`}</button>
           </div>
         </div>
 
         <div class="bunker-nav">
-          <button class="nav-tab ${this.bunkerTab === 'deploy' ? 'active' : ''}" data-tab="deploy">🗺️ 禁区出击 (РЕЙД)</button>
-          <button class="nav-tab ${this.bunkerTab === 'gunsmith' ? 'active' : ''}" data-tab="gunsmith">🔧 改枪工作台 (ОРУЖЕЙНАЯ)</button>
-          <button class="nav-tab ${this.bunkerTab === 'stash' ? 'active' : ''}" data-tab="stash">🎒 战备与大仓库 (${this.save.stashItems.length}/${getStashCapacity(this.save)})</button>
-          <button class="nav-tab ${this.bunkerTab === 'trader' ? 'active' : ''}" data-tab="trader">🛒 黑市酒保 (ТОРГОВЕЦ)</button>
+          <button class="nav-tab ${this.bunkerTab === 'deploy' ? 'active' : ''}" data-tab="deploy">${pxIcon('deploy', 13)} 禁区出击 <span style="color:#7c8c96; font-family:var(--pz-mono); font-size:10px;">РЕЙД</span></button>
+          <button class="nav-tab ${this.bunkerTab === 'gunsmith' ? 'active' : ''}" data-tab="gunsmith">${pxIcon('wrench', 13)} 改枪工作台 <span style="color:#7c8c96; font-family:var(--pz-mono); font-size:10px;">ОРУЖЕЙНАЯ</span></button>
+          <button class="nav-tab ${this.bunkerTab === 'stash' ? 'active' : ''}" data-tab="stash">${pxIcon('bag', 13)} 战备与大仓库 <span style="color:var(--pz-amber); font-family:var(--pz-mono); font-size:10px;">(${this.save.stashItems.length}/${getStashCapacity(this.save)})</span></button>
+          <button class="nav-tab ${this.bunkerTab === 'trader' ? 'active' : ''}" data-tab="trader">${pxIcon('shop', 13)} 黑市酒保 <span style="color:#7c8c96; font-family:var(--pz-mono); font-size:10px;">ТОРГОВЕЦ</span></button>
           <button class="nav-tab ${this.bunkerTab === 'hideout' ? 'active' : ''}" data-tab="hideout">
-            🛠️ 藏身处与悬赏 ${readyQuests > 0 ? `<span style="color:var(--pz-amber);">(${readyQuests}可领!)</span>` : ''}
+            ${pxIcon('hideout', 13)} 藏身处与悬赏 ${readyQuests > 0 ? `<span style="color:var(--pz-amber); font-family:var(--pz-mono);">[${readyQuests}可领]</span>` : ''}
           </button>
         </div>
 
@@ -1491,8 +1492,8 @@ export class GameUI {
       <div class="gunsmith-layout">
         <div class="panel-card">
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
-            <strong style="font-size:14px; color:var(--pz-green);">🔫 持有枪械列表 (${ownedGuns.length})</strong>
-            <button class="pz-btn" data-goto-shop-cat="weapon" style="padding:4px 8px; font-size:11px;">🛒 购置新枪</button>
+            <strong style="font-size:14px; color:var(--pz-green); display:inline-flex; align-items:center; gap:5px;">${pxIcon('gun', 14)} 持有枪械列表 (${ownedGuns.length})</strong>
+            <button class="pz-btn" data-goto-shop-cat="weapon" style="padding:4px 8px; font-size:11px;">${pxIcon('shop', 12)} 购置新枪</button>
           </div>
           <div class="gun-select-list">
             ${ownedGuns
@@ -1500,25 +1501,31 @@ export class GameUI {
                 const def = ITEMS[st.itemId]!;
                 const rm = RARITY_META[def.rarity];
                 const eff = computeWeaponStats(st)!;
+                const clsMeta = WEAPON_CLASS_META[eff.weaponClass];
                 const cond = getWeaponCondition(st);
                 const cMeta = getWeaponConditionMeta(cond);
                 const isSel = st.uid === gunStack.uid;
                 return `
                   <div class="gun-select-item ${isSel ? 'selected' : ''}" data-select-gun="${st.uid}">
-                    <div style="display:flex; justify-content:space-between; align-items:center; font-size:10px; color:var(--pz-muted);">
+                    <div style="display:flex; justify-content:space-between; align-items:center; font-size:10px; color:var(--pz-muted); font-family:var(--pz-mono);">
                       <span>${locationLabel}</span>
-                      <span style="color:${cMeta.color}; font-weight:800;">🔧 ${cond}% (${cMeta.label})</span>
+                      <span style="color:${cMeta.color}; font-weight:800;">耐久 ${cond}% (${cMeta.label})</span>
                     </div>
-                    <div style="font-size:13px; font-weight:800; color:${rm.color}; margin-top:3px;">
-                      ${def.icon} ${def.cnName}
+                    <div style="font-size:13px; font-weight:800; color:${rm.color}; margin-top:4px; display:flex; align-items:center; gap:5px;">
+                      ${pxIcon(clsMeta.icon, 14)}
+                      <span class="wc-badge" style="color:${clsMeta.color};">${clsMeta.code}</span>
+                      <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${def.cnName}</span>
                     </div>
-                    <div style="font-size:10px; color:#b9c7bd; margin-top:3px;">
-                      ${eff.classCn} · 💥${eff.burstDamage} · ⚡${eff.rpm}RPM · 📏${eff.rangeMeters}m · 🔊${eff.silenced ? `🔇${eff.noiseMeters}m` : `${eff.noiseMeters}m`}
+                    <div style="font-size:10px; color:#b9c7bd; margin-top:3px; font-family:var(--pz-mono);">
+                      伤${eff.burstDamage} · ${eff.rpm}RPM · ${eff.rangeMeters}m · 噪${eff.noiseMeters}m${eff.silenced ? '(消)' : ''}
+                    </div>
+                    <div style="margin-top:3px;">
+                      <span class="wc-trait-pill">${clsMeta.traitTag}</span>
                     </div>
                     ${
                       eff.installedMods.length > 0
                         ? `<div class="mod-badge-strip">${eff.installedMods
-                            .map((m) => `<span class="mod-chip">${m.icon} ${m.shortTag}</span>`)
+                            .map((m) => `<span class="mod-chip">${m.shortTag}</span>`)
                             .join('')}</div>`
                         : ''
                     }
@@ -1532,14 +1539,23 @@ export class GameUI {
         <div class="panel-card">
           <div class="gun-bench-header">
             <div style="flex:1; min-width:240px;">
-              <div style="font-size:11px; color:var(--pz-muted); font-weight:700;">
-                ${gunDef.ruName} · 【${modStats.classCn}】 · 口径 ${modStats.caliber} · ${activeEntry.locationLabel}
+              <div style="font-size:11px; color:var(--pz-muted); font-weight:700; display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                <span class="wc-badge" style="color:${WEAPON_CLASS_META[modStats.weaponClass].color};">${WEAPON_CLASS_META[modStats.weaponClass].code}</span>
+                <span>${gunDef.ruName} · 【${modStats.classCn}】 · 口径 ${modStats.caliber} · ${activeEntry.locationLabel}</span>
               </div>
-              <div style="font-size:20px; font-weight:900; color:${gunRm.color}; margin-top:2px;">
-                ${gunDef.icon} ${gunDef.cnName}
+              <div style="font-size:20px; font-weight:900; color:${gunRm.color}; margin-top:3px; display:flex; align-items:center; gap:7px; flex-wrap:wrap;">
+                ${pxIcon(WEAPON_CLASS_META[modStats.weaponClass].icon, 20)} ${gunDef.cnName}
+                <span class="wc-trait-pill">${WEAPON_CLASS_META[modStats.weaponClass].traitTag}</span>
               </div>
               <div style="font-size:12px; color:#c6d3c9; margin-top:4px; line-height:1.45;">
                 ${gunDef.description}
+              </div>
+              <div class="wc-trait-card" style="border-left-color:${WEAPON_CLASS_META[modStats.weaponClass].color};">
+                ${pxIcon(WEAPON_CLASS_META[modStats.weaponClass].icon, 16)}
+                <div>
+                  <strong style="color:${WEAPON_CLASS_META[modStats.weaponClass].color};">战术机制 · ${WEAPON_CLASS_META[modStats.weaponClass].roleCn}：</strong>
+                  <span>${WEAPON_CLASS_META[modStats.weaponClass].traitDetail}</span>
+                </div>
               </div>
               ${(() => {
                 const gCond = getWeaponCondition(gunStack);
@@ -2756,41 +2772,41 @@ export class GameUI {
         <div class="hud-top-left">
           <div class="hud-box">
             <div class="bar-row">
-              <span style="width:42px; color:#63e688;">❤️ 生命</span>
-              <div class="bar-track"><div class="bar-fill" id="r-hp-fill" style="width:100%; background:#48dc6c;"></div></div>
+              <span class="hud-box-label" style="width:48px; color:#e0727a;">${pxIcon('heart', 12)} 生命</span>
+              <div class="bar-track"><div class="bar-fill" id="r-hp-fill" style="width:100%; background:#5cb875;"></div></div>
               <span id="r-hp-txt" style="width:54px; text-align:right;">100/100</span>
             </div>
             <div class="bar-row">
-              <span style="width:42px; color:#63b8ff;">🛡️ 护甲</span>
-              <div class="bar-track"><div class="bar-fill" id="r-arm-fill" style="width:100%; background:#4ca3eb;"></div></div>
+              <span class="hud-box-label" style="width:48px; color:#77ace0;">${pxIcon('shield', 12)} 护甲</span>
+              <div class="bar-track"><div class="bar-fill" id="r-arm-fill" style="width:100%; background:#4f88c2;"></div></div>
               <span id="r-arm-txt" style="width:54px; text-align:right;">65/65</span>
             </div>
             <div class="bar-row" id="r-shd-row" style="display:none;">
-              <span style="width:42px; color:#5cf2ff;">💠 护盾</span>
-              <div class="bar-track"><div class="bar-fill" id="r-shd-fill" style="width:0%; background:#5cf2ff;"></div></div>
-              <span id="r-shd-txt" style="width:54px; text-align:right; color:#5cf2ff;">0/0</span>
+              <span class="hud-box-label" style="width:48px; color:#67c4d1;">${pxIcon('energy_shield', 12)} 护盾</span>
+              <div class="bar-track"><div class="bar-fill" id="r-shd-fill" style="width:0%; background:#5fd6e6;"></div></div>
+              <span id="r-shd-txt" style="width:54px; text-align:right; color:#67c4d1;">0/0</span>
             </div>
             <div class="bar-row">
-              <span style="width:42px; color:#ffd24c;">⚡ 体力</span>
-              <div class="bar-track"><div class="bar-fill" id="r-stm-fill" style="width:100%; background:#e6b83c;"></div></div>
-              <span id="r-rad-txt" style="width:54px; text-align:right; color:#a4b8a8;">☢️ 0</span>
+              <span class="hud-box-label" style="width:48px; color:#e6b44c;">${pxIcon('bolt', 12)} 体力</span>
+              <div class="bar-track"><div class="bar-fill" id="r-stm-fill" style="width:100%; background:#d9a941;"></div></div>
+              <span id="r-rad-txt" class="hud-box-label" style="width:54px; justify-content:flex-end; color:#a4b8a8;">${pxIcon('rad', 11)} 0</span>
             </div>
-            <div id="r-arm-res-txt" style="font-size:10px; color:#8fb89d; text-align:right; margin-top:2px;">
-              抗性：☢️0% 🩸0% ☠️0%
+            <div id="r-arm-res-txt" style="font-size:10px; font-family:var(--pz-mono); color:#8fa898; text-align:right; margin-top:3px;">
+              抗性：辐0% 血0% 毒0%
             </div>
           </div>
 
-          <div class="hud-box" style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; font-size:12px; font-weight:700;">
-            <span id="r-time-txt" style="color:var(--pz-amber);">⏱ 06:00</span>
-            <span id="r-weather-txt" style="color:#b7d9ce; font-size:11px;">☁️ 08:15 多云 14°C</span>
-            <span id="r-weight-txt">⚖️ 8.0/22kg</span>
-            <span id="r-bleed-tag" style="display:none; color:#ff4d57; font-weight:900;">🩸 流血掉血!</span>
-            <span id="r-poison-tag" style="display:none; color:#a6ff4d; font-weight:900;">☠️ 中毒掉血!</span>
-            <span id="r-rad-warn-tag" style="display:none; color:#d4ff4d; font-weight:900;">☢️ 辐射掉血!</span>
+          <div class="hud-box" style="display:flex; justify-content:space-between; align-items:center; gap:7px; flex-wrap:wrap; font-size:11px; font-weight:700; font-family:var(--pz-mono);">
+            <span id="r-time-txt" class="hud-box-label" style="color:var(--pz-amber);">${pxIcon('clock', 12)} 06:00</span>
+            <span id="r-weather-txt" class="hud-box-label" style="color:#aebec4;">${pxIcon('cloud', 12)} 08:15 多云 14°C</span>
+            <span id="r-weight-txt" class="hud-box-label">${pxIcon('weight', 12)} 8.0/22kg</span>
+            <span id="r-bleed-tag" class="hud-status-tag hud-status-bleed" style="display:none;">${pxIcon('bleed', 11)} 流血</span>
+            <span id="r-poison-tag" class="hud-status-tag hud-status-poison" style="display:none;">${pxIcon('poison', 11)} 中毒</span>
+            <span id="r-rad-warn-tag" class="hud-status-tag hud-status-rad" style="display:none;">${pxIcon('rad', 11)} 辐射</span>
           </div>
 
-          <div class="hud-box" id="r-ext-compass" style="font-size:11px; font-weight:800; color:#69c983; border-left:3px solid #69c983;">
-            🟢 撤离点指引计算中...
+          <div class="hud-box" id="r-ext-compass" style="font-size:11px; font-weight:800; color:#69c983; border-left:3px solid #69c983; display:flex; align-items:center; gap:5px;">
+            ${pxIcon('compass', 13)} 撤离点指引计算中...
           </div>
 
           <div class="hud-box" id="r-district-banner" style="display:none; font-size:11px; font-weight:800; line-height:1.35;"></div>
@@ -2798,21 +2814,21 @@ export class GameUI {
           <div class="hud-box" id="r-terrain-banner" style="display:none; font-size:11px; font-weight:800; line-height:1.35;"></div>
 
           <div class="hud-box roguelike-hud-box">
-            <div id="r-event-banner" style="font-size:11px; font-weight:800; color:#ffd24c;">🎲 随机禁区事件加载中...</div>
+            <div id="r-event-banner" style="font-size:11px; font-weight:800; color:#e6b44c;">随机禁区事件加载中...</div>
             <div class="bar-row" style="margin-top:4px; margin-bottom:2px;">
-              <span id="r-perk-lbl" style="font-size:10px; color:#d0a8ff; white-space:nowrap;">🧬 突变 0/4</span>
-              <div class="bar-track" style="height:6px;"><div class="bar-fill" id="r-perk-fill" style="width:0%; background:linear-gradient(90deg, #9b6bff, #5cf2ff);"></div></div>
+              <span id="r-perk-lbl" class="hud-box-label" style="font-size:10px; color:#c8b2eb; white-space:nowrap;">${pxIcon('dna', 11)} 突变 0/4</span>
+              <div class="bar-track" style="height:6px;"><div class="bar-fill" id="r-perk-fill" style="width:0%; background:linear-gradient(90deg, #8e6fd1, #67c4d1);"></div></div>
             </div>
             <div id="r-perk-strip" class="perk-badge-strip"></div>
           </div>
         </div>
 
         <div class="hud-top-right pointer-auto">
-          <button class="pz-btn" id="r-btn-autopilot" title="一键开启/关闭 60FPS AI战术代打 [P]">🤖 AI代打 (P)</button>
-          <button class="pz-btn" id="r-btn-mute">${this.sound.isMuted() ? '🔇 静音' : '🔊 音效'}</button>
-          <button class="pz-btn" id="r-btn-map">🗺️ 地图 (M)</button>
-          <button class="pz-btn pz-btn-amber" id="r-btn-bag">🎒 背包/安全箱 (Tab)</button>
-          <button class="pz-btn pz-btn-red" id="r-btn-abort">🏳️ 撤退</button>
+          <button class="pz-btn" id="r-btn-autopilot" title="一键开启/关闭 60FPS AI战术代打 [P]">${pxIcon('ai_bot', 13)} AI代打 <span class="px-keycap">P</span></button>
+          <button class="pz-btn" id="r-btn-mute">${this.sound.isMuted() ? `${pxIcon('sound_off', 13)} 静音` : `${pxIcon('sound_on', 13)} 音效`}</button>
+          <button class="pz-btn" id="r-btn-map">${pxIcon('map', 13)} 地图 <span class="px-keycap">M</span></button>
+          <button class="pz-btn pz-btn-amber" id="r-btn-bag">${pxIcon('bag', 13)} 背包/箱 <span class="px-keycap">Tab</span></button>
+          <button class="pz-btn pz-btn-red" id="r-btn-abort">${pxIcon('abort', 13)} 撤退</button>
         </div>
         <div id="r-minimap-hotspot" class="pointer-auto" title="点击展开战术大地图 [M]"
           style="position:fixed; right:12px; top:52px; width:148px; height:164px; border-radius:50%; cursor:pointer;"></div>
@@ -2824,31 +2840,31 @@ export class GameUI {
         <div class="toast-stack" id="r-toasts"></div>
 
         <div class="extract-banner" id="r-ext-banner" style="display:none;">
-          <div id="r-ext-title" style="font-size:14px; font-weight:900; color:#4dff88; margin-bottom:6px;">🚁 正在撤离...</div>
-          <div class="bar-track" style="height:10px;"><div class="bar-fill" id="r-ext-fill" style="width:0%; background:#4dff88;"></div></div>
+          <div id="r-ext-title" style="font-size:13px; font-weight:900; color:#69c983; margin-bottom:6px; font-family:var(--pz-mono);">${pxIcon('extract', 13)} 正在撤离...</div>
+          <div class="bar-track" style="height:10px;"><div class="bar-fill" id="r-ext-fill" style="width:0%; background:#69c983;"></div></div>
         </div>
 
         <div class="hud-center-prompts pointer-auto">
-          <div class="hud-box" id="r-channel-box" style="display:none; min-width:200px; text-align:center;">
-            <div id="r-channel-lbl" style="font-size:12px; font-weight:800; color:var(--pz-amber); margin-bottom:4px;">换弹中...</div>
+          <div class="hud-box" id="r-channel-box" style="display:none; min-width:210px; text-align:center;">
+            <div id="r-channel-lbl" style="font-size:11px; font-weight:800; color:var(--pz-amber); margin-bottom:4px; font-family:var(--pz-mono);">换弹中...</div>
             <div class="bar-track"><div class="bar-fill" id="r-channel-fill" style="width:0%; background:var(--pz-amber);"></div></div>
           </div>
-          <div class="interact-pill" id="r-prompt-btn" style="display:none;">[F] 搜刮容器</div>
+          <div class="interact-pill" id="r-prompt-btn" style="display:none;"><span class="px-keycap px-keycap-left">F</span> 搜刮容器</div>
         </div>
 
         ${
           !showTouch
             ? `
           <div class="hud-hotbar pointer-auto">
-            <button class="hot-slot active" id="r-hot-gun">🔫 武器 [1/2]</button>
-            <div class="hot-slot" id="r-hot-ammo" style="min-width:82px; cursor:pointer;" title="点击换弹 [R]">8 / 48 [R]</div>
-            <button class="hot-slot" id="r-hot-smart" title="自动按最紧急需求选择：止血 / 回血 / 降辐射 [3 或 H]">🩹 智能急救 [3]</button>
-            <button class="hot-slot" id="r-hot-bleed" title="专用止血绷带 [4]">🩸 止血 [4]</button>
-            <button class="hot-slot" id="r-hot-heal" title="专用治疗急救包 [5]">➕ 回血 [5]</button>
-            <button class="hot-slot" id="r-hot-rad" title="专用伏特加/抗辐针 [6]">🍾 抗辐 [6]</button>
-            <button class="hot-slot" id="r-hot-gren">💣 手雷 [G]</button>
-            <button class="hot-slot" id="r-hot-flash" style="color:#fff280;" title="投掷闪光弹致盲敌人，转身背对防闪 [X]">⚡ 闪光 [X]</button>
-            <button class="hot-slot" id="r-hot-bolt" style="color:var(--pz-cyan);">🔩 螺母 [B]</button>
+            <button class="hot-slot active" id="r-hot-gun">${pxIcon('gun', 14)} 武器</button>
+            <div class="hot-slot" id="r-hot-ammo" style="min-width:86px; cursor:pointer;" title="点击换弹 [R]">${pxIcon('ammo', 13)} 8/48</div>
+            <button class="hot-slot" id="r-hot-smart" title="自动按最紧急需求选择：止血 / 回血 / 降辐射 [3 或 H]">${pxIcon('medkit', 13)} 急救</button>
+            <button class="hot-slot" id="r-hot-bleed" title="专用止血绷带 [4]">${pxIcon('bandage', 13)} 止血</button>
+            <button class="hot-slot" id="r-hot-heal" title="专用治疗急救包 [5]">${pxIcon('medkit', 13)} 回血</button>
+            <button class="hot-slot" id="r-hot-rad" title="专用伏特加/抗辐针 [6]">${pxIcon('antirad', 13)} 抗辐</button>
+            <button class="hot-slot" id="r-hot-gren">${pxIcon('grenade', 13)} 手雷</button>
+            <button class="hot-slot" id="r-hot-flash" style="color:#f0cf78;" title="投掷闪光弹致盲敌人，转身背对防闪 [X]">${pxIcon('flash', 13)} 闪光</button>
+            <button class="hot-slot" id="r-hot-bolt" style="color:var(--pz-cyan);">${pxIcon('nut', 13)} 螺母<span class="px-keycap">B</span></button>
           </div>
         `
             : `
@@ -2928,7 +2944,9 @@ export class GameUI {
 
     this.root.querySelector('#r-btn-mute')?.addEventListener('click', (e) => {
       this.sound.setMuted(!this.sound.isMuted());
-      (e.currentTarget as HTMLElement).textContent = this.sound.isMuted() ? '🔇 静音' : '🔊 音效';
+      (e.currentTarget as HTMLElement).innerHTML = this.sound.isMuted()
+        ? `${pxIcon('sound_off', 13)} 静音`
+        : `${pxIcon('sound_on', 13)} 音效`;
     });
     this.root.querySelector('#r-btn-map')?.addEventListener('click', () => this.engine.toggleBigMap());
     this.root.querySelector('#r-minimap-hotspot')?.addEventListener('click', () => this.engine.toggleBigMap());
@@ -3102,7 +3120,7 @@ export class GameUI {
     if (d.hpFill && d.hpText) {
       const r = Math.max(0, Math.min(1, h.hp / h.maxHp));
       d.hpFill.style.width = `${r * 100}%`;
-      d.hpFill.style.background = r > 0.5 ? '#48dc6c' : r > 0.25 ? '#f0b840' : '#ff4252';
+      d.hpFill.style.background = r > 0.5 ? '#5cb875' : r > 0.25 ? '#e6b44c' : '#d95a63';
       d.hpText.textContent = `${h.hp}/${h.maxHp}`;
     }
     if (d.armorFill && d.armorText) {
@@ -3127,9 +3145,13 @@ export class GameUI {
       const maxed = h.perksPickedCount >= 4;
       const ratio = maxed ? 1 : Math.min(1, h.perkCharge / Math.max(1, h.perkChargeMax));
       d.perkBarFill.style.width = `${ratio * 100}%`;
-      d.perkBarLabel.textContent = maxed
-        ? `🧬 突变已满 (${h.perksPickedCount}/4)`
-        : `🧬 突变 ${h.perksPickedCount}/4 (${Math.floor(ratio * 100)}%)`;
+      const pSig = `${maxed ? 1 : 0}:${h.perksPickedCount}:${Math.floor(ratio * 100)}`;
+      if (d.perkBarLabel.dataset.sig !== pSig) {
+        d.perkBarLabel.dataset.sig = pSig;
+        d.perkBarLabel.innerHTML = maxed
+          ? `${pxIcon('dna', 11)} 突变已满 (${h.perksPickedCount}/4)`
+          : `${pxIcon('dna', 11)} 突变 ${h.perksPickedCount}/4 (${Math.floor(ratio * 100)}%)`;
+      }
     }
     if (d.perkStrip) {
       d.perkStrip.innerHTML = h.activePerks
@@ -3141,39 +3163,63 @@ export class GameUI {
     }
     if (d.stamFill) d.stamFill.style.width = `${h.stamina}%`;
     if (d.radText) {
-      d.radText.textContent = `☢️ ${h.radiation}`;
-      d.radText.style.color = h.radiation >= 55 ? '#ff525e' : h.radiation > 20 ? '#ffd24c' : '#a4b8a8';
+      const rSig = String(h.radiation);
+      if (d.radText.dataset.sig !== rSig) {
+        d.radText.dataset.sig = rSig;
+        d.radText.innerHTML = `${pxIcon('rad', 11)} ${h.radiation}`;
+      }
+      d.radText.style.color = h.radiation >= 55 ? '#d95a63' : h.radiation > 20 ? '#e6b44c' : '#a4b8a8';
     }
-    if (d.bleedTag) d.bleedTag.style.display = h.bleeding ? 'inline' : 'none';
-    if (d.poisonTag) d.poisonTag.style.display = h.poisoned ? 'inline' : 'none';
-    if (d.radWarnTag) d.radWarnTag.style.display = h.radiation >= 55 ? 'inline' : 'none';
+    if (d.bleedTag) d.bleedTag.style.display = h.bleeding ? 'inline-flex' : 'none';
+    if (d.poisonTag) d.poisonTag.style.display = h.poisoned ? 'inline-flex' : 'none';
+    if (d.radWarnTag) d.radWarnTag.style.display = h.radiation >= 55 ? 'inline-flex' : 'none';
     if (d.armorResText) {
-      d.armorResText.textContent =
-        h.armorDurability > 0
-          ? `护甲抗性：☢️辐${h.armorRadPct}% · 🩸血${h.armorBleedPct}% · ☠️毒${h.armorPoisonPct}%`
-          : '⚠️ 护甲失效（抗性 0% · 难以硬抗异象）';
-      d.armorResText.style.color = h.armorDurability > 0 ? '#93c7a7' : '#ff7a82';
+      const resSig = `${h.armorDurability > 0 ? 1 : 0}:${h.armorRadPct}:${h.armorBleedPct}:${h.armorPoisonPct}`;
+      if (d.armorResText.dataset.sig !== resSig) {
+        d.armorResText.dataset.sig = resSig;
+        d.armorResText.textContent =
+          h.armorDurability > 0
+            ? `抗性：辐${h.armorRadPct}% · 血${h.armorBleedPct}% · 毒${h.armorPoisonPct}%`
+            : '护甲失效 · 抗性 0%（难以硬抗异象）';
+      }
+      d.armorResText.style.color = h.armorDurability > 0 ? '#8fa898' : '#e0727a';
     }
 
     if (d.timeText) {
       const mm = String(Math.floor(h.raidTimeLeft / 60)).padStart(2, '0');
       const ss = String(h.raidTimeLeft % 60).padStart(2, '0');
-      d.timeText.textContent = `⏱ ${mm}:${ss}`;
-      d.timeText.style.color = h.raidTimeLeft < 60 ? '#ff525e' : 'var(--pz-amber)';
+      const tSig = `${mm}:${ss}`;
+      if (d.timeText.dataset.sig !== tSig) {
+        d.timeText.dataset.sig = tSig;
+        d.timeText.innerHTML = `${pxIcon('clock', 12)} ${tSig}`;
+      }
+      d.timeText.style.color = h.raidTimeLeft < 60 ? '#e0636c' : 'var(--pz-amber)';
     }
     if (d.weatherText && h.weatherClock) {
-      d.weatherText.textContent = `${h.weatherClock.icon} ${h.weatherClock.timeStr} ${h.weatherClock.label} ${h.weatherClock.tempC}°C`;
+      const wSig = `${h.weatherClock.timeStr}:${h.weatherClock.label}:${h.weatherClock.tempC}:${h.weatherClock.icon}`;
+      if (d.weatherText.dataset.sig !== wSig) {
+        d.weatherText.dataset.sig = wSig;
+        d.weatherText.innerHTML = `${pxIcon(weatherIconName(h.weatherClock.icon), 12)} ${h.weatherClock.timeStr} ${h.weatherClock.label} ${h.weatherClock.tempC}°C`;
+      }
     }
     if (d.weightText) {
-      d.weightText.textContent = `⚖️ ${h.weightKg.toFixed(1)}/${h.maxWeightKg}kg`;
-      d.weightText.style.color = h.weightKg > h.maxWeightKg ? '#ff5c66' : '#dce6de';
+      const wtSig = `${h.weightKg.toFixed(1)}/${h.maxWeightKg}`;
+      if (d.weightText.dataset.sig !== wtSig) {
+        d.weightText.dataset.sig = wtSig;
+        d.weightText.innerHTML = `${pxIcon('weight', 12)} ${wtSig}kg`;
+      }
+      d.weightText.style.color = h.weightKg > h.maxWeightKg ? '#e0636c' : '#dce2e6';
     }
 
     if (d.extractCompass && h.nearestExtractInfo) {
       const arrows = ['→', '↘', '↓', '↙', '←', '↖', '↑', '↗'];
       const norm = ((h.nearestExtractInfo.angle + Math.PI * 2) % (Math.PI * 2));
       const arrow = arrows[Math.round(norm / (Math.PI / 4)) % 8];
-      d.extractCompass.textContent = `🟢 ${arrow} ${h.nearestExtractInfo.name} (${h.nearestExtractInfo.distMeters}m)`;
+      const eSig = `${arrow}:${h.nearestExtractInfo.name}:${h.nearestExtractInfo.distMeters}`;
+      if (d.extractCompass.dataset.sig !== eSig) {
+        d.extractCompass.dataset.sig = eSig;
+        d.extractCompass.innerHTML = `${pxIcon('compass', 13)} <span style="color:#a8e8ba;">${arrow}</span> ${h.nearestExtractInfo.name} <span style="font-family:var(--pz-mono); opacity:0.85;">(${h.nearestExtractInfo.distMeters}m)</span>`;
+      }
     }
 
     if (d.districtBanner) {
@@ -3203,7 +3249,7 @@ export class GameUI {
       d.extractBanner.style.display = showExt ? 'block' : 'none';
       if (showExt) {
         const rem = ((1 - h.extractProgress) * 5.5).toFixed(1);
-        d.extractBannerTitle.textContent = `🚁 正在撤离：${h.extractName} (${rem}s)`;
+        d.extractBannerTitle.innerHTML = `${pxIcon('extract', 13)} 正在撤离：${h.extractName} (${rem}s)`;
         d.extractBannerFill.style.width = `${h.extractProgress * 100}%`;
       }
     }
@@ -3211,11 +3257,11 @@ export class GameUI {
     if (d.channelBar && d.channelLabel && d.channelFill) {
       if (h.medUseProgress > 0) {
         d.channelBar.style.display = 'block';
-        d.channelLabel.textContent = `💊 ${h.medUseLabel}`;
+        d.channelLabel.innerHTML = `${pxIcon('medkit', 12)} ${h.medUseLabel}`;
         d.channelFill.style.width = `${h.medUseProgress * 100}%`;
       } else if (h.reloadingProgress > 0) {
         d.channelBar.style.display = 'block';
-        d.channelLabel.textContent = `🔄 正在装填弹匣...`;
+        d.channelLabel.innerHTML = `${pxIcon('ammo', 12)} 正在装填弹匣...`;
         d.channelFill.style.width = `${h.reloadingProgress * 100}%`;
       } else {
         d.channelBar.style.display = 'none';
@@ -3225,72 +3271,121 @@ export class GameUI {
     if (d.promptBtn) {
       const showP = Boolean(h.nearbyPrompt && !modalOpen);
       d.promptBtn.style.display = showP ? 'block' : 'none';
-      if (showP) d.promptBtn.textContent = `[F] ${h.nearbyPrompt}`;
+      if (showP && d.promptBtn.dataset.sig !== h.nearbyPrompt) {
+        d.promptBtn.dataset.sig = h.nearbyPrompt ?? '';
+        d.promptBtn.innerHTML = `<span class="px-keycap px-keycap-left">F</span> ${h.nearbyPrompt}`;
+      }
     }
     if (d.touchLootBtn) {
       d.touchLootBtn.classList.toggle('highlight-loot', Boolean(h.nearbyPrompt));
     }
 
+    const isTouch = this.isTouchControlsEnabled();
     if (d.weaponBtn) {
+      const clsMeta = h.weaponClass ? WEAPON_CLASS_META[h.weaponClass] : null;
       const condTag = h.weaponDurability < 95 ? ` (${h.weaponDurability}%)` : '';
-      d.weaponBtn.textContent = h.weaponJammed
-        ? this.isTouchControlsEnabled()
-          ? '⚠️卡壳'
-          : '⚠️ 武器卡壳！按 [R] 排障'
-        : this.isTouchControlsEnabled()
-          ? h.weaponName.slice(0, 4)
-          : `🔫 ${h.weaponName}${condTag}`;
+      const wSig = `${h.weaponJammed ? 1 : 0}:${h.weaponClass ?? ''}:${h.weaponName}:${h.weaponDurability}:${h.steadyAimLocked ? 1 : 0}:${h.weaponBurstTag}`;
+      if (d.weaponBtn.dataset.sig !== wSig) {
+        d.weaponBtn.dataset.sig = wSig;
+        if (h.weaponJammed) {
+          d.weaponBtn.innerHTML = isTouch
+            ? `${pxIcon('warn', 12)} 卡壳`
+            : `${pxIcon('warn', 13)} 武器卡壳 <span class="px-keycap">R</span>排障`;
+        } else if (isTouch) {
+          d.weaponBtn.innerHTML = `${pxIcon(clsMeta?.icon ?? 'gun', 12)} ${h.weaponName.slice(0, 4)}`;
+        } else {
+          const badge = clsMeta
+            ? `<span class="wc-badge" style="color:${clsMeta.color};">${clsMeta.code}</span>`
+            : '';
+          const trait = h.weaponBurstTag
+            ? `<span class="wc-trait-pill">${h.weaponBurstTag}</span>`
+            : '';
+          d.weaponBtn.innerHTML = `${pxIcon(clsMeta?.icon ?? 'gun', 14)} ${badge} <span>${h.weaponName}${condTag}</span> ${trait}`;
+        }
+      }
       d.weaponBtn.classList.toggle('med-urgent-bleed', h.weaponJammed);
+      d.weaponBtn.classList.toggle('steady-locked', h.steadyAimLocked && !h.weaponJammed);
     }
     if (d.ammoText) {
-      d.ammoText.textContent = h.weaponJammed
-        ? this.isTouchControlsEnabled()
-          ? '排障!'
-          : '🔧 按 [R] 拉栓排障'
-        : this.isTouchControlsEnabled()
-          ? `${h.mag}/${h.reserveAmmo}`
-          : `${h.mag} / ${h.reserveAmmo} [R]`;
+      const aSig = `${h.weaponJammed ? 1 : 0}:${h.mag}:${h.reserveAmmo}`;
+      if (d.ammoText.dataset.sig !== aSig) {
+        d.ammoText.dataset.sig = aSig;
+        d.ammoText.innerHTML = h.weaponJammed
+          ? isTouch
+            ? '排障!'
+            : `${pxIcon('wrench', 12)} 排障 <span class="px-keycap">R</span>`
+          : isTouch
+            ? `${h.mag}/${h.reserveAmmo}`
+            : `${pxIcon('ammo', 12)} ${h.mag}/${h.reserveAmmo}<span class="px-keycap">R</span>`;
+      }
     }
     if (d.smartMedBtn) {
-      const isTouch = this.isTouchControlsEnabled();
-      d.smartMedBtn.textContent = isTouch
-        ? h.smartMedIntent === 'idle'
-          ? `药(${h.medTotalCount})`
-          : h.smartMedTouchLabel
-        : `${h.smartMedLabel} [3]`;
+      const sSig = `${h.smartMedIntent}:${h.medTotalCount}:${h.smartMedLabel}`;
+      if (d.smartMedBtn.dataset.sig !== sSig) {
+        d.smartMedBtn.dataset.sig = sSig;
+        d.smartMedBtn.innerHTML = isTouch
+          ? h.smartMedIntent === 'idle'
+            ? `药(${h.medTotalCount})`
+            : h.smartMedTouchLabel
+          : `${pxIcon(h.smartMedIntent === 'bleed' ? 'bandage' : h.smartMedIntent === 'rad' || h.smartMedIntent === 'poison' ? 'antirad' : 'medkit', 13)} ${h.smartMedLabel}<span class="px-keycap">3</span>`;
+      }
       const targetEl = isTouch ? d.touchMedWrap ?? d.smartMedBtn : d.smartMedBtn;
       targetEl.classList.toggle('med-urgent-bleed', h.smartMedIntent === 'bleed');
       targetEl.classList.toggle('med-urgent-rad', h.smartMedIntent === 'rad' || h.smartMedIntent === 'poison');
       targetEl.classList.toggle('med-urgent-heal', h.smartMedIntent === 'heal');
     }
     if (d.bandageBtn) {
-      d.bandageBtn.textContent = `🩸 止血 ×${h.bandageCount} [4]`;
+      const bSig = String(h.bandageCount);
+      if (d.bandageBtn.dataset.sig !== bSig) {
+        d.bandageBtn.dataset.sig = bSig;
+        d.bandageBtn.innerHTML = `${pxIcon('bandage', 13)} 止血×${h.bandageCount}<span class="px-keycap">4</span>`;
+      }
       d.bandageBtn.classList.toggle('med-urgent-bleed', h.bleeding);
     }
     if (d.healHpBtn) {
-      d.healHpBtn.textContent = `➕ 回血 ×${h.healHpCount} [5]`;
+      const hSig = String(h.healHpCount);
+      if (d.healHpBtn.dataset.sig !== hSig) {
+        d.healHpBtn.dataset.sig = hSig;
+        d.healHpBtn.innerHTML = `${pxIcon('medkit', 13)} 回血×${h.healHpCount}<span class="px-keycap">5</span>`;
+      }
       d.healHpBtn.classList.toggle('med-urgent-heal', h.hp < h.maxHp * 0.65);
     }
     if (d.radBtn) {
-      d.radBtn.textContent = h.poisoned
-        ? `☠️ 解毒/抗辐 ×${h.antiradCount} [6]`
-        : `🍾 抗辐/解毒 ×${h.antiradCount} [6]`;
+      const rdSig = `${h.poisoned ? 1 : 0}:${h.antiradCount}`;
+      if (d.radBtn.dataset.sig !== rdSig) {
+        d.radBtn.dataset.sig = rdSig;
+        d.radBtn.innerHTML = `${pxIcon('antirad', 13)} ${h.poisoned ? '解毒' : '抗辐'}×${h.antiradCount}<span class="px-keycap">6</span>`;
+      }
       d.radBtn.classList.toggle('med-urgent-rad', h.radiation >= 50 || h.poisoned);
     }
     if (d.grenBtn) {
-      d.grenBtn.textContent = this.isTouchControlsEnabled() ? `雷(${h.grenadeCount})` : `💣 手雷 ×${h.grenadeCount} [G]`;
+      const gSig = String(h.grenadeCount);
+      if (d.grenBtn.dataset.sig !== gSig) {
+        d.grenBtn.dataset.sig = gSig;
+        d.grenBtn.innerHTML = isTouch ? `雷(${h.grenadeCount})` : `${pxIcon('grenade', 13)} 手雷×${h.grenadeCount}<span class="px-keycap">G</span>`;
+      }
     }
     if (d.flashBtn) {
-      d.flashBtn.textContent = this.isTouchControlsEnabled() ? `闪(${h.flashbangCount})` : `⚡ 闪光 ×${h.flashbangCount} [X]`;
+      const fSig = String(h.flashbangCount);
+      if (d.flashBtn.dataset.sig !== fSig) {
+        d.flashBtn.dataset.sig = fSig;
+        d.flashBtn.innerHTML = isTouch ? `闪(${h.flashbangCount})` : `${pxIcon('flash', 13)} 闪光×${h.flashbangCount}<span class="px-keycap">X</span>`;
+      }
     }
     if (d.autopilotBtn) {
-      d.autopilotBtn.textContent = h.autopilotActive ? '⏹ 停止代打 (P)' : '🤖 AI代打 (P)';
+      const apSig = h.autopilotActive ? '1' : '0';
+      if (d.autopilotBtn.dataset.sig !== apSig) {
+        d.autopilotBtn.dataset.sig = apSig;
+        d.autopilotBtn.innerHTML = h.autopilotActive
+          ? `${pxIcon('ai_stop', 12)} 停止代打 <span class="px-keycap">P</span>`
+          : `${pxIcon('ai_bot', 13)} AI代打 <span class="px-keycap">P</span>`;
+      }
       d.autopilotBtn.classList.toggle('pz-btn-green', h.autopilotActive);
     }
     if (d.autopilotBanner) {
       if (h.autopilotActive) {
         d.autopilotBanner.style.display = 'block';
-        d.autopilotBanner.textContent = `🤖 60FPS AI战术代打中 · ${h.autopilotStatus}（按 P 随时接管）`;
+        d.autopilotBanner.innerHTML = `${pxIcon('ai_bot', 13)} AI代打 · ${h.autopilotStatus} <span class="px-keycap">P</span>`;
       } else {
         d.autopilotBanner.style.display = 'none';
       }
