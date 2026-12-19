@@ -518,8 +518,8 @@ export class GameUI {
     const weaponSpecsHtml = eff
       ? `
         <div class="weapon-mini-specs">
-          <div>💥${eff.pellets > 1 ? `${eff.damage}×${eff.pellets}` : eff.damage} · ⚡${eff.rpm}发/分 · 📏${eff.rangeMeters}m</div>
-          <div>🔊${eff.silenced ? `<span style="color:#7df7ff;">🔇${eff.noiseMeters}m</span>` : `${eff.noiseMeters}m`} · 🛡️穿甲Lv.${eff.armorPen} · 🎯${eff.accuracyPct}%</div>
+          <div>伤${eff.pellets > 1 ? `${eff.damage}×${eff.pellets}` : eff.damage} · ${eff.rpm}RPM · ${eff.rangeMeters}m</div>
+          <div>${eff.silenced ? `<span style="color:#67c4d1;">消${eff.noiseMeters}m</span>` : `噪${eff.noiseMeters}m`} · 穿Lv.${eff.armorPen} · 精${eff.accuracyPct}%</div>
         </div>
         ${
           eff.installedMods.length > 0
@@ -684,8 +684,8 @@ export class GameUI {
         <span class="sp-item-dim">${w}×${h}${st.rotated ? '↻' : ''}</span>
         <div class="sp-item-icon">${pxItemIcon(def, compact ? 22 : def.weapon && (w >= 3 || h >= 3) ? 30 : w >= 2 && h >= 2 ? 32 : 26, Boolean(def.weapon && (w >= 2 || h >= 2)), Boolean(st.rotated && def.weapon))}</div>
         <div class="sp-item-meta">
-          <div class="sp-item-name" style="color:${rm.color};">${compact ? def.cnName.slice(0, 4) : def.cnName}</div>
-          ${!compact ? `<div class="sp-item-val">${wCond !== null && wCond < 85 ? `<span style="color:${wMeta!.color};">🔧${wCond}%</span> · ` : ''}₽${val >= 1000 ? `${(val / 1000).toFixed(val >= 10000 ? 0 : 1)}k` : val}</div>` : ''}
+          <div class="sp-item-name" style="color:${rm.color};${compact && st.count > 1 ? ' font-size:9px; padding-right:12px;' : ''}">${compact ? def.cnName.slice(0, st.count > 1 ? 2 : 4) : def.cnName}</div>
+          ${!compact ? `<div class="sp-item-val" style="white-space:nowrap;">${wCond !== null && wCond < 85 ? `<span style="color:${wMeta!.color};">${wCond}%</span> · ` : ''}₽${val >= 1000 ? `${(val / 1000).toFixed(val >= 10000 ? 0 : 1)}k` : val}</div>` : ''}
         </div>
         ${st.count > 1 ? `<span class="sp-item-qty">×${st.count}</span>` : ''}
       </div>
@@ -1133,15 +1133,15 @@ export class GameUI {
               </div>
               ${
                 eff
-                  ? `<div style="font-size:10px; color:#bfd0c3; margin-bottom:4px;">
-                      💥${eff.pellets > 1 ? `${eff.damage}×${eff.pellets}` : eff.damage} · ⚡${eff.rpm}RPM · 📏${eff.rangeMeters}m · 🔊${eff.silenced ? `🔇${eff.noiseMeters}m` : `${eff.noiseMeters}m`} · 穿甲Lv.${eff.armorPen}
+                  ? `<div style="font-size:10px; color:#b8c7ce; margin-bottom:4px; font-family:var(--pz-mono);">
+                      伤${eff.pellets > 1 ? `${eff.damage}×${eff.pellets}` : eff.damage} · ${eff.rpm}RPM · ${eff.rangeMeters}m · ${eff.silenced ? `消${eff.noiseMeters}m` : `噪${eff.noiseMeters}m`} · 穿Lv.${eff.armorPen}
                     </div>`
                   : ''
               }
               <div style="display:flex; justify-content:space-between; align-items:center; font-size:11px; gap:4px;">
                 <span>${def.armor && st.durability !== undefined ? `耐久 ${st.durability}/${def.armor.maxDurability}` : eff ? `弹匣 ${st.mag ?? eff.magSize}/${eff.magSize}` : def.shortTag}</span>
                 <div style="display:flex; gap:4px;">
-                  ${eff ? `<button class="pz-btn pz-btn-amber" data-open-gunsmith="${st.uid}" style="padding:2px 7px; font-size:10px;">🔧 改装</button>` : ''}
+                  ${eff ? `<button class="pz-btn pz-btn-amber" data-open-gunsmith="${st.uid}" style="padding:2px 7px; font-size:10px; display:inline-flex; align-items:center; gap:3px;">${pxIcon('wrench', 10)} 改装</button>` : ''}
                   <button class="pz-btn" data-unequip="${slotKey}" style="padding:2px 7px; font-size:10px;">卸下</button>
                 </div>
               </div>
