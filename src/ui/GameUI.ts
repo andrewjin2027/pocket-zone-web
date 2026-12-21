@@ -3145,8 +3145,12 @@ export class GameUI {
       }
     }
     if (d.eventBanner && h.activeEvent) {
-      d.eventBanner.textContent = `${h.activeEvent.icon} ${h.activeEvent.cnName} · ${h.mapArchetype}`;
-      d.eventBanner.style.color = h.activeEvent.color;
+      const evSig = `${h.activeEvent.id}:${h.mapArchetype}`;
+      if (d.eventBanner.dataset.sig !== evSig) {
+        d.eventBanner.dataset.sig = evSig;
+        d.eventBanner.textContent = `${h.activeEvent.icon} ${h.activeEvent.cnName} · ${h.mapArchetype}`;
+        d.eventBanner.style.color = h.activeEvent.color;
+      }
     }
     if (d.perkBarFill && d.perkBarLabel) {
       const maxed = h.perksPickedCount >= 4;
@@ -3161,12 +3165,16 @@ export class GameUI {
       }
     }
     if (d.perkStrip) {
-      d.perkStrip.innerHTML = h.activePerks
-        .map(
-          (p) =>
-            `<span class="perk-mini-badge" title="${p.def.cnName}: ${p.def.summary}">${p.def.icon}${p.stacks > 1 ? `×${p.stacks}` : ''}</span>`
-        )
-        .join('');
+      const psSig = h.activePerks.map((p) => `${p.def.id}:${p.stacks}`).join(',');
+      if (d.perkStrip.dataset.sig !== psSig) {
+        d.perkStrip.dataset.sig = psSig;
+        d.perkStrip.innerHTML = h.activePerks
+          .map(
+            (p) =>
+              `<span class="perk-mini-badge" title="${p.def.cnName}: ${p.def.summary}">${p.def.icon}${p.stacks > 1 ? `×${p.stacks}` : ''}</span>`
+          )
+          .join('');
+      }
     }
     if (d.stamFill) d.stamFill.style.width = `${h.stamina}%`;
     if (d.radText) {

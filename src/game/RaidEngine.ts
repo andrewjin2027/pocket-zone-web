@@ -64,7 +64,8 @@ import {
   RaidZoneConfig,
   RoguelikePerkDef,
   TileKind,
-  WeaponClass
+  WeaponClass,
+  WorldProp
 } from '../types/game';
 
 interface ActiveEnemy {
@@ -320,6 +321,26 @@ export class RaidEngine {
   // Built-in 60 FPS Tactical AI Autopilot Script ([P] or HUD toggle!)
   private autoPilot = new RaidAutoPilot();
   private autopilotActive = false;
+  // Performance caches: spatial prop buckets, pre-rendered glow sprites, weapon stats memo, zero-alloc vision poly & 15Hz HUD throttle
+  private propBuckets: WorldProp[][] = [];
+  private propBucketCols = 0;
+  private propBucketRows = 0;
+  private readonly PROP_BUCKET_TILES = 16;
+  private visBehindProps: WorldProp[] = [];
+  private visFrontProps: WorldProp[] = [];
+  private visLightProps: WorldProp[] = [];
+  private lampGlowCanvas: HTMLCanvasElement | null = null;
+  private headlampGlowCanvas: HTMLCanvasElement | null = null;
+  private radarGlowGreenCanvas: HTMLCanvasElement | null = null;
+  private radarGlowRedCanvas: HTMLCanvasElement | null = null;
+  private cachedWStatsKey = '';
+  private cachedWStats: EffectiveWeaponStats | null = null;
+  private visionPolyX = new Float32Array(128);
+  private visionPolyY = new Float32Array(128);
+  private visionRayOutX = 0;
+  private visionRayOutY = 0;
+  private hudSyncAccum = 0;
+  private forceHudEmit = true;
   private activeWeaponSlot: 'primary' | 'secondary' = 'primary';
   private fireCooldown = 0;
   private reloadTimer = 0;
@@ -422,6 +443,12 @@ export class RaidEngine {
       RAID_EVENT_MODIFIERS[Math.floor(Math.random() * RAID_EVENT_MODIFIERS.length)];
     this.map = generateRaidMap(zone, this.activeEvent);
     this.buildMinimapTerrainCache();
+    this.buildPropBuckets();
+    this.initGlowSpriteCaches();
+    this.cachedWStatsKey = '';
+    this.cachedWStats = null;
+    this.hudSyncAccum = 0;
+    this.forceHudEmit = true;
     this.exploredTiles = new Uint8Array(this.map.width * this.map.height);
     this.roomRoofAlpha = this.map.rooms.map(() => 1.0);
 
@@ -548,12 +575,14 @@ export class RaidEngine {
     this.openContainer = null;
     this.bagOpen = false;
     this.bigMapOpen = false;
+    this.forceHudEmit = true;
   }
 
   public toggleBag(): void {
     this.openContainer = null;
     this.bigMapOpen = false;
     this.bagOpen = !this.bagOpen;
+    this.forceHudEmit = true;
     this.sound.playUiClick();
   }
 
@@ -561,11 +590,13 @@ export class RaidEngine {
     this.openContainer = null;
     this.bagOpen = false;
     this.bigMapOpen = !this.bigMapOpen;
+    this.forceHudEmit = true;
     this.sound.playUiClick();
   }
 
   public toggleAutopilot(): void {
     this.autopilotActive = !this.autopilotActive;
+    this.forceHudEmit = true;
     if (this.autopilotActive) {
       this.autoPilot.reset();
       this.bagOpen = false;
@@ -684,6 +715,7 @@ export class RaidEngine {
    * and auto-closes the container if completely emptied!
    */
   public lootAllInspectedFromOpenContainer(): void {
+    this.forceHudEmit = true;
     if (!this.openContainer) return;
     const inspectedUids = this.openContainer.items.filter((i) => i.inspected).map((i) => i.uid);
     if (inspectedUids.length === 0) {
@@ -1013,6 +1045,7 @@ export class RaidEngine {
    * Quick-transfers an item between Backpack/Pockets <-> Safe Box (auto-finding a valid spatial grid slot)!
    */
   public moveCarryItemToSafeBox(uid: string, from: 'backpack' | 'pockets' | 'safebox'): void {
+    this.forceHudEmit = true;
     const safeD = getSafeBoxGridDims(this.save);
     const bpD = getBackpackGridDims(this.save);
 
@@ -1203,6 +1236,7 @@ export class RaidEngine {
   }
 
   public unequipLoadoutInRaid(slotKey: keyof PlayerSave['loadout']): boolean {
+    this.forceHudEmit = true;
     const old = this.save.loadout[slotKey];
     if (!old) return false;
     const bpD = getBackpackGridDims(this.save);
@@ -1219,6 +1253,7 @@ export class RaidEngine {
   }
 
   public useSpecificMedItem(uid: string): void {
+    this.forceHudEmit = true;
     for (const list of [this.save.pocketSlots, this.save.backpackItems, this.save.safeBoxItems]) {
       const found = list.find((i) => i.uid === uid);
       if (found && ITEMS[found.itemId]?.med) {
@@ -1256,6 +1291,7 @@ export class RaidEngine {
   public chooseRoguelikePerk(perkId: string): void {
     const picked = this.pendingPerkChoices.find((p) => p.id === perkId);
     if (!picked) return;
+    this.forceHudEmit = true;
     this.perkStacks[perkId] = (this.perkStacks[perkId] ?? 0) + 1;
     this.perksPickedCount += 1;
     this.pendingPerkChoices = [];
@@ -1536,7 +1572,7 @@ export class RaidEngine {
     let botControlledAim = false;
     if (this.autopilotActive) {
       const botGun = this.getActiveWeaponStack();
-      const botEff = botGun ? computeWeaponStats(botGun) : null;
+      const botEff = this.getCachedWeaponStats(botGun);
       const otherSlot =
         this.activeWeaponSlot === 'primary' ? this.save.loadout.secondary : this.save.loadout.primary;
       const otherEff = otherSlot ? computeWeaponStats(otherSlot) : null;
@@ -1665,7 +1701,7 @@ export class RaidEngine {
 
     // Per-class recoil heat decay & burst tracking (so pistols snap back instantly while AR/LMG feel weightier!)
     const activeStForFeel = this.getActiveWeaponStack();
-    const activeEffForFeel = activeStForFeel ? computeWeaponStats(activeStForFeel) : null;
+    const activeEffForFeel = this.getCachedWeaponStats(activeStForFeel);
     const feelCls = activeEffForFeel?.weaponClass ?? 'pistol';
     const decayRate =
       feelCls === 'pistol' ? 3.2 : feelCls === 'smg' ? 2.1 : feelCls === 'sniper' ? 2.4 : feelCls === 'shotgun' ? 1.9 : feelCls === 'lmg' ? 1.15 : 1.7;
@@ -1898,7 +1934,7 @@ export class RaidEngine {
 
     // Active Weapon Reload channel (uses dynamically modded weapon stats!)
     const activeWeaponStack = this.getActiveWeaponStack();
-    const activeEff = activeWeaponStack ? computeWeaponStats(activeWeaponStack) : null;
+    const activeEff = this.getCachedWeaponStats(activeWeaponStack);
     if (this.reloadTimer > 0) {
       this.reloadTimer -= dt;
       if (this.reloadTimer <= 0 && activeWeaponStack && activeEff) {
@@ -2146,7 +2182,13 @@ export class RaidEngine {
     this.updateAmbientLife(dt);
     this.updateExtraction(dt);
 
-    this.emitHudSnapshot(nearbyAction, searchingIdx, searchRatio);
+    // Throttle periodic HUD DOM sync to ~15Hz (instant on openContainer/interact/state toggles)
+    this.hudSyncAccum += dt;
+    if (this.forceHudEmit || this.hudSyncAccum >= 0.066 || inp.interactJustPressed) {
+      this.hudSyncAccum = 0;
+      this.forceHudEmit = false;
+      this.emitHudSnapshot(nearbyAction, searchingIdx, searchRatio);
+    }
   }
 
   public snapTouchAimToNearestEnemy(): void {
@@ -2177,6 +2219,117 @@ export class RaidEngine {
     if (hasThermal || e.firingRevealTimer > 0) return false;
     if (Math.hypot(e.x - this.px, e.y - this.py) < 52) return false;
     return true;
+  }
+
+  private getCachedWeaponStats(st: ItemStack | null): EffectiveWeaponStats | null {
+    if (!st) return null;
+    const m = st.mods;
+    const key = `${st.uid}|${st.itemId}|${m?.muzzle ?? ''}|${m?.optic ?? ''}|${m?.grip ?? ''}|${m?.mag ?? ''}`;
+    if (key === this.cachedWStatsKey) return this.cachedWStats;
+    this.cachedWStatsKey = key;
+    this.cachedWStats = computeWeaponStats(st);
+    return this.cachedWStats;
+  }
+
+  private buildPropBuckets(): void {
+    this.propBuckets = [];
+    if (!this.map) return;
+    const bucketPx = this.PROP_BUCKET_TILES * TILE_SIZE;
+    this.propBucketCols = Math.max(1, Math.ceil((this.map.width * TILE_SIZE) / bucketPx));
+    this.propBucketRows = Math.max(1, Math.ceil((this.map.height * TILE_SIZE) / bucketPx));
+    const total = this.propBucketCols * this.propBucketRows;
+    for (let i = 0; i < total; i++) this.propBuckets.push([]);
+    for (const p of this.map.props) {
+      const bx = Math.max(0, Math.min(this.propBucketCols - 1, Math.floor(p.x / bucketPx)));
+      const by = Math.max(0, Math.min(this.propBucketRows - 1, Math.floor(p.y / bucketPx)));
+      this.propBuckets[by * this.propBucketCols + bx].push(p);
+    }
+  }
+
+  private initGlowSpriteCaches(): void {
+    if (!this.lampGlowCanvas) {
+      const c = document.createElement('canvas');
+      c.width = 128;
+      c.height = 128;
+      const g = c.getContext('2d')!;
+      const gr = g.createRadialGradient(64, 64, 2, 64, 64, 64);
+      gr.addColorStop(0, 'rgba(255, 224, 146, 0.92)');
+      gr.addColorStop(0.38, 'rgba(248, 184, 88, 0.44)');
+      gr.addColorStop(1, 'rgba(245, 178, 86, 0)');
+      g.fillStyle = gr;
+      g.fillRect(0, 0, 128, 128);
+      this.lampGlowCanvas = c;
+    }
+    if (!this.headlampGlowCanvas) {
+      const c = document.createElement('canvas');
+      c.width = 72;
+      c.height = 72;
+      const g = c.getContext('2d')!;
+      const gr = g.createRadialGradient(36, 36, 1, 36, 36, 36);
+      gr.addColorStop(0, 'rgba(255, 248, 210, 0.9)');
+      gr.addColorStop(1, 'rgba(255, 232, 165, 0)');
+      g.fillStyle = gr;
+      g.fillRect(0, 0, 72, 72);
+      this.headlampGlowCanvas = c;
+    }
+    if (!this.radarGlowGreenCanvas) {
+      const c = document.createElement('canvas');
+      c.width = 144;
+      c.height = 144;
+      const g = c.getContext('2d')!;
+      const gr = g.createRadialGradient(72, 72, 4, 72, 72, 72);
+      gr.addColorStop(0, 'rgba(20, 96, 48, 0.32)');
+      gr.addColorStop(1, 'rgba(2, 10, 5, 0.08)');
+      g.fillStyle = gr;
+      g.fillRect(0, 0, 144, 144);
+      this.radarGlowGreenCanvas = c;
+    }
+    if (!this.radarGlowRedCanvas) {
+      const c = document.createElement('canvas');
+      c.width = 144;
+      c.height = 144;
+      const g = c.getContext('2d')!;
+      const gr = g.createRadialGradient(72, 72, 4, 72, 72, 72);
+      gr.addColorStop(0, 'rgba(72, 24, 28, 0.36)');
+      gr.addColorStop(1, 'rgba(2, 10, 5, 0.08)');
+      g.fillStyle = gr;
+      g.fillRect(0, 0, 144, 144);
+      this.radarGlowRedCanvas = c;
+    }
+  }
+
+  private collectVisibleProps(viewLeft: number, viewTop: number, W: number, H: number): void {
+    this.visBehindProps.length = 0;
+    this.visFrontProps.length = 0;
+    this.visLightProps.length = 0;
+    if (!this.map || this.propBuckets.length === 0) return;
+
+    const bucketPx = this.PROP_BUCKET_TILES * TILE_SIZE;
+    const minBx = Math.max(0, Math.floor((viewLeft - 160) / bucketPx));
+    const maxBx = Math.min(this.propBucketCols - 1, Math.floor((viewLeft + W + 160) / bucketPx));
+    const minBy = Math.max(0, Math.floor((viewTop - 160) / bucketPx));
+    const maxBy = Math.min(this.propBucketRows - 1, Math.floor((viewTop + H + 160) / bucketPx));
+
+    for (let by = minBy; by <= maxBy; by++) {
+      const rowOff = by * this.propBucketCols;
+      for (let bx = minBx; bx <= maxBx; bx++) {
+        const list = this.propBuckets[rowOff + bx];
+        for (let i = 0; i < list.length; i++) {
+          const p = list[i];
+          if (p.lightOn && p.x >= viewLeft - 160 && p.x <= viewLeft + W + 160 && p.y >= viewTop - 160 && p.y <= viewTop + H + 160) {
+            this.visLightProps.push(p);
+          }
+          if (p.x < viewLeft - 120 || p.x > viewLeft + W + 120 || p.y < viewTop - 135 || p.y > viewTop + H + 110) {
+            continue;
+          }
+          if (p.kind === 'wrecked_car' || p.y <= this.py + 4) {
+            this.visBehindProps.push(p);
+          } else {
+            this.visFrontProps.push(p);
+          }
+        }
+      }
+    }
   }
 
   private getActiveWeaponStack(): ItemStack | null {
@@ -3214,27 +3367,6 @@ export class RaidEngine {
       if (!tile || doesTileBlockVision(tile)) return false;
     }
     return true;
-  }
-
-  private castVisionRay(angle: number, maxDist: number): { x: number; y: number } {
-    if (!this.map) return { x: this.px, y: this.py };
-    const step = 10;
-    const dx = Math.cos(angle);
-    const dy = Math.sin(angle);
-    for (let d = step; d <= maxDist; d += step) {
-      const rx = this.px + dx * d;
-      const ry = this.py + dy * d;
-      const tx = Math.floor(rx / TILE_SIZE);
-      const ty = Math.floor(ry / TILE_SIZE);
-      if (tx < 0 || ty < 0 || tx >= this.map.width || ty >= this.map.height) {
-        return { x: rx, y: ry };
-      }
-      this.exploredTiles[ty * this.map.width + tx] = 1;
-      if (doesTileBlockVision(this.map.tiles[ty][tx])) {
-        return { x: rx, y: ry };
-      }
-    }
-    return { x: this.px + dx * maxDist, y: this.py + dy * maxDist };
   }
 
   private updateVisionAndRoofs(dt: number): void {
@@ -4506,7 +4638,7 @@ export class RaidEngine {
   ): void {
     const wStack = this.getActiveWeaponStack();
     const wDef = wStack ? ITEMS[wStack.itemId] : undefined;
-    const eff = wStack ? computeWeaponStats(wStack) : null;
+    const eff = this.getCachedWeaponStats(wStack);
     const modBadges = eff
       ? [
           eff.silenced ? '消' : '',
@@ -4921,7 +5053,7 @@ export class RaidEngine {
 
     // Active weapon tactical attachment effects + Roguelike Eagle Eye & Raid Event Fog!
     const wStack = this.getActiveWeaponStack();
-    const activeEff = wStack ? computeWeaponStats(wStack) : null;
+    const activeEff = this.getCachedWeaponStats(wStack);
     const eagleStacks = this.perkCount('perk_eagle_eye');
     const eventVisionDelta = this.activeEvent?.visionDeltaPx ?? 0;
     const baseWeaponVision = activeEff ? activeEff.visionRangePx : 400;
@@ -4929,8 +5061,9 @@ export class RaidEngine {
     const coneHalfFov = activeEff ? activeEff.visionHalfFovRad : (136 * 0.5 * Math.PI) / 180;
     const closeSenseDist = 128 + eagleStacks * 20;
 
-    // 5.5 2.5D Scenic Props BEHIND Player (Wrecked Cars + Trees/Lamps/Signs with y <= playerY!)
-    this.drawWorldPropsPass(ctx, viewLeft, viewTop, W, H, 'behind');
+    // 5.5 Collect visible props ONCE using spatial buckets, then draw behind-player props!
+    this.collectVisibleProps(viewLeft, viewTop, W, H);
+    this.drawWorldPropsPass(ctx, 'behind');
 
     // 6. Enemies (visible inside weapon/optic vision cone / close sense, OR when actively aiming/firing gunfire!)
     for (const e of this.enemies) {
@@ -5112,7 +5245,7 @@ export class RaidEngine {
     ctx.globalAlpha = 1;
 
     // 9.5 2.5D Foreground Tall Props IN FRONT OF Player (overhanging Pine Spires & Autumn Maples with canopy fade!)
-    this.drawWorldPropsPass(ctx, viewLeft, viewTop, W, H, 'front');
+    this.drawWorldPropsPass(ctx, 'front');
 
     // 10. Building Roof Cutaways (viewport culled for 60FPS on 66-building mega-maps!)
     for (let i = 0; i < this.map.rooms.length; i++) {
@@ -5173,26 +5306,19 @@ export class RaidEngine {
       nightFactor
     );
 
-    // 11.2 Warm Practical Street Lamp & Wrecked Car Headlight Pools (glow richly at Dusk & Night!)
-    if (nightFactor > 0.1 && this.map.props.length > 0) {
+    // 11.2 Warm Practical Street Lamp & Wrecked Car Headlight Pools (uses pre-cached radial glow sprite!)
+    if (nightFactor > 0.1 && this.visLightProps.length > 0 && this.lampGlowCanvas) {
       ctx.save();
       ctx.globalCompositeOperation = 'screen';
       const lampIntensity = Math.min(1, (nightFactor - 0.08) * 1.25);
-      for (const p of this.map.props) {
-        if (!p.lightOn) continue;
-        if (p.x < viewLeft - 160 || p.x > viewLeft + W + 160 || p.y < viewTop - 160 || p.y > viewTop + H + 160) continue;
+      for (let i = 0; i < this.visLightProps.length; i++) {
+        const p = this.visLightProps[i];
         const flicker = 0.9 + 0.1 * Math.sin(this.elapsed * 9.5 + p.x * 0.13);
         const lx = p.kind === 'street_lamp' ? p.x + 12 : p.x + 36;
         const ly = p.kind === 'street_lamp' ? p.y - 12 : p.y - 4;
         const rad = p.kind === 'street_lamp' ? 148 : 108;
-        const lg = ctx.createRadialGradient(lx, ly, 4, lx, ly, rad);
-        lg.addColorStop(0, `rgba(255, 224, 146, ${(0.58 * lampIntensity * flicker).toFixed(2)})`);
-        lg.addColorStop(0.38, `rgba(248, 184, 88, ${(0.28 * lampIntensity * flicker).toFixed(2)})`);
-        lg.addColorStop(1, 'rgba(245, 178, 86, 0)');
-        ctx.fillStyle = lg;
-        ctx.beginPath();
-        ctx.arc(lx, ly, rad, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.globalAlpha = Math.min(1, 0.62 * lampIntensity * flicker);
+        ctx.drawImage(this.lampGlowCanvas, lx - rad, ly - rad, rad * 2, rad * 2);
       }
       ctx.restore();
     }
@@ -5560,24 +5686,15 @@ export class RaidEngine {
 
   private drawWorldPropsPass(
     ctx: CanvasRenderingContext2D,
-    viewLeft: number,
-    viewTop: number,
-    W: number,
-    H: number,
     pass: 'behind' | 'front'
   ): void {
-    if (!this.map || !this.zone || this.map.props.length === 0) return;
+    if (!this.zone) return;
+    const list = pass === 'behind' ? this.visBehindProps : this.visFrontProps;
+    if (list.length === 0) return;
     const theme = this.zone.theme;
-    for (const p of this.map.props) {
+    for (let i = 0; i < list.length; i++) {
+      const p = list[i];
       const isGroundProp = p.kind === 'wrecked_car';
-      const inBehindPass = isGroundProp || p.y <= this.py + 4;
-      if (pass === 'behind' && !inBehindPass) continue;
-      if (pass === 'front' && inBehindPass) continue;
-
-      if (p.x < viewLeft - 120 || p.x > viewLeft + W + 120 || p.y < viewTop - 135 || p.y > viewTop + H + 110) {
-        continue;
-      }
-
       const sp = getPropSprite(p.kind, theme, p.variant);
       const drawW = Math.round(sp.width * 1.48 * p.scale);
       const drawH = Math.round(sp.height * 1.48 * p.scale);
@@ -5597,10 +5714,9 @@ export class RaidEngine {
       }
 
       if (alpha < 1) {
-        ctx.save();
         ctx.globalAlpha = alpha;
         ctx.drawImage(sp, dx, dy, drawW, drawH);
-        ctx.restore();
+        ctx.globalAlpha = 1;
       } else {
         ctx.drawImage(sp, dx, dy, drawW, drawH);
       }
@@ -5618,34 +5734,38 @@ export class RaidEngine {
     if (!this.fogTileCanvas) return;
     const isFoggyZone = this.zone?.theme === 'swamp' || this.activeEvent?.id === 'ev_rad_fog';
     const baseOpacity = isFoggyZone
-      ? 0.56 + nightFactor * 0.18
-      : 0.28 + nightFactor * 0.24;
-    const tileW = 460;
-    const tileH = 460;
+      ? 0.54 + nightFactor * 0.16
+      : 0.26 + nightFactor * 0.22;
+    const tileW = 560;
+    const tileH = 560;
+    const viewRight = viewLeft + W;
+    const viewBottom = viewTop + H;
 
     ctx.save();
     ctx.imageSmoothingEnabled = true;
-    // Layer 1: Slow northeast drifting low mist
+    // Layer 1: Tight viewport-bounded drifting low mist (zero redundant off-screen tile ring!)
     const offX1 = (this.elapsed * 18) % tileW;
     const offY1 = (this.elapsed * 7) % tileH;
     ctx.globalAlpha = baseOpacity;
     const startX1 = Math.floor((viewLeft - offX1) / tileW) * tileW + offX1;
     const startY1 = Math.floor((viewTop - offY1) / tileH) * tileH + offY1;
-    for (let y = startY1 - tileH; y < viewTop + H + tileH; y += tileH) {
-      for (let x = startX1 - tileW; x < viewLeft + W + tileW; x += tileW) {
+    for (let y = startY1; y < viewBottom; y += tileH) {
+      for (let x = startX1; x < viewRight; x += tileW) {
         ctx.drawImage(this.fogTileCanvas, x, y, tileW, tileH);
       }
     }
 
-    // Layer 2: Counter-drifting wispy upper fog layer
-    const offX2 = ((-this.elapsed * 13) % tileW + tileW) % tileW;
-    const offY2 = (this.elapsed * 5) % tileH;
-    ctx.globalAlpha = baseOpacity * 0.72;
-    const startX2 = Math.floor((viewLeft - offX2) / tileW) * tileW + offX2;
-    const startY2 = Math.floor((viewTop - offY2) / tileH) * tileH + offY2;
-    for (let y = startY2 - tileH; y < viewTop + H + tileH; y += tileH) {
-      for (let x = startX2 - tileW; x < viewLeft + W + tileW; x += tileW) {
-        ctx.drawImage(this.fogTileCanvas, x, y, tileW, tileH);
+    // Layer 2: Subtle counter-drifting mist (only when foggy or dusk/night for crisp 60FPS!)
+    if (isFoggyZone || nightFactor > 0.18) {
+      const offX2 = ((-this.elapsed * 13) % tileW + tileW) % tileW;
+      const offY2 = (this.elapsed * 5) % tileH;
+      ctx.globalAlpha = baseOpacity * 0.65;
+      const startX2 = Math.floor((viewLeft - offX2) / tileW) * tileW + offX2;
+      const startY2 = Math.floor((viewTop - offY2) / tileH) * tileH + offY2;
+      for (let y = startY2; y < viewBottom; y += tileH) {
+        for (let x = startX2; x < viewRight; x += tileW) {
+          ctx.drawImage(this.fogTileCanvas, x, y, tileW, tileH);
+        }
       }
     }
     ctx.restore();
@@ -5653,18 +5773,17 @@ export class RaidEngine {
 
   private renderAmbientLife(ctx: CanvasRenderingContext2D): void {
     ctx.save();
-    // 1. Tumbling Wind-Blown Autumn Leaves & Luminous Atmospheric Dust Motes
-    for (const m of this.ambientMotes) {
+    // 1. Transform-free tumbling pixel autumn leaves & luminous dust motes (fast 60FPS!)
+    for (let i = 0; i < this.ambientMotes.length; i++) {
+      const m = this.ambientMotes[i];
       ctx.fillStyle = m.color;
       if (m.kind === 'leaf') {
-        ctx.save();
+        const tilt = Math.sin(m.phase * 0.9) > 0 ? 1 : -1;
+        const lx = Math.round(m.x);
+        const ly = Math.round(m.y);
         ctx.globalAlpha = 0.88;
-        ctx.translate(Math.round(m.x), Math.round(m.y));
-        ctx.rotate(Math.sin(m.phase * 0.9) * 0.9);
-        ctx.fillRect(-2, -1, m.size, Math.max(2, m.size - 2));
-        ctx.fillStyle = 'rgba(255, 224, 150, 0.55)';
-        ctx.fillRect(-1, -1, 2, 1);
-        ctx.restore();
+        ctx.fillRect(lx - 2, ly - 1, 3, 2);
+        ctx.fillRect(lx + tilt, ly, 2, 2);
       } else {
         ctx.globalAlpha = 0.42 + 0.16 * Math.sin(m.phase);
         ctx.fillRect(Math.round(m.x), Math.round(m.y), m.size, m.size);
@@ -5673,19 +5792,53 @@ export class RaidEngine {
 
     // 2. Animated Flapping Silhouette Crow Flock gliding overhead!
     ctx.globalAlpha = 0.86;
-    for (const c of this.ambientCrows) {
+    ctx.fillStyle = '#090d10';
+    for (let i = 0; i < this.ambientCrows.length; i++) {
+      const c = this.ambientCrows[i];
       const wing = Math.round(Math.sin(c.flapPhase) * 4.5);
       const cx = Math.round(c.x);
       const cy = Math.round(c.y);
       const span = Math.round(c.size);
-      ctx.fillStyle = '#090d10';
-      ctx.fillRect(cx - 2, cy - 1, 5, 3); // body
-      ctx.fillRect(cx - span - 2, cy - 2 + wing, span, 2); // outer left wing
-      ctx.fillRect(cx - span + 2, cy - 1 + Math.round(wing * 0.5), 3, 2); // inner left
-      ctx.fillRect(cx + 3, cy - 1 + Math.round(wing * 0.5), 3, 2); // inner right
-      ctx.fillRect(cx + 4, cy - 2 + wing, span, 2); // outer right wing
+      ctx.fillRect(cx - 2, cy - 1, 5, 3);
+      ctx.fillRect(cx - span - 2, cy - 2 + wing, span, 2);
+      ctx.fillRect(cx - span + 2, cy - 1 + Math.round(wing * 0.5), 3, 2);
+      ctx.fillRect(cx + 3, cy - 1 + Math.round(wing * 0.5), 3, 2);
+      ctx.fillRect(cx + 4, cy - 2 + wing, span, 2);
     }
     ctx.restore();
+  }
+
+  private castVisionRayInto(angle: number, maxDist: number, step = 14): void {
+    if (!this.map) {
+      this.visionRayOutX = this.px;
+      this.visionRayOutY = this.py;
+      return;
+    }
+    const dx = Math.cos(angle);
+    const dy = Math.sin(angle);
+    const mw = this.map.width;
+    const mh = this.map.height;
+    const tiles = this.map.tiles;
+    const exp = this.exploredTiles;
+    for (let d = step; d <= maxDist; d += step) {
+      const rx = this.px + dx * d;
+      const ry = this.py + dy * d;
+      const tx = Math.floor(rx / TILE_SIZE);
+      const ty = Math.floor(ry / TILE_SIZE);
+      if (tx < 0 || ty < 0 || tx >= mw || ty >= mh) {
+        this.visionRayOutX = rx;
+        this.visionRayOutY = ry;
+        return;
+      }
+      exp[ty * mw + tx] = 1;
+      if (doesTileBlockVision(tiles[ty][tx])) {
+        this.visionRayOutX = rx;
+        this.visionRayOutY = ry;
+        return;
+      }
+    }
+    this.visionRayOutX = this.px + dx * maxDist;
+    this.visionRayOutY = this.py + dy * maxDist;
   }
 
   private renderTacticalVisionOverlay(
@@ -5699,26 +5852,28 @@ export class RaidEngine {
     hasThermal = false,
     nightFactor = 0.25
   ): void {
-    // Dynamic Time-of-Day darkness shroud (crisp overcast day -> misty dusk -> atmospheric Liminaut night!)
-    const rayCount = 72;
-
-    const poly: Array<{ x: number; y: number }> = [];
-    // Rear 360° close awareness perimeter (slightly tighter at night!)
+    // Zero-allocation vision polygon using pre-allocated Float32Array buffers!
+    const rayCount = 64;
     const rearRad = Math.round(126 - nightFactor * 26);
-    const rearSteps = 18;
+    const rearSteps = 16;
+    let pCount = 0;
+
     for (let i = 0; i <= rearSteps; i++) {
-      const ang =
-        this.aimAngle + halfFov + ((Math.PI * 2 - halfFov * 2) * i) / rearSteps;
-      poly.push(this.castVisionRay(ang, rearRad));
+      const ang = this.aimAngle + halfFov + ((Math.PI * 2 - halfFov * 2) * i) / rearSteps;
+      this.castVisionRayInto(ang, rearRad, 14);
+      this.visionPolyX[pCount] = this.visionRayOutX;
+      this.visionPolyY[pCount] = this.visionRayOutY;
+      pCount++;
     }
-    // Forward raycasted tactical flashlight cone!
     for (let i = 0; i <= rayCount; i++) {
       const ang = this.aimAngle - halfFov + (halfFov * 2 * i) / rayCount;
-      poly.push(this.castVisionRay(ang, maxDist));
+      this.castVisionRayInto(ang, maxDist, 14);
+      this.visionPolyX[pCount] = this.visionRayOutX;
+      this.visionPolyY[pCount] = this.visionRayOutY;
+      pCount++;
     }
 
     ctx.save();
-    // Cool filmic slate-indigo shadow outside vision cone (rich dusk/night blue-indigo contrast!)
     const shroudAlpha = 0.32 + nightFactor * 0.48;
     const sr = Math.round(12 - nightFactor * 6);
     const sg = Math.round(18 - nightFactor * 8);
@@ -5726,16 +5881,16 @@ export class RaidEngine {
     ctx.fillStyle = `rgba(${sr}, ${sg}, ${sb}, ${shroudAlpha.toFixed(2)})`;
     ctx.beginPath();
     ctx.rect(viewLeft, viewTop, W, H);
-    if (poly.length > 2) {
-      ctx.moveTo(poly[0].x, poly[0].y);
-      for (let i = 1; i < poly.length; i++) {
-        ctx.lineTo(poly[i].x, poly[i].y);
+    if (pCount > 2) {
+      ctx.moveTo(this.visionPolyX[0], this.visionPolyY[0]);
+      for (let i = 1; i < pCount; i++) {
+        ctx.lineTo(this.visionPolyX[i], this.visionPolyY[i]);
       }
       ctx.closePath();
     }
     ctx.fill('evenodd');
 
-    // Volumetric Warm Golden Flashlight Beam inside vision cone (stronger & warmer at Dusk/Night!)
+    // Volumetric Warm Golden Flashlight Beam inside vision cone
     const beamAlpha = hasThermal ? 0.16 : 0.11 + nightFactor * 0.24;
     const beamGrad = ctx.createRadialGradient(this.px, this.py, 10, this.px, this.py, maxDist);
     if (hasThermal) {
@@ -5748,24 +5903,19 @@ export class RaidEngine {
     }
     ctx.fillStyle = beamGrad;
     ctx.beginPath();
-    if (poly.length > 2) {
-      ctx.moveTo(poly[0].x, poly[0].y);
-      for (let i = 1; i < poly.length; i++) ctx.lineTo(poly[i].x, poly[i].y);
+    if (pCount > 2) {
+      ctx.moveTo(this.visionPolyX[0], this.visionPolyY[0]);
+      for (let i = 1; i < pCount; i++) ctx.lineTo(this.visionPolyX[i], this.visionPolyY[i]);
       ctx.closePath();
     }
     ctx.fill();
 
-    // Subtle crisp headlamp flare right in front of the Stalker's muzzle/chest at dusk & night
-    if (!hasThermal && nightFactor > 0.2) {
+    // Cached crisp headlamp flare right in front of the Stalker's muzzle/chest at dusk & night
+    if (!hasThermal && nightFactor > 0.2 && this.headlampGlowCanvas) {
       const fx = this.px + Math.cos(this.aimAngle) * 14;
       const fy = this.py + Math.sin(this.aimAngle) * 14;
-      const flare = ctx.createRadialGradient(fx, fy, 1, fx, fy, 36);
-      flare.addColorStop(0, `rgba(255, 248, 210, ${(0.32 * nightFactor).toFixed(2)})`);
-      flare.addColorStop(1, 'rgba(255, 232, 165, 0)');
-      ctx.fillStyle = flare;
-      ctx.beginPath();
-      ctx.arc(fx, fy, 36, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.globalAlpha = 0.35 * nightFactor;
+      ctx.drawImage(this.headlampGlowCanvas, fx - 36, fy - 36, 72, 72);
     }
     ctx.restore();
   }
@@ -5915,12 +6065,11 @@ export class RaidEngine {
     ctx.fill();
     ctx.clip();
 
-    // Subtle radial phosphor glow inside radar screen
-    const bgGrad = ctx.createRadialGradient(cx, cy, 4, cx, cy, radius);
-    bgGrad.addColorStop(0, jam > 0.25 ? 'rgba(72, 24, 28, 0.36)' : 'rgba(20, 96, 48, 0.32)');
-    bgGrad.addColorStop(1, 'rgba(2, 10, 5, 0.08)');
-    ctx.fillStyle = bgGrad;
-    ctx.fillRect(cx - radius, cy - radius, radius * 2, radius * 2);
+    // Pre-cached radial phosphor glow inside radar screen
+    const rGlow = jam > 0.25 ? this.radarGlowRedCanvas : this.radarGlowGreenCanvas;
+    if (rGlow) {
+      ctx.drawImage(rGlow, cx - radius, cy - radius, radius * 2, radius * 2);
+    }
 
     // 2. Subtle Green-Tinted Terrain Underlay (centered strictly on player!)
     if (this.minimapTerrainCanvas) {
@@ -6164,7 +6313,7 @@ export class RaidEngine {
 
     // 11. Center Player Beacon & Live Weapon/Optic Aim FOV Wedge!
     const activeWStack = this.getActiveWeaponStack();
-    const radarEff = activeWStack ? computeWeaponStats(activeWStack) : null;
+    const radarEff = this.getCachedWeaponStats(activeWStack);
     const radarHalfFov = radarEff ? radarEff.visionHalfFovRad : 1.05;
     const radarWedgeLen = Math.min(radius * 0.58, ((radarEff ? radarEff.visionRangePx : 400) / TILE_SIZE) * scale);
     ctx.fillStyle = 'rgba(92, 242, 255, 0.2)';
@@ -6245,7 +6394,7 @@ export class RaidEngine {
     if (cx <= 0 && cy <= 0) return;
 
     const wStack = this.getActiveWeaponStack();
-    const eff = wStack ? computeWeaponStats(wStack) : null;
+    const eff = this.getCachedWeaponStats(wStack);
     const cls: WeaponClass = eff?.weaponClass ?? 'pistol';
     const isSteady = cls === 'sniper' && this.stillTimer >= 0.35;
     const kick = this.muzzleFlashTimer > 0 ? 4 : 0;
