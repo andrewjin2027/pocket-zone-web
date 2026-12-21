@@ -681,13 +681,17 @@ export class GameUI {
         data-grid-item="${zone}:${st.uid}"
         title="${def.cnName} (${w}×${h})${wCond !== null ? ` · 耐久 ${wCond}% (${wMeta!.label})` : ''} · 估值 ₽${val.toLocaleString()} · ${zone === 'container' ? '点击选中 / 拖拽入包 / 双击快捷拾取' : '点击选中 / 拖拽摆放 / 按R旋转'}"
         style="grid-column:${gx + 1} / span ${w}; grid-row:${gy + 1} / span ${h}; background:${rm.bg}; border-color:${isSel ? '#ffe266' : rm.border};">
-        <span class="sp-item-dim">${w}×${h}${st.rotated ? '↻' : ''}</span>
-        <div class="sp-item-icon">${pxItemIcon(def, compact ? 22 : def.weapon && (w >= 3 || h >= 3) ? 30 : w >= 2 && h >= 2 ? 32 : 26, Boolean(def.weapon && (w >= 2 || h >= 2)), Boolean(st.rotated && def.weapon))}</div>
-        <div class="sp-item-meta">
-          <div class="sp-item-name" style="color:${rm.color};${compact && st.count > 1 ? ' font-size:9px; padding-right:12px;' : ''}">${compact ? def.cnName.slice(0, st.count > 1 ? 2 : 4) : def.cnName}</div>
-          ${!compact ? `<div class="sp-item-val" style="white-space:nowrap;">${wCond !== null && wCond < 85 ? `<span style="color:${wMeta!.color};">${wCond}%</span> · ` : ''}₽${val >= 1000 ? `${(val / 1000).toFixed(val >= 10000 ? 0 : 1)}k` : val}</div>` : ''}
+        <div class="sp-item-top">
+          ${st.count > 1 ? `<span class="sp-item-qty">×${st.count}</span>` : ''}
+          <span class="sp-item-dim">${w}×${h}${st.rotated ? '↻' : ''}</span>
         </div>
-        ${st.count > 1 ? `<span class="sp-item-qty">×${st.count}</span>` : ''}
+        <div class="sp-item-body">
+          <div class="sp-item-icon">${pxItemIcon(def, compact ? 18 : def.weapon && (w >= 3 || h >= 3) ? 26 : w >= 2 && h >= 2 ? 28 : 22, Boolean(def.weapon && (w >= 2 || h >= 2)), Boolean(st.rotated && def.weapon))}</div>
+          <div class="sp-item-meta">
+            <div class="sp-item-name" style="color:${rm.color};">${def.cnName}</div>
+            ${!compact ? `<div class="sp-item-val">${wCond !== null && wCond < 85 ? `<span style="color:${wMeta!.color};">${wCond}%</span> · ` : ''}₽${val >= 1000 ? `${(val / 1000).toFixed(val >= 10000 ? 0 : 1)}k` : val}</div>` : ''}
+          </div>
+        </div>
       </div>
     `;
   }
@@ -716,13 +720,15 @@ export class GameUI {
             <div class="sp-item sp-item-mystery ${isCurrent ? 'sp-item-scanning' : ''}"
               style="grid-column:${gx + 1} / span ${w}; grid-row:${gy + 1} / span ${gh};"
               title="${isCurrent ? '正在搜寻鉴定该格物资...' : '待搜寻未知形状物资'}">
-              <span class="sp-item-dim">${w}×${gh}</span>
-              <div class="${isCurrent ? 'sp-scan-lens' : 'sp-mystery-q'}">${isCurrent ? '🔍' : '❓'}</div>
-              ${
-                isCurrent
-                  ? `<div class="sp-scan-track"><div class="bar-fill" id="active-search-bar" style="width:${Math.round(h.searchSlotProgress * 100)}%; background:var(--pz-amber);"></div></div>`
-                  : `<div class="sp-mystery-lbl">待搜</div>`
-              }
+              <div class="sp-item-top"><span class="sp-item-dim">${w}×${gh}</span></div>
+              <div class="sp-item-body">
+                <div class="${isCurrent ? 'sp-scan-lens' : 'sp-mystery-q'}">${isCurrent ? '🔍' : '?'}</div>
+                ${
+                  isCurrent
+                    ? `<div class="sp-scan-track"><div class="bar-fill" id="active-search-bar" style="width:${Math.round(h.searchSlotProgress * 100)}%; background:var(--pz-amber);"></div></div>`
+                    : `<div class="sp-mystery-lbl">待搜</div>`
+                }
+              </div>
             </div>
           `;
         }
@@ -735,10 +741,10 @@ export class GameUI {
     return `
       <div class="sp-section sp-section-container">
         <div class="sp-header">
-          <div style="font-size:12px; font-weight:800; color:var(--pz-amber);">
-            📦 ${cont.nameCn} · ${dims.cols}×${dims.rows} 容器网格 (${cont.items.length} 件${uninspectedCnt > 0 ? ` · 🔍搜寻中 ${uninspectedCnt}` : ''})
+          <div class="sp-header-title" style="color:var(--pz-amber);">
+            ${pxIcon('crate', 12)} <span>${cont.nameCn} · ${dims.cols}×${dims.rows} (${cont.items.length}件${uninspectedCnt > 0 ? ` · 待搜${uninspectedCnt}` : ''})</span>
           </div>
-          <span style="font-size:10px; color:#b6c7ba;">真实格形搜刮</span>
+          <span style="font-size:10px; color:#8fa0ab; white-space:nowrap; flex-shrink:0;">真实格形</span>
         </div>
         <div class="sp-grid sp-grid-container" data-grid-zone="container" data-grid-ctx="raid"
           style="grid-template-columns:repeat(${dims.cols}, var(--sp-cell-size)); grid-template-rows:repeat(${dims.rows}, var(--sp-cell-size));">
@@ -781,14 +787,14 @@ export class GameUI {
     return `
       <div class="sp-section ${isSafe ? 'sp-section-safe' : ''}">
         <div class="sp-header">
-          <div style="font-size:12px; font-weight:800; color:${isSafe ? 'var(--pz-cyan)' : '#dce6de'};">
+          <div class="sp-header-title" style="color:${isSafe ? 'var(--pz-cyan)' : '#dce6de'};">
             ${
               isSafe
-                ? `🔒 钛合金安全箱 · ${dims.cols}×${dims.rows} 网格 (${usedCells}/${totalCells}格 · 阵亡不掉!)`
-                : `🎒 随身战术背包 · ${dims.cols}×${dims.rows} 网格 (${usedCells}/${totalCells}格)`
+                ? `${pxIcon('shield', 12)} <span>安全箱 · ${dims.cols}×${dims.rows} (${usedCells}/${totalCells} · 阵亡不掉)</span>`
+                : `${pxIcon('bag', 12)} <span>战术背包 · ${dims.cols}×${dims.rows} (${usedCells}/${totalCells})</span>`
             }
           </div>
-          <button class="pz-btn" data-grid-pack="${zone}" style="padding:2px 8px; font-size:10px;" title="自动按大小紧缩排列格子">🧩 紧缩整理</button>
+          <button class="pz-btn" data-grid-pack="${zone}" style="padding:2px 7px; font-size:10px;" title="自动按大小紧缩排列格子">紧缩整理</button>
         </div>
         <div class="sp-grid ${isSafe ? 'sp-grid-safe' : ''}" data-grid-zone="${zone}" data-grid-ctx="${context}"
           style="grid-template-columns:repeat(${dims.cols}, var(--sp-cell-size)); grid-template-rows:repeat(${dims.rows}, var(--sp-cell-size));">
@@ -3602,12 +3608,12 @@ export class GameUI {
           <div class="paperdoll-slot-lbl">${label}</div>
           ${
             def && st
-              ? `<div class="paperdoll-slot-name" style="color:${rm!.color}; display:flex; align-items:center; gap:4px;" title="${def.cnName}">${pxItemIcon(def, 14)} <span style="overflow:hidden; text-overflow:ellipsis;">${def.cnName}</span></div>
+              ? `<div class="paperdoll-slot-name" style="color:${rm!.color}; display:flex; align-items:center; gap:4px;" title="${def.cnName}">${pxItemIcon(def, 14)} <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0;">${def.cnName}</span></div>
                  <div class="paperdoll-slot-foot">
-                   <span>${sub}</span>
+                   <span style="overflow:hidden; text-overflow:ellipsis;">${sub}</span>
                    <button class="paperdoll-unequip-btn" data-raid-unequip="${slotKey}">卸下</button>
                  </div>`
-              : `<div style="font-size:10px; color:#5a656e;">点包内装备穿戴</div>`
+              : `<div class="paperdoll-slot-empty">点包内装备穿戴</div>`
           }
         </div>
       `;
@@ -3636,19 +3642,19 @@ export class GameUI {
     return `
       <div class="paperdoll-panel">
         <div class="paperdoll-title-row">
-          <strong style="color:#d6e0e6;">👤 潜行者人形装备</strong>
-          <span style="color:var(--pz-amber); font-weight:800;">₽${carryVal.toLocaleString()}</span>
-          <span style="color:${curW > maxW ? '#ff5c66' : '#9eb0bd'};">⚖️ ${curW.toFixed(1)}/${maxW}kg</span>
+          <strong style="color:#d6e0e6; display:inline-flex; align-items:center; gap:5px;">${pxIcon('shield', 12)} 潜行者装备</strong>
+          <span style="color:var(--pz-amber); font-weight:800; font-family:var(--pz-mono);">₽${carryVal.toLocaleString()}</span>
+          <span style="color:${curW > maxW ? '#e0636c' : '#9eb0bd'}; font-family:var(--pz-mono); display:inline-flex; align-items:center; gap:3px;">${pxIcon('weight', 11)} ${curW.toFixed(1)}/${maxW}kg</span>
         </div>
 
         <div class="paperdoll-stage">
-          <div style="display:flex; flex-direction:column; gap:6px;">
-            ${pdSlot('primary', '🔫 主武器 [1]', this.save.loadout.primary)}
-            ${pdSlot('artifact1', '✨ 神器槽 #1', this.save.loadout.artifact1)}
+          <div class="paperdoll-side-col">
+            ${pdSlot('primary', `${pxIcon('gun', 10)} 主武器 [1]`, this.save.loadout.primary)}
+            ${pdSlot('artifact1', `${pxIcon('dna', 10)} 神器槽 #1`, this.save.loadout.artifact1)}
           </div>
 
           <div class="paperdoll-figure-col" title="当前护甲与防化服外观">
-            <svg viewBox="0 0 64 116" width="66" height="114" style="filter:drop-shadow(0 4px 8px rgba(0,0,0,0.6));">
+            <svg viewBox="0 0 64 116" width="58" height="102" style="filter:drop-shadow(0 4px 8px rgba(0,0,0,0.6));">
               <!-- Gas Mask Helmet / Head -->
               <rect x="22" y="4" width="20" height="19" rx="4" fill="${accCol}" stroke="#7f919c" stroke-width="1.5"/>
               <rect x="25" y="10" width="6" height="5" rx="1" fill="#63f5ff" opacity="0.88"/>
@@ -3670,29 +3676,29 @@ export class GameUI {
               <rect x="15" y="99" width="14" height="11" rx="2" fill="#1c2024"/>
               <rect x="35" y="99" width="14" height="11" rx="2" fill="#1c2024"/>
             </svg>
-            <div style="font-size:9px; color:#8fa89b; text-align:center; line-height:1.25;">
+            <div style="font-size:9px; color:#8fa89b; text-align:center; line-height:1.25; font-family:var(--pz-mono);">
               ${
                 armorDef && (armorSt?.durability ?? 0) > 0
-                  ? `☢️${Math.round(armorDef.radProtection * 100)}% 🩸${Math.round(armorDef.bleedProtection * 100)}% ☠️${Math.round(armorDef.poisonProtection * 100)}%`
-                  : '<span style="color:#ff7b82;">无防护</span>'
+                  ? `辐${Math.round(armorDef.radProtection * 100)}% 血${Math.round(armorDef.bleedProtection * 100)}%`
+                  : '<span style="color:#e0727a;">无防护</span>'
               }
             </div>
           </div>
 
-          <div style="display:flex; flex-direction:column; gap:6px;">
-            ${pdSlot('secondary', '🔫 副武器 [2]', this.save.loadout.secondary)}
-            ${pdSlot('artifact2', '✨ 神器槽 #2', this.save.loadout.artifact2)}
+          <div class="paperdoll-side-col">
+            ${pdSlot('secondary', `${pxIcon('pistol', 10)} 副武器 [2]`, this.save.loadout.secondary)}
+            ${pdSlot('artifact2', `${pxIcon('dna', 10)} 神器槽 #2`, this.save.loadout.artifact2)}
           </div>
         </div>
 
-        <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px;">
-          ${pdSlot('armor', '🦺 防弹衣 / 防化服', this.save.loadout.armor)}
-          ${pdSlot('backpack', '🎒 战术背囊', this.save.loadout.backpack)}
+        <div class="paperdoll-dual-row">
+          ${pdSlot('armor', `${pxIcon('shield', 10)} 防弹衣 / 防化服`, this.save.loadout.armor)}
+          ${pdSlot('backpack', `${pxIcon('bag', 10)} 战术背囊`, this.save.loadout.backpack)}
         </div>
 
         <div>
-          <div style="font-size:10px; font-weight:800; color:#9eb0bd; margin-bottom:4px;">
-            🦺 战术口袋 (${this.save.pocketSlots.length}/4 · 医疗品点用 / 杂物点存安全箱)
+          <div style="font-size:10px; font-weight:800; color:#9eb0bd; margin-bottom:4px; display:flex; align-items:center; gap:4px;">
+            ${pxIcon('medkit', 11)} 战术口袋 (${this.save.pocketSlots.length}/4 · 医疗点用 / 杂物存箱)
           </div>
           <div class="paperdoll-pocket-strip">${pocketCells}</div>
         </div>
@@ -3725,7 +3731,7 @@ export class GameUI {
 
     host.innerHTML = `
       <div class="raid-overlay-modal" id="loot-modal-backdrop">
-        <div class="loot-window liminaut-window" style="max-width:1240px;">
+        <div class="loot-window liminaut-window" style="width:min(1280px, 97vw);">
           <div class="liminaut-header">
             <div>
               <strong style="font-size:15px; color:#eef3f6;">🔍 搜刮废墟设施：${cont.nameCn}</strong>
