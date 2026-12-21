@@ -277,6 +277,7 @@ export class RaidEngine {
   private hp = 100;
   private maxHp = 100;
   private stamina = 100;
+  private sprintExhausted = false;
   private radiation = 0;
   private bleeding = false;
   private bleedTickTimer = 0;
@@ -470,6 +471,7 @@ export class RaidEngine {
     this.maxHp = getMaxPlayerHp(this.save);
     this.hp = this.maxHp;
     this.stamina = 100;
+    this.sprintExhausted = false;
     this.radiation = 0;
     this.bleeding = false;
     this.poisonTimer = 0;
@@ -1506,7 +1508,7 @@ export class RaidEngine {
     if (!this.running) return;
     this.rafId = requestAnimationFrame(this.loop);
 
-    const dt = Math.min(0.05, (now - this.lastTime) / 1000);
+    const dt = Math.min(0.033, Math.max(0.001, (now - this.lastTime) / 1000));
     this.lastTime = now;
 
     this.update(dt);
@@ -1983,7 +1985,12 @@ export class RaidEngine {
 
     const isMoving = Math.hypot(inp.moveX, inp.moveY) > 0.05;
     const ghostStacks = this.perkCount('perk_ghost_step');
-    const wantsSprint = inp.sprint && isMoving && this.stamina > 6 && this.medTimer <= 0;
+    // Stamina exhaustion hysteresis: prevents 0 <-> 6.1 rapid sprint-walk bouncing ("一会快一会儿慢")!
+    if (this.sprintExhausted && this.stamina >= 24) {
+      this.sprintExhausted = false;
+    }
+    const wantsSprint =
+      inp.sprint && isMoving && !this.sprintExhausted && this.stamina > 0.5 && this.medTimer <= 0;
 
     // Terrain speed & sprint stamina modifiers
     const terrainSpeedMult =
@@ -2006,6 +2013,9 @@ export class RaidEngine {
     if (wantsSprint) {
       const drainRate = 22 * Math.pow(0.82, ghostStacks) * terrainStaminaMult;
       this.stamina = Math.max(0, this.stamina - drainRate * dt);
+      if (this.stamina <= 0.5) {
+        this.sprintExhausted = true;
+      }
     } else {
       this.stamina = Math.min(100, this.stamina + 18 * dt);
     }
