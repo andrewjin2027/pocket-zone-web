@@ -429,7 +429,7 @@ export const CLASS_CN_MAP: Record<WeaponClass, string> = {
   smg: '冲锋枪',
   shotgun: '霰弹枪',
   ar: '突击步枪',
-  sniper: '射手/狙击枪',
+  sniper: '射手与狙击枪',
   lmg: '轻重机枪'
 };
 
@@ -444,7 +444,7 @@ export function canAttachMod(weaponId: string, modId: string): { ok: boolean; re
     return { ok: false, reason: `该武器不支持改装【${mDef.slotCn}】槽位` };
   }
   if (!mDef.compatibleClasses.includes(wDef.weaponClass)) {
-    const allowedText = mDef.compatibleClasses.map((c) => CLASS_CN_MAP[c]).join('/');
+    const allowedText = mDef.compatibleClasses.map((c) => CLASS_CN_MAP[c]).join('、');
     return { ok: false, reason: `仅适配：${allowedText}` };
   }
   return { ok: true };

@@ -584,7 +584,7 @@ export class GameUI {
       `
       : def.attachment
         ? `<div class="weapon-mini-specs" style="border-left-color:#b494ff;">
-            适配: ${def.attachment.compatibleClasses.map((c) => CLASS_CN_MAP[c]).join('/')}
+            适配: ${def.attachment.compatibleClasses.map((c) => CLASS_CN_MAP[c]).join(' · ')}
           </div>`
         : def.ammoTier
           ? `<div class="weapon-mini-specs" style="border-left-color:${def.ammoTier.tierColor}; color:${def.ammoTier.tierColor};">
@@ -2465,7 +2465,7 @@ export class GameUI {
                     ? `
                       <div class="weapon-mini-specs" style="margin-top:5px; border-left-color:#b494ff;">
                         <div>槽位：<strong>${it.attachment.slotCn}</strong></div>
-                        <div>适配：${it.attachment.compatibleClasses.map((c) => CLASS_CN_MAP[c]).join(' / ')}</div>
+                        <div>适配：${it.attachment.compatibleClasses.map((c) => CLASS_CN_MAP[c]).join(' · ')}</div>
                       </div>
                     `
                     : '';
