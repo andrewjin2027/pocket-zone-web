@@ -173,42 +173,56 @@ export function rollContainerLoot(kind: ContainerKind, mult: number, zoneId: Zon
   const midZone = zoneId === 'depot' || deepZone;
 
   if (kind === 'artifact_pod') {
-    const artId = pickWeighted([
-      { item: 'art_medusa', weight: 46 },
-      { item: 'art_sparkler', weight: 34 },
-      { item: 'art_crystal_thorn', weight: 28 },
-      { item: 'art_soul', weight: 2.5 * mult },
-      { item: 'art_nightstar', weight: 1.9 * mult },
-      { item: 'art_compass', weight: 0.85 * mult }
-    ]);
-    const artStack = createItemStack(artId, 1, false);
-    // Roll artifact fusion quality tier based on zone depth (0=碎片 .. 5=稀有; higher tiers via Fusion!)
-    artStack.artifactTier = deepZone
-      ? pickWeighted([
-          { item: 2 as const, weight: 18 },
-          { item: 3 as const, weight: 42 },
-          { item: 4 as const, weight: 28 },
-          { item: 5 as const, weight: 12 }
-        ])
-      : midZone
+    const roll = Math.random();
+    // Most anomaly pods yield Artifact Shards; higher-tier zones unlock Parts, Broken (2), and Normal (3) Artifacts!
+    const artChance = deepZone ? 0.56 : midZone ? 0.34 : 0.14;
+    if (roll < artChance) {
+      const artId = pickWeighted([
+        { item: 'art_medusa', weight: 46 },
+        { item: 'art_sparkler', weight: 34 },
+        { item: 'art_crystal_thorn', weight: 28 },
+        { item: 'art_soul', weight: 2.5 * mult },
+        { item: 'art_nightstar', weight: 1.9 * mult },
+        { item: 'art_compass', weight: 0.85 * mult }
+      ]);
+      const artStack = createItemStack(artId, 1, false);
+      // Higher tiers (精致..创世) are strictly crafted via Fusion in Hideout!
+      artStack.artifactTier = deepZone
         ? pickWeighted([
-            { item: 1 as const, weight: 18 },
-            { item: 2 as const, weight: 32 },
-            { item: 3 as const, weight: 38 },
-            { item: 4 as const, weight: 12 }
-          ])
-        : pickWeighted([
-            { item: 0 as const, weight: 20 },
+            { item: 0 as const, weight: 22 },
             { item: 1 as const, weight: 30 },
-            { item: 2 as const, weight: 32 },
+            { item: 2 as const, weight: 30 },
             { item: 3 as const, weight: 18 }
-          ]);
-    out.push(artStack);
-    if (Math.random() < (deepZone ? 0.78 : midZone ? 0.58 : 0.42)) {
-      out.push(createItemStack('artifact_shard', deepZone ? 2 : 1, false));
-    }
-    if (Math.random() < (deepZone ? 0.48 : midZone ? 0.24 : 0.08)) {
-      out.push(createItemStack('artifact_part', 1, false));
+          ])
+        : midZone
+          ? pickWeighted([
+              { item: 0 as const, weight: 40 },
+              { item: 1 as const, weight: 32 },
+              { item: 2 as const, weight: 22 },
+              { item: 3 as const, weight: 6 }
+            ])
+          : pickWeighted([
+              { item: 0 as const, weight: 68 },
+              { item: 1 as const, weight: 22 },
+              { item: 2 as const, weight: 8 },
+              { item: 3 as const, weight: 2 }
+            ]);
+      out.push(artStack);
+      // Bonus shard alongside artifact drops
+      if (Math.random() < (deepZone ? 0.65 : midZone ? 0.5 : 0.4)) {
+        out.push(createItemStack('artifact_shard', deepZone ? 2 : 1, false));
+      }
+    } else {
+      // Primary drop: Artifact Shards (+ chance of Artifact Part in mid/high zones)
+      const shardCnt = deepZone
+        ? 2 + (Math.random() < 0.45 ? 1 : 0)
+        : midZone
+          ? 1 + (Math.random() < 0.55 ? 1 : 0)
+          : 1 + (Math.random() < 0.35 ? 1 : 0);
+      out.push(createItemStack('artifact_shard', shardCnt, false));
+      if (Math.random() < (deepZone ? 0.42 : midZone ? 0.2 : 0.05)) {
+        out.push(createItemStack('artifact_part', 1, false));
+      }
     }
     return out;
   }
