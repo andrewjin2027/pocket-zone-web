@@ -1909,6 +1909,8 @@ export class RaidEngine {
             kind: e.kind,
             x: e.x,
             y: e.y,
+            vx: e.vx,
+            vy: e.vy,
             hp: e.hp,
             maxHp: e.maxHp,
             blindTimer: e.blindTimer,

@@ -8,7 +8,7 @@ import {
 import { countOccupiedGridCells } from '../core/SpatialGrid';
 import { getDistrictAtTile } from '../data/districts';
 import { ITEMS } from '../data/items';
-import { GeneratedRaidMap, isTileWalkable } from './MapGenerator';
+import { GeneratedRaidMap, doesTileBlockBullets, isTileWalkable } from './MapGenerator';
 import {
   EnemyKind,
   ExtractionPoint,
@@ -22,6 +22,8 @@ export interface BotEnemyView {
   kind: EnemyKind;
   x: number;
   y: number;
+  vx?: number;
+  vy?: number;
   hp: number;
   maxHp: number;
   blindTimer: number;
@@ -221,7 +223,29 @@ export class RaidAutoPilot {
       .map((e) => ({ e, d: Math.hypot(e.x - ctx.px, e.y - ctx.py) }))
       .sort((a, b) => a.d - b.d);
 
-    const immediateThreat = visibleEnemies.find((x) => x.d < 390)?.e ?? null;
+    const hasClearBulletPath = (x0: number, y0: number, x1: number, y1: number): boolean => {
+      const dist = Math.hypot(x1 - x0, y1 - y0);
+      const steps = Math.ceil(dist / 10);
+      if (steps <= 1) return true;
+      for (let i = 1; i < steps; i++) {
+        const t = i / steps;
+        const tx = Math.floor((x0 + (x1 - x0) * t) / TILE_SIZE);
+        const ty = Math.floor((y0 + (y1 - y0) * t) / TILE_SIZE);
+        const tile = ctx.map.tiles[ty]?.[tx];
+        if (!tile || doesTileBlockBullets(tile)) return false;
+      }
+      return true;
+    };
+
+    // Prefer the closest visible enemy that actually has an unobstructed bullet path (avoids dumping mags into sandbags/furniture/corners!)
+    const inThreatRange = visibleEnemies.filter((x) => x.d < 390);
+    const clearThreat = inThreatRange.find((x) => {
+      const ang = Math.atan2(x.e.y - ctx.py, x.e.x - ctx.px);
+      const mx = ctx.px + Math.cos(ang) * 20;
+      const my = ctx.py + Math.sin(ang) * 20;
+      return hasClearBulletPath(mx, my, x.e.x, x.e.y);
+    });
+    const immediateThreat = clearThreat?.e ?? inThreatRange[0]?.e ?? null;
     const closeDanger = visibleEnemies.find((x) => x.d < 195)?.e ?? null;
 
     // 2. Smart Open Container Looting (paced deliberately so viewer can clearly see every looted item!)
@@ -402,11 +426,54 @@ export class RaidAutoPilot {
       );
 
     if (shouldFightThreat && immediateThreat) {
-      const dx = immediateThreat.x - ctx.px;
-      const dy = immediateThreat.y - ctx.py;
-      const dist = Math.hypot(dx, dy) || 1;
+      const rawDx = immediateThreat.x - ctx.px;
+      const rawDy = immediateThreat.y - ctx.py;
+      const dist = Math.hypot(rawDx, rawDy) || 1;
+      const wClass = ctx.activeEff?.weaponClass;
+      const projSpeed = Math.max(220, ctx.activeEff?.projectileSpeed ?? 780);
+      const evx = immediateThreat.vx ?? 0;
+      const evy = immediateThreat.vy ?? 0;
+
+      // 2-pass Velocity Intercept Lead Prediction (saves ammo against fast hounds & strafing bandits!)
+      const leadFactor =
+        wClass === 'sniper' ? 0.94 : wClass === 'shotgun' ? 0.58 : wClass === 'smg' ? 0.78 : 0.85;
+      let flightT = Math.min(0.42, dist / projSpeed);
+      let predX = immediateThreat.x + evx * flightT * leadFactor;
+      let predY = immediateThreat.y + evy * flightT * leadFactor;
+      flightT = Math.min(0.42, Math.hypot(predX - ctx.px, predY - ctx.py) / projSpeed);
+      predX = immediateThreat.x + evx * flightT * leadFactor;
+      predY = immediateThreat.y + evy * flightT * leadFactor;
+
+      // Check real bullet clearance from actual muzzle (20px ahead) against walls, doors, sandbags & furniture!
+      const rawAng = Math.atan2(rawDy, rawDx);
+      const muzzleRawX = ctx.px + Math.cos(rawAng) * 20;
+      const muzzleRawY = ctx.py + Math.sin(rawAng) * 20;
+      const rawShotClear = hasClearBulletPath(muzzleRawX, muzzleRawY, immediateThreat.x, immediateThreat.y);
+
+      const leadAng = Math.atan2(predY - ctx.py, predX - ctx.px);
+      const muzzleLeadX = ctx.px + Math.cos(leadAng) * 20;
+      const muzzleLeadY = ctx.py + Math.sin(leadAng) * 20;
+      const leadShotClear = hasClearBulletPath(muzzleLeadX, muzzleLeadY, predX, predY);
+
+      // Don't aim into a brick corner at the predicted point — fall back to direct body if only direct is clear!
+      const useLead = leadShotClear && Math.hypot(evx, evy) > 8;
+      const targetX = useLead ? predX : immediateThreat.x;
+      const targetY = useLead ? predY : immediateThreat.y;
+      const shotClear = useLead ? leadShotClear : rawShotClear;
+      const dx = targetX - ctx.px;
+      const dy = targetY - ctx.py;
       const targetAng = Math.atan2(dy, dx);
       aimAngle = targetAng;
+
+      // Effective-range ammo discipline: hold fire if target is far past optimal damage range!
+      const baseRange = ctx.activeEff?.rangePx ?? 360;
+      const maxFireRange =
+        wClass === 'shotgun'
+          ? baseRange * 1.12
+          : wClass === 'pistol' || wClass === 'smg'
+            ? baseRange * 1.22
+            : baseRange * 1.32;
+      const inEffectiveRange = dist <= maxFireRange;
 
       const isRanged = immediateThreat.kind === 'bandit' || immediateThreat.kind === 'boss_warlord';
       const isBoss = immediateThreat.kind === 'boss_butcher' || immediateThreat.kind === 'boss_warlord';
@@ -424,26 +491,42 @@ export class RaidAutoPilot {
         this.combatStuckTimer = 0;
       }
 
-      // Strict Aim-Before-Fire Lock: NEVER pull the trigger while barrel is still turning onto target!
+      // Strict Aim-Before-Fire Lock (tighter at longer ranges for crisp ammo conservation!)
       let aimDiff = targetAng - ctx.aimAngle;
       while (aimDiff > Math.PI) aimDiff -= Math.PI * 2;
       while (aimDiff < -Math.PI) aimDiff += Math.PI * 2;
       const absAimErr = Math.abs(aimDiff);
-      const wClass = ctx.activeEff?.weaponClass;
-      const lockThreshold =
-        wClass === 'sniper' ? 0.08 : wClass === 'shotgun' || wClass === 'smg' ? 0.16 : 0.11;
+      const baseLock =
+        wClass === 'sniper' ? 0.075 : wClass === 'shotgun' || wClass === 'smg' ? 0.145 : 0.105;
+      const lockThreshold = dist > 220 ? baseLock * 0.78 : baseLock;
       const isAimLocked = absAimErr <= lockThreshold;
 
-      this.statusText = !isAimLocked
-        ? '🎯 转身锁定目标中...'
-        : isBoss
-          ? '☠️ 战术风筝首领交火!'
-          : isRanged
-            ? '🔫 侧移对枪武装强盗'
-            : '🔫 走位风筝清剿变异体';
+      this.statusText = !shotClear
+        ? '🛡️ 绕开掩体寻找射界 (省弹)'
+        : !inEffectiveRange
+          ? '🏃 拉近有效射程 (省弹)'
+          : !isAimLocked
+            ? useLead
+              ? '🎯 预判锁定移动目标...'
+              : '🎯 转身锁定目标中...'
+            : isBoss
+              ? '☠️ 预判风筝首领交火!'
+              : isRanged
+                ? '🔫 侧移预判对枪强盗'
+                : useLead
+                  ? '🔫 预判走位点射清剿'
+                  : '🔫 走位风筝清剿变异体';
 
-      // Only fire once the barrel/crosshair is truly aligned with the enemy!
-      if (isAimLocked && ctx.reloadTimer <= 0 && !ctx.weaponJammed && ctx.medTimer <= 0 && ctx.activeMag > 0) {
+      // Only fire when: bullet path truly clear of walls/sandbags/furniture + in effective range + barrel aligned!
+      if (
+        shotClear &&
+        inEffectiveRange &&
+        isAimLocked &&
+        ctx.reloadTimer <= 0 &&
+        !ctx.weaponJammed &&
+        ctx.medTimer <= 0 &&
+        ctx.activeMag > 0
+      ) {
         if (ctx.activeEff?.automatic) {
           out.firingHeld = true;
         } else if (this.fireTapTimer <= 0) {
@@ -467,14 +550,21 @@ export class RaidAutoPilot {
         this.throwCooldown = 8.0;
       }
 
-      // Smart Movement: kite backwards from melee, strafe sideways vs ranged bandits!
-      const nx = dx / dist;
-      const ny = dy / dist;
+      // Smart Movement: peek sideways around blocking cover, close in if out of effective range, else kite/strafe!
+      const nx = rawDx / dist;
+      const ny = rawDy / dist;
       const perpX = -ny * this.strafeDir;
       const perpY = nx * this.strafeDir;
       const acrossWater = threatAcrossWater(immediateThreat);
 
-      if (acrossWater && dist > (ctx.activeEff?.rangePx ?? 320) * 0.85) {
+      if (!shotClear && !acrossWater) {
+        // Enemy is behind sandbag / furniture / doorway corner — strafe sideways to peek an angle!
+        out.moveX = perpX * 0.92 + nx * 0.18;
+        out.moveY = perpY * 0.92 + ny * 0.18;
+      } else if (!inEffectiveRange && !acrossWater) {
+        out.moveX = nx * 0.85 + perpX * 0.25;
+        out.moveY = ny * 0.85 + perpY * 0.25;
+      } else if (acrossWater && dist > (ctx.activeEff?.rangePx ?? 320) * 0.85) {
         // Don't stand on a riverbank staring at an enemy out of range: move sideways along bank toward bridge!
         out.moveX = perpX;
         out.moveY = perpY;
