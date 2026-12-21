@@ -947,6 +947,20 @@ export class RaidEngine {
         this.pushToast(`🪖 已自动佩戴头盔：${def.cnName}`);
         continue;
       }
+      if (def.category === 'boots' && !this.save.loadout.boots) {
+        this.save.loadout.boots = { ...stack, inspected: true };
+        this.openContainer.items.splice(idx, 1);
+        pickedCount++;
+        this.pushToast(`🥾 已自动穿戴战靴：${def.cnName}`);
+        continue;
+      }
+      if (def.category === 'gloves' && !this.save.loadout.gloves) {
+        this.save.loadout.gloves = { ...stack, inspected: true };
+        this.openContainer.items.splice(idx, 1);
+        pickedCount++;
+        this.pushToast(`🧤 已自动佩戴手套：${def.cnName}`);
+        continue;
+      }
       if (def.category === 'backpack' && !this.save.loadout.backpack) {
         this.save.loadout.backpack = { ...stack, inspected: true };
         this.openContainer.items.splice(idx, 1);
@@ -1536,6 +1550,10 @@ export class RaidEngine {
       slotKey = 'armor';
     } else if (def.category === 'helmet') {
       slotKey = 'helmet';
+    } else if (def.category === 'boots') {
+      slotKey = 'boots';
+    } else if (def.category === 'gloves') {
+      slotKey = 'gloves';
     } else if (def.category === 'backpack') {
       slotKey = 'backpack';
     } else if (def.category === 'artifact') {
@@ -2316,7 +2334,7 @@ export class RaidEngine {
             Math.pow(0.78, this.perkCount('perk_golden_eye'));
           const needSec = Math.max(0.08, (def ? def.searchSec : 0.4) * searchSpeedMult);
           const prevTick = Math.floor(this.searchProgressTimer * 4);
-          this.searchProgressTimer += dt;
+          this.searchProgressTimer += dt * (1 + (this.getActiveGlovesDef()?.searchSpeedBonus ?? 0));
           if (Math.floor(this.searchProgressTimer * 4) !== prevTick) {
             this.sound.playSearchTick();
           }
@@ -2531,8 +2549,8 @@ export class RaidEngine {
     const wantsSprint =
       !this.isDowned && inp.sprint && isMoving && !this.sprintExhausted && this.stamina > 0.5 && this.medTimer <= 0;
 
-    // Terrain speed & sprint stamina modifiers
-    const terrainSpeedMult =
+    const activeBoots = this.getActiveBootsDef();
+    const rawTerrainSpeedMult =
       footTile === 'road'
         ? 1.1
         : footTile === 'tall_grass'
@@ -2546,11 +2564,16 @@ export class RaidEngine {
                 : footTile === 'barbed_wire'
                   ? 0.55
                   : 1.0;
+    const terrainSpeedMult =
+      rawTerrainSpeedMult < 1
+        ? 1 - (1 - rawTerrainSpeedMult) * (1 - (activeBoots?.terrainPenaltyResist ?? 0))
+        : rawTerrainSpeedMult;
     const terrainStaminaMult =
       footTile === 'road' ? 0.85 : footTile === 'mud' ? 1.35 : footTile === 'barbed_wire' ? 1.25 : 1.0;
 
     if (wantsSprint) {
-      const drainRate = 22 * Math.pow(0.82, ghostStacks) * terrainStaminaMult;
+      const drainRate =
+        22 * Math.pow(0.82, ghostStacks) * terrainStaminaMult * (activeBoots?.staminaDrainMult ?? 1);
       this.stamina = Math.max(0, this.stamina - drainRate * dt);
       if (this.stamina <= 0.5) {
         this.sprintExhausted = true;
@@ -2566,7 +2589,14 @@ export class RaidEngine {
         const res = this.getActiveArmorResists();
         if (wantsSprint) {
           this.terrainHazardTimer = 0.65;
-          const wireDmg = Math.max(1, Math.round(7 * (1 - res.bleed * 0.7 - res.dmg * 0.25)));
+          const wireDmg = Math.max(
+            1,
+            Math.round(
+              7 *
+                (1 - res.bleed * 0.7 - res.dmg * 0.25) *
+                (1 - (activeBoots?.hazardDmgResist ?? 0))
+            )
+          );
           this.applyPlayerDamage(
             wireDmg,
             false,
@@ -2600,7 +2630,10 @@ export class RaidEngine {
         this.terrainHazardTimer = 0.85;
         const res = this.getActiveArmorResists();
         const perkAttune = this.perkCount('perk_anomaly_attune');
-        const acidMit = Math.min(0.92, res.poison * 0.82 + res.rad * 0.15 + perkAttune * 0.15);
+        const acidMit = Math.min(
+          0.94,
+          res.poison * 0.82 + res.rad * 0.15 + perkAttune * 0.15 + (activeBoots?.hazardDmgResist ?? 0) * 0.45
+        );
         const dmg = Math.round(6 * (1 - acidMit));
         this.spawnBurst(this.px, this.py, '#b8ff47', 4);
         if (dmg > 0) {
@@ -2633,7 +2666,7 @@ export class RaidEngine {
       148 *
       weaponMobility *
       terrainSpeedMult *
-      (1 + artBonuses.speedBonus + ghostStacks * 0.06) *
+      (1 + artBonuses.speedBonus + (activeBoots?.speedBonus ?? 0) + ghostStacks * 0.06) *
       (this.isDowned ? 0.65 : 1.0) *
       overWeightPenalty;
     const moveSpeed = (wantsSprint ? baseSpeed * 1.38 : this.medTimer > 0 ? baseSpeed * 0.65 : baseSpeed);
@@ -2661,6 +2694,10 @@ export class RaidEngine {
         const pty = Math.floor(this.py / TILE_SIZE);
         const indoors = this.map.roomIds[pty]?.[ptx] !== -1;
         this.sound.playFootstep(indoors);
+        if (wantsSprint && (activeBoots?.noiseMult ?? 1) < 0.9) {
+          // Quiet boots sharply shrink sprint footsteps alert distance
+          this.alertEnemiesBySound(this.px, this.py, Math.round(135 * (activeBoots?.noiseMult ?? 1)));
+        }
         this.stepTimer = wantsSprint ? 0.27 : 0.4;
       }
     }
@@ -3053,7 +3090,8 @@ export class RaidEngine {
     }
     this.clearingJam = false;
     const fastHands = this.perkCount('perk_fast_hands');
-    const adjReload = Math.max(0.5, eff.reloadTime * Math.pow(0.86, fastHands));
+    const gloveReloadMult = Math.max(0.65, 1 - (this.getActiveGlovesDef()?.reloadSpeedBonus ?? 0));
+    const adjReload = Math.max(0.45, eff.reloadTime * gloveReloadMult * Math.pow(0.86, fastHands));
     this.reloadDuration = adjReload;
     this.reloadTimer = adjReload;
     this.sound.playReload(eff.soundKind);
@@ -3136,7 +3174,7 @@ export class RaidEngine {
           ? 0.26
           : eff.automatic
             ? 0.14
-            : 0.2) * (eff.wearMult ?? 1);
+            : 0.2) * (eff.wearMult ?? 1) * (this.getActiveGlovesDef()?.wearMult ?? 1);
     st.durability = Math.max(0, +(curDur - wearPerShot).toFixed(2));
     if (curDur < 35) {
       const jamProb = Math.min(0.18, (35 - curDur) * 0.0045);
@@ -3173,7 +3211,7 @@ export class RaidEngine {
     }
     this.lastFireElapsed = this.elapsed;
 
-    const effSpread = this.computeEffectiveSpreadDeg(eff, curDur);
+    const effSpread = this.computeEffectiveSpreadDeg(eff, curDur) * (this.getActiveGlovesDef()?.spreadMult ?? 1);
     this.currentDynamicSpreadDeg = effSpread;
     const isSteadyShot = cls === 'sniper' && this.stillTimer >= 0.35;
 
@@ -3410,6 +3448,16 @@ export class RaidEngine {
     return bleedMeds.find((i) => i.itemId === 'bandage') ?? bleedMeds[0];
   }
 
+  private getActiveBootsDef(): import('../types/game').BootsStats | null {
+    const st = this.save.loadout.boots;
+    return st ? (ITEMS[st.itemId]?.boots ?? null) : null;
+  }
+
+  private getActiveGlovesDef(): import('../types/game').GlovesStats | null {
+    const st = this.save.loadout.gloves;
+    return st ? (ITEMS[st.itemId]?.gloves ?? null) : null;
+  }
+
   private getActiveHelmetDef(): import('../types/game').HelmetStats | null {
     const st = this.save.loadout.helmet;
     const def = st ? ITEMS[st.itemId]?.helmet : undefined;
@@ -3428,6 +3476,8 @@ export class RaidEngine {
     const def = st ? ITEMS[st.itemId]?.armor : undefined;
     const dur = st?.durability ?? 0;
     const hDef = this.getActiveHelmetDef();
+    const bDef = this.getActiveBootsDef();
+    const gDef = this.getActiveGlovesDef();
     const baseDmg = st && def && dur > 0 ? def.damageReduction : 0;
     const baseRad = st && def && dur > 0 ? def.radProtection : 0;
     const baseBleed = st && def && dur > 0 ? def.bleedProtection : 0;
@@ -3436,8 +3486,8 @@ export class RaidEngine {
       dur,
       dmg: Math.min(0.88, baseDmg + (hDef?.damageReduction ?? 0)),
       rad: Math.min(0.95, baseRad + (hDef?.radProtection ?? 0)),
-      bleed: Math.min(0.95, baseBleed + (hDef?.bleedProtection ?? 0)),
-      poison: Math.min(0.95, basePoison + (hDef?.poisonProtection ?? 0))
+      bleed: Math.min(0.95, baseBleed + (hDef?.bleedProtection ?? 0) + (gDef?.bleedProtection ?? 0)),
+      poison: Math.min(0.95, basePoison + (hDef?.poisonProtection ?? 0) + (bDef?.poisonProtection ?? 0))
     };
   }
 
@@ -3720,8 +3770,9 @@ export class RaidEngine {
     const def = ITEMS[stack.itemId];
     if (!def?.med) return;
     this.medTargetUid = stack.uid;
-    this.medDuration = def.med.useTimeSec;
-    this.medTimer = def.med.useTimeSec;
+    const medMult = Math.max(0.55, 1 - (this.getActiveGlovesDef()?.medSpeedBonus ?? 0));
+    this.medDuration = Math.max(0.35, +(def.med.useTimeSec * medMult).toFixed(2));
+    this.medTimer = this.medDuration;
     this.medLabel = `使用 ${def.cnName}...`;
     this.reloadTimer = 0;
     this.sound.playUiClick();
@@ -5515,7 +5566,7 @@ export class RaidEngine {
     }
     // If no healing medkit remains (imminent death!), also rescue equipped guns, armor, and high-tier backpack itself!
     if (!hasHealMed) {
-      for (const key of ['primary', 'secondary', 'tertiary', 'armor', 'helmet', 'backpack'] as const) {
+      for (const key of ['primary', 'secondary', 'tertiary', 'armor', 'helmet', 'boots', 'gloves', 'backpack'] as const) {
         const eq = this.save.loadout[key];
         if (eq) {
           candidates.push({
@@ -5719,6 +5770,8 @@ export class RaidEngine {
       this.save.loadout.tertiary ?? null,
       this.save.loadout.armor,
       this.save.loadout.helmet ?? null,
+      this.save.loadout.boots ?? null,
+      this.save.loadout.gloves ?? null,
       this.save.loadout.backpack,
       this.save.loadout.artifact1,
       this.save.loadout.artifact2

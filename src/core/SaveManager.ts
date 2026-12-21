@@ -102,6 +102,8 @@ export function createDefaultSave(): PlayerSave {
       tertiary: null,
       armor: createItemStack('bandit_jacket', 1),
       helmet: null,
+      boots: null,
+      gloves: null,
       backpack: createItemStack('sling_bag', 1),
       artifact1: null,
       artifact2: null
@@ -371,8 +373,9 @@ export function getMaxCarryWeightKg(save: PlayerSave): number {
       ? ITEMS[save.loadout.armor.itemId].armor!.bonusWeightKg
       : 0;
   const artBonus = getCombinedArtifactBonuses(save).bonusWeightKg;
+  const bootBonus = save.loadout.boots ? (ITEMS[save.loadout.boots.itemId]?.boots?.bonusWeightKg ?? 0) : 0;
   const trophyBonus = save.discoveredTrophies?.length ?? 0; // +1kg max carry weight per unlocked Mythic Trophy!
-  return baseW + armorBonus + artBonus + trophyBonus;
+  return baseW + armorBonus + artBonus + bootBonus + trophyBonus;
 }
 
 export function getStackWeightKg(st: ItemStack | null): number {
@@ -648,6 +651,8 @@ export function getCurrentCarryWeightKg(save: PlayerSave): number {
     save.loadout.tertiary ?? null,
     save.loadout.armor,
     save.loadout.helmet ?? null,
+    save.loadout.boots ?? null,
+    save.loadout.gloves ?? null,
     save.loadout.backpack,
     save.loadout.artifact1,
     save.loadout.artifact2
@@ -885,6 +890,8 @@ export function applyRaidDeathPenalty(save: PlayerSave): boolean {
   save.loadout.tertiary = null;
   save.loadout.armor = null;
   save.loadout.helmet = null;
+  save.loadout.boots = null;
+  save.loadout.gloves = null;
   save.loadout.backpack = null;
   save.loadout.artifact1 = null;
   save.loadout.artifact2 = null;

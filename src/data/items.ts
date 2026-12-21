@@ -1465,6 +1465,206 @@ export const ITEMS: Record<string, ItemDef> = {
     }
   },
 
+  // ================= BOOTS (4款辅助战术战靴：移速 / 体力 / 静音 / 抗地形!) =================
+  boots_work: {
+    id: 'boots_work',
+    cnName: '废土工装胶靴',
+    ruName: 'Сапоги рабочие',
+    category: 'boots',
+    rarity: 'common',
+    price: 2200,
+    weightKg: 0.7,
+    maxStack: 1,
+    searchSec: 0.4,
+    icon: '🥾',
+    shortTag: '移速+5% · 体力-8%',
+    description: '结实耐穿的防滑橡胶靴，略微提升移速并减少泥地碎石减速。',
+    shopUnlockedLevel: 1,
+    boots: {
+      speedBonus: 0.05,
+      staminaDrainMult: 0.92,
+      terrainPenaltyResist: 0.2,
+      hazardDmgResist: 0.12,
+      noiseMult: 1.0,
+      bonusWeightKg: 0,
+      bootColor: '#4c463c',
+      accentColor: '#7a7162'
+    }
+  },
+  boots_silent: {
+    id: 'boots_silent',
+    cnName: '「猎猫」静音潜行软靴',
+    ruName: 'Ботинки «Кот»',
+    category: 'boots',
+    rarity: 'uncommon',
+    price: 7500,
+    weightKg: 0.6,
+    maxStack: 1,
+    searchSec: 0.5,
+    icon: '👟',
+    shortTag: '移速+9% · 静音-45%',
+    description: '特种消音软胶底！大幅降低奔跑/碎石脚步噪音，不易惊动周围丧尸与强盗。',
+    shopUnlockedLevel: 3,
+    boots: {
+      speedBonus: 0.09,
+      staminaDrainMult: 0.85,
+      terrainPenaltyResist: 0.3,
+      hazardDmgResist: 0.1,
+      noiseMult: 0.55,
+      bonusWeightKg: 0,
+      bootColor: '#2d353b',
+      accentColor: '#67c4d1'
+    }
+  },
+  boots_swamp: {
+    id: 'boots_swamp',
+    cnName: 'B-12 防酸防刺高帮战靴',
+    ruName: 'Берцы Б-12',
+    category: 'boots',
+    rarity: 'rare',
+    price: 16500,
+    weightKg: 0.9,
+    maxStack: 1,
+    searchSec: 0.6,
+    icon: '🥾',
+    shortTag: '地形减速-55% · 抗毒泥50%',
+    description: '加厚防穿刺 Kevlar 钢底与防酸靴筒！沼泽/泥潭/铁丝网减速与伤害大幅削减！',
+    shopUnlockedLevel: 4,
+    boots: {
+      speedBonus: 0.07,
+      staminaDrainMult: 0.88,
+      terrainPenaltyResist: 0.55,
+      hazardDmgResist: 0.5,
+      noiseMult: 0.9,
+      bonusWeightKg: 2,
+      poisonProtection: 0.2,
+      bootColor: '#3a4a38',
+      accentColor: '#99d64f'
+    }
+  },
+  boots_exo_sprint: {
+    id: 'boots_exo_sprint',
+    cnName: '「疾风」外骨骼推进战靴',
+    ruName: 'Сапоги «Вихрь»',
+    category: 'boots',
+    rarity: 'legendary',
+    price: 62000,
+    weightKg: 1.3,
+    maxStack: 1,
+    searchSec: 0.95,
+    icon: '⚡',
+    shortTag: '移速+16% · 负重+8kg · 体力-30%',
+    description: '微型液压推进腿部辅助！兼顾极速拉扯、超低体力消耗、负重 +8kg 与地形抗性！',
+    shopUnlockedLevel: 7,
+    boots: {
+      speedBonus: 0.16,
+      staminaDrainMult: 0.7,
+      terrainPenaltyResist: 0.65,
+      hazardDmgResist: 0.38,
+      noiseMult: 0.75,
+      bonusWeightKg: 8,
+      bootColor: '#3c454f',
+      accentColor: '#ffd966'
+    }
+  },
+
+  // ================= GLOVES (4款辅助战术手套：换弹 / 鉴定 / 打药 / 控枪!) =================
+  gloves_canvas: {
+    id: 'gloves_canvas',
+    cnName: '军工帆布防滑手套',
+    ruName: 'Перчатки рабочие',
+    category: 'gloves',
+    rarity: 'common',
+    price: 1900,
+    weightKg: 0.2,
+    maxStack: 1,
+    searchSec: 0.35,
+    icon: '🧤',
+    shortTag: '换弹+10% · 鉴定+12%',
+    description: '耐磨军工帆布手套，提升拉栓换弹与翻箱鉴定物资速度。',
+    shopUnlockedLevel: 1,
+    gloves: {
+      reloadSpeedBonus: 0.1,
+      searchSpeedBonus: 0.12,
+      medSpeedBonus: 0.05,
+      spreadMult: 0.97,
+      gloveColor: '#5c5848',
+      accentColor: '#877f67'
+    }
+  },
+  gloves_grip: {
+    id: 'gloves_grip',
+    cnName: 'Mechanix 战术快拔手套',
+    ruName: 'Перчатки такт.',
+    category: 'gloves',
+    rarity: 'uncommon',
+    price: 6800,
+    weightKg: 0.25,
+    maxStack: 1,
+    searchSec: 0.45,
+    icon: '🧤',
+    shortTag: '换弹+18% · 精度-10% · 鉴定+20%',
+    description: '防滑掌纹战术射击手套！明显加快换弹并收紧连续射击散布。',
+    shopUnlockedLevel: 3,
+    gloves: {
+      reloadSpeedBonus: 0.18,
+      searchSpeedBonus: 0.2,
+      medSpeedBonus: 0.1,
+      spreadMult: 0.9,
+      gloveColor: '#2d353b',
+      accentColor: '#e6b44c'
+    }
+  },
+  gloves_medic: {
+    id: 'gloves_medic',
+    cnName: '「战地外科」防割急救手套',
+    ruName: 'Перчатки медика',
+    category: 'gloves',
+    rarity: 'rare',
+    price: 15500,
+    weightKg: 0.25,
+    maxStack: 1,
+    searchSec: 0.55,
+    icon: '🧤',
+    shortTag: '打药+28% · 鉴定+30% · 抗血12%',
+    description: '超灵敏指尖与防割层！大幅缩短濒死急救/绷带读条与开箱鉴定时间！',
+    shopUnlockedLevel: 4,
+    gloves: {
+      reloadSpeedBonus: 0.12,
+      searchSpeedBonus: 0.3,
+      medSpeedBonus: 0.28,
+      spreadMult: 0.95,
+      bleedProtection: 0.12,
+      gloveColor: '#2e4752',
+      accentColor: '#69e38a'
+    }
+  },
+  gloves_operator: {
+    id: 'gloves_operator',
+    cnName: '「幽灵」碳纤外骨射手手套',
+    ruName: 'Перчатки «Призрак»',
+    category: 'gloves',
+    rarity: 'legendary',
+    price: 58000,
+    weightKg: 0.35,
+    maxStack: 1,
+    searchSec: 0.9,
+    icon: '🧤',
+    shortTag: '换弹+28% · 鉴定+42% · 散布-18%',
+    description: '顶级特种射手碳纤手套！集极速换弹、快速摸箱、急速打药、控枪稳定与减磨损于一体！',
+    shopUnlockedLevel: 7,
+    gloves: {
+      reloadSpeedBonus: 0.28,
+      searchSpeedBonus: 0.42,
+      medSpeedBonus: 0.18,
+      spreadMult: 0.82,
+      wearMult: 0.8,
+      bleedProtection: 0.16,
+      gloveColor: '#272a30',
+      accentColor: '#5cf2ff'
+    }
+  },
+
   // ================= BACKPACKS (战术背包) =================
   sling_bag: {
     id: 'sling_bag',

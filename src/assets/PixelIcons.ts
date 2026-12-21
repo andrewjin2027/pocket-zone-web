@@ -650,6 +650,38 @@ function armorSvgBody(def: ItemDef): string {
   `;
 }
 
+function bootsSvgBody(def: ItemDef): string {
+  const c = def.boots?.bootColor ?? '#4c463c';
+  const a = def.boots?.accentColor ?? '#7a7162';
+  return `
+    <rect x="2" y="4" width="4" height="7" fill="${c}"/>
+    <rect x="2" y="10" width="6" height="3" fill="${c}"/>
+    <rect x="2" y="12" width="6" height="1" fill="${a}"/>
+    <rect x="9" y="4" width="4" height="7" fill="${c}"/>
+    <rect x="9" y="10" width="6" height="3" fill="${c}"/>
+    <rect x="9" y="12" width="6" height="1" fill="${a}"/>
+    <rect x="3" y="5" width="2" height="2" fill="${a}"/>
+    <rect x="10" y="5" width="2" height="2" fill="${a}"/>
+  `;
+}
+
+function glovesSvgBody(def: ItemDef): string {
+  const c = def.gloves?.gloveColor ?? '#2d353b';
+  const a = def.gloves?.accentColor ?? '#e6b44c';
+  return `
+    <rect x="2" y="7" width="5" height="6" fill="${c}"/>
+    <rect x="2" y="4" width="1" height="4" fill="${c}"/>
+    <rect x="4" y="3" width="1" height="5" fill="${c}"/>
+    <rect x="6" y="4" width="1" height="4" fill="${c}"/>
+    <rect x="2" y="9" width="5" height="1" fill="${a}"/>
+    <rect x="9" y="7" width="5" height="6" fill="${c}"/>
+    <rect x="9" y="4" width="1" height="4" fill="${c}"/>
+    <rect x="11" y="3" width="1" height="5" fill="${c}"/>
+    <rect x="13" y="4" width="1" height="4" fill="${c}"/>
+    <rect x="9" y="9" width="5" height="1" fill="${a}"/>
+  `;
+}
+
 function helmetSvgBody(def: ItemDef): string {
   const c1 = def.helmet?.helmetColor ?? '#4e5c45';
   const cv = def.helmet?.visorColor ?? '#8db2cc';
@@ -947,6 +979,8 @@ export function pxItemIcon(def: ItemDef, size = 16, wideWeapon = false, rotated 
   if (def.category === 'attachment') body = attachmentSvgBody(def.id);
   else if (def.category === 'armor') body = armorSvgBody(def);
   else if (def.category === 'helmet') body = helmetSvgBody(def);
+  else if (def.category === 'boots') body = bootsSvgBody(def);
+  else if (def.category === 'gloves') body = glovesSvgBody(def);
   else if (def.category === 'backpack') body = backpackSvgBody(def.id);
   else if (def.category === 'ammo') body = ammoSvgBody(def);
   else if (def.category === 'med') body = medSvgBody(def.id);

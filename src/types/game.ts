@@ -7,6 +7,8 @@ export type ItemCategory =
   | 'attachment'
   | 'armor'
   | 'helmet'
+  | 'boots'
+  | 'gloves'
   | 'backpack'
   | 'artifact'
   | 'ammo'
@@ -78,6 +80,29 @@ export interface ArmorStats {
   accentColor: string;
 }
 
+export interface BootsStats {
+  speedBonus: number; // +0.05..+0.16 movement speed
+  staminaDrainMult: number; // <1 slower sprint stamina drain
+  terrainPenaltyResist: number; // 0..0.75 reduces mud/rubble/wire slow!
+  hazardDmgResist: number; // 0..0.60 reduces barbed wire & toxic sludge dmg!
+  noiseMult: number; // <1 quieter footsteps
+  bonusWeightKg: number; // extra carry weight limit
+  poisonProtection?: number;
+  bootColor: string;
+  accentColor: string;
+}
+
+export interface GlovesStats {
+  reloadSpeedBonus: number; // 0..0.30 faster reload!
+  searchSpeedBonus: number; // 0..0.45 faster loot inspect/search!
+  medSpeedBonus: number; // 0..0.30 faster medkit/heal use!
+  spreadMult: number; // <1 tighter weapon accuracy
+  wearMult?: number; // <1 slower weapon durability wear
+  bleedProtection?: number;
+  gloveColor: string;
+  accentColor: string;
+}
+
 export interface BackpackStats {
   slots: number;
   maxWeightKg: number;
@@ -144,6 +169,8 @@ export interface ItemDef {
   attachment?: AttachmentStats;
   armor?: ArmorStats;
   helmet?: HelmetStats;
+  boots?: BootsStats;
+  gloves?: GlovesStats;
   backpack?: BackpackStats;
   artifact?: ArtifactStats;
   med?: MedStats;
@@ -197,6 +224,8 @@ export interface PlayerLoadout {
   tertiary?: ItemStack | null; // 3rd backup sling weapon slot!
   armor: ItemStack | null;
   helmet?: ItemStack | null;
+  boots?: ItemStack | null;
+  gloves?: ItemStack | null;
   backpack: ItemStack | null;
   artifact1: ItemStack | null;
   artifact2: ItemStack | null;
