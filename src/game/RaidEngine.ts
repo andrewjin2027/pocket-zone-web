@@ -951,6 +951,181 @@ export class RaidEngine {
   }
 
   /**
+   * AutoPilot smart loot triage considering exact 2D grid footprints (w × h):
+   * 1. Packs Safe Box & Backpack and prioritizes highest value-per-cell items first.
+   * 2. If the backpack is full, safely swaps out lower-value / bulky unused items
+   *    (placing them back into the container so nothing vanishes!) to secure high-value finds.
+   * Never drops keycards, artifacts, mythic/legendary loot, blueprints, active-gun ammo, or essential meds.
+   */
+  public smartLootAndTriageOpenContainer(): number {
+    if (!this.openContainer) return 0;
+    const bpD = getBackpackGridDims(this.save);
+    const activeCalibers = new Set<string>();
+    for (const eq of [this.save.loadout.primary, this.save.loadout.secondary]) {
+      const cal = eq ? ITEMS[eq.itemId]?.weapon?.caliber : undefined;
+      if (cal) activeCalibers.add(cal);
+    }
+
+    const totalCarriedMeds = () =>
+      [...this.save.pocketSlots, ...this.save.backpackItems]
+        .filter((st) => ITEMS[st.itemId]?.category === 'med')
+        .reduce((sum, st) => sum + st.count, 0);
+
+    const scoreLootValuePerCell = (st: ItemStack, isInBag: boolean): number => {
+      const def = ITEMS[st.itemId];
+      if (!def) return -1;
+      const sz = getItemGridSize(st.itemId, false);
+      const cells = Math.max(1, sz.w * sz.h);
+      const unitVal = getStackValueRubles(st) / cells;
+
+      if (def.category === 'keycard') return 1_000_000 + unitVal;
+      if (def.rarity === 'mythic') return 500_000 + unitVal;
+      if (def.category === 'artifact') return 300_000 + unitVal;
+      if (def.rarity === 'legendary') return 160_000 + unitVal;
+      if (def.id === 'blueprint_frag') return 130_000 + unitVal;
+      if (def.id === 'precision_alloy') return 45_000 + unitVal;
+      if (def.rarity === 'epic') return 40_000 + unitVal;
+      if (def.category === 'ammo' && def.caliber && activeCalibers.has(def.caliber)) {
+        // Protect ammo matching equipped weapons!
+        return 22_000 + unitVal;
+      }
+      if (def.category === 'med') {
+        // Protect essential meds when running low; excess cheap meds can be traded for high-value loot
+        if (isInBag && totalCarriedMeds() <= 2) return 28_000 + unitVal;
+        return (def.rarity === 'rare' ? 14_000 : 3_200) + unitVal;
+      }
+      if (def.id === 'gun_parts') return 9_500 + unitVal;
+      if (def.category === 'attachment') return (def.rarity === 'rare' ? 16_000 : 7_500) + unitVal;
+      if (def.category === 'valuable') return (def.rarity === 'rare' ? 9_000 : 2_000) + unitVal;
+      if (def.category === 'weapon') return unitVal; // Bulky guns evaluated strictly by ₽/cell!
+      if (def.category === 'ammo') return unitVal * 0.75; // Unused caliber ammo is easy swap fodder
+      return unitVal;
+    };
+
+    const isProtectedItem = (st: ItemStack): boolean => {
+      const def = ITEMS[st.itemId];
+      if (!def) return true;
+      if (
+        def.category === 'keycard' ||
+        def.category === 'artifact' ||
+        def.rarity === 'mythic' ||
+        def.rarity === 'legendary' ||
+        def.id === 'blueprint_frag'
+      ) {
+        return true;
+      }
+      if (def.category === 'ammo' && def.caliber && activeCalibers.has(def.caliber)) return true;
+      if (def.category === 'med' && totalCarriedMeds() <= 2) return true;
+      return false;
+    };
+
+    // 1. Pre-sort open container so highest value-per-cell items are grabbed first when space is tight
+    this.openContainer.items.sort((a, b) => scoreLootValuePerCell(b, false) - scoreLootValuePerCell(a, false));
+
+    // Grab everything that fits naturally (auto-equips empty armor/backpack/artifact slots too)
+    this.lootAllInspectedFromOpenContainer();
+    this.optimizeSafeBoxAndBackpack(false);
+
+    if (!this.openContainer || this.openContainer.items.length === 0) return 0;
+
+    // 2. Value-per-cell Swap / Drop Triage for remaining revealed items that didn't fit!
+    let swappedCount = 0;
+    const remaining = [...this.openContainer.items]
+      .filter((st) => st.inspected)
+      .sort((a, b) => scoreLootValuePerCell(b, false) - scoreLootValuePerCell(a, false));
+
+    for (const cand of remaining) {
+      if (!this.openContainer) break;
+      const candIdx = this.openContainer.items.findIndex((x) => x.uid === cand.uid);
+      if (candIdx === -1) continue;
+      const candDef = ITEMS[cand.itemId];
+      if (!candDef) continue;
+
+      const candClone: ItemStack = { ...cand, gridX: undefined, gridY: undefined, rotated: false };
+      if (tryStoreInSpatialGrid(this.save.backpackItems, bpD.cols, bpD.rows, candClone)) {
+        this.openContainer.items.splice(candIdx, 1);
+        this.optimizeSafeBoxAndBackpack(false);
+        continue;
+      }
+
+      const candScore = scoreLootValuePerCell(cand, false);
+      const candVal = getStackValueRubles(cand);
+      const isMustHave =
+        candDef.category === 'keycard' ||
+        candDef.category === 'artifact' ||
+        candDef.rarity === 'mythic' ||
+        candDef.rarity === 'legendary' ||
+        candDef.id === 'blueprint_frag';
+
+      // Build droppable backpack candidates sorted from LOWEST value-per-cell first
+      const droppables = this.save.backpackItems
+        .filter((st) => !isProtectedItem(st))
+        .map((st) => ({
+          st,
+          score: scoreLootValuePerCell(st, true),
+          val: getStackValueRubles(st),
+          cells: Math.max(1, getItemGridSize(st.itemId, false).w * getItemGridSize(st.itemId, false).h)
+        }))
+        .filter((d) => isMustHave || d.score * 1.15 < candScore)
+        .sort((a, b) => a.score - b.score);
+
+      if (droppables.length === 0) continue;
+
+      // Simulate dropping the lowest-value items until cand ACTUALLY fits the 2D grid after packing!
+      const dropUids = new Set<string>();
+      const dropNames: string[] = [];
+      let droppedVal = 0;
+      let canFit = false;
+
+      for (const d of droppables) {
+        dropUids.add(d.st.uid);
+        dropNames.push(ITEMS[d.st.itemId]?.cnName ?? d.st.itemId);
+        droppedVal += d.val;
+
+        const simBag = this.save.backpackItems
+          .filter((x) => !dropUids.has(x.uid))
+          .map((x) => ({ ...x }));
+        autoPackSpatialGrid(simBag, bpD.cols, bpD.rows);
+        const simCand: ItemStack = { ...cand, gridX: undefined, gridY: undefined, rotated: false };
+        if (tryStoreInSpatialGrid(simBag, bpD.cols, bpD.rows, simCand)) {
+          canFit = true;
+          break;
+        }
+        // Avoid gutting half the backpack for a mediocre item
+        if (dropUids.size >= 4 && !isMustHave) break;
+      }
+
+      if (!canFit) continue;
+      if (!isMustHave && candVal <= droppedVal) continue;
+
+      // Commit the real swap: return dropped low-value items into the open container (never deleted!)
+      for (let i = this.save.backpackItems.length - 1; i >= 0; i--) {
+        if (dropUids.has(this.save.backpackItems[i].uid)) {
+          const [removed] = this.save.backpackItems.splice(i, 1);
+          this.openContainer.items.push({ ...removed, inspected: true, gridX: undefined, gridY: undefined, rotated: false });
+        }
+      }
+      autoPackSpatialGrid(this.save.backpackItems, bpD.cols, bpD.rows);
+      const placed: ItemStack = { ...cand, gridX: undefined, gridY: undefined, rotated: false };
+      if (tryStoreInSpatialGrid(this.save.backpackItems, bpD.cols, bpD.rows, placed)) {
+        const rmIdx = this.openContainer.items.findIndex((x) => x.uid === cand.uid);
+        if (rmIdx !== -1) this.openContainer.items.splice(rmIdx, 1);
+        swappedCount++;
+        this.sound.playPickup(false);
+        this.pushToast(
+          `♻️ 腾格换装：丢弃【${dropNames.slice(0, 2).join('、')}${dropNames.length > 2 ? '等' : ''}】→ 拿下【${candDef.cnName}】！`
+        );
+        this.optimizeSafeBoxAndBackpack(false);
+      }
+    }
+
+    if (this.openContainer && this.openContainer.items.length === 0) {
+      this.openContainer = null;
+    }
+    return swappedCount;
+  }
+
+  /**
    * Smartly packs both Safe Box & Backpack grids (merging duplicate stacks & closing holes),
    * then fills empty Safe Box cells with highest value-per-cell non-ammo items and swaps out
    * cheaper items whenever a higher-value find is sitting in the backpack!
@@ -1926,7 +2101,9 @@ export class RaidEngine {
             return Boolean(tier && this.findCarriedKeycard(tier));
           },
           lootSafeItem: (uid) => this.lootContainerItem(uid, true),
-          lootAllContainer: () => this.lootAllInspectedFromOpenContainer(),
+          lootAllContainer: () => {
+            this.smartLootAndTriageOpenContainer();
+          },
           autoPackBackpack: () => {
             this.optimizeSafeBoxAndBackpack(true);
           },

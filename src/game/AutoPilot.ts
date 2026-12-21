@@ -315,7 +315,7 @@ export class RaidAutoPilot {
           this.statusText = `👀 查看物资：${cont.nameCn} (${remain.toFixed(1)}s后拿取)`;
           if (this.lootReviewTimer >= 1.25) {
             this.lootReviewTimer = 0;
-            this.statusText = `⚡ 整理&全拿：${cont.nameCn}`;
+            this.statusText = `♻️ 价值取舍&整理：${cont.nameCn}`;
             ctx.lootAllContainer();
             ctx.autoPackBackpack();
             if (!ctx.openContainer || ctx.openContainer.items.length === 0) {
