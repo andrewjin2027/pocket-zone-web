@@ -3330,7 +3330,7 @@ export class GameUI {
           <div class="hud-box roguelike-hud-box">
             <div id="r-event-banner" style="font-size:11px; font-weight:800; color:#e6b44c;">随机禁区事件加载中...</div>
             <div class="bar-row" style="margin-top:4px; margin-bottom:2px;">
-              <span id="r-perk-lbl" class="hud-box-label" style="font-size:10px; color:#c8b2eb; white-space:nowrap;">${pxIcon('dna', 11)} 突变 0/4</span>
+              <span id="r-perk-lbl" class="hud-box-label" style="font-size:10px; color:#c8b2eb; white-space:nowrap;">${pxIcon('dna', 11)} 突变 Lv.0</span>
               <div class="bar-track" style="height:6px;"><div class="bar-fill" id="r-perk-fill" style="width:0%; background:linear-gradient(90deg, #8e6fd1, #67c4d1);"></div></div>
             </div>
             <div id="r-perk-strip" class="perk-badge-strip"></div>
@@ -3663,15 +3663,17 @@ export class GameUI {
       }
     }
     if (d.perkBarFill && d.perkBarLabel) {
-      const maxed = h.perksPickedCount >= 4;
-      const ratio = maxed ? 1 : Math.min(1, h.perkCharge / Math.max(1, h.perkChargeMax));
+      const ratio = Math.min(1, h.perkCharge / Math.max(1, h.perkChargeMax));
       d.perkBarFill.style.width = `${ratio * 100}%`;
-      const pSig = `${maxed ? 1 : 0}:${h.perksPickedCount}:${Math.floor(ratio * 100)}`;
+      const atCap = h.effectiveLootMult >= h.lootMultCap - 0.01;
+      const pSig = `${h.perksPickedCount}:${h.threatLevel}:${Math.floor(ratio * 100)}:${atCap ? 1 : 0}`;
       if (d.perkBarLabel.dataset.sig !== pSig) {
         d.perkBarLabel.dataset.sig = pSig;
-        d.perkBarLabel.innerHTML = maxed
-          ? `${pxIcon('dna', 11)} 突变已满 (${h.perksPickedCount}/4)`
-          : `${pxIcon('dna', 11)} 突变 ${h.perksPickedCount}/4 (${Math.floor(ratio * 100)}%)`;
+        d.perkBarLabel.innerHTML =
+          h.threatLevel > 0
+            ? `${pxIcon('dna', 11)} 突变 Lv.${h.perksPickedCount} (威胁+${h.threatLevel} · ${Math.floor(ratio * 100)}%)`
+            : `${pxIcon('dna', 11)} 突变 Lv.${h.perksPickedCount} (${Math.floor(ratio * 100)}%)`;
+        d.perkBarLabel.title = `无限叠加！当前敌人 HP×${h.enemyHpMult} / 伤×${h.enemyDmgMult} ｜ 掉率×${h.effectiveLootMult}${atCap ? ' (已达本图上限，更高奖励请探索高阶禁区)' : ` / 上限×${h.lootMultCap}`}`;
       }
     }
     if (d.perkStrip) {
@@ -4049,11 +4051,18 @@ export class GameUI {
               🗺️ ${h.zoneNameCn} · ${h.mapArchetype} ${ev ? `｜ ${ev.icon} ${ev.cnName}` : ''}
             </div>
             <h2 style="margin:6px 0 4px; font-size:21px; color:#f2f7f3;">
-              ${isOpening ? '☢️ 禁区肉鸽开局 · 选择首项战术突变' : `🧬 突变充能就绪 (${h.perksPickedCount + 1}/4) · 战术三选一`}
+              ${isOpening ? '☢️ 禁区肉鸽开局 · 选择首项战术突变' : `🧬 突变 Lv.${h.perksPickedCount + 1} (∞无限叠加) · 战术三选一`}
             </h2>
             <div style="font-size:12px; color:#b2c4b6;">
               ${ev ? `${ev.description}（战斗已安全暂停，点击卡片或按键盘 1 / 2 / 3 选择）` : '战斗已安全暂停，请选择一项本局生效的肉鸽强化！'}
             </div>
+            ${
+              !isOpening
+                ? `<div style="font-size:11px; color:#ffd27a; margin-top:5px;">
+                    ⚠️ 选择后威胁升至 +${h.threatLevel + 1}：敌人更强且增援增多 ｜ 掉率同步提升（当前 ×${h.effectiveLootMult} / 本图上限 ×${h.lootMultCap}）
+                  </div>`
+                : ''
+            }
           </div>
 
           <div class="perk-cards-grid">
@@ -4072,7 +4081,7 @@ export class GameUI {
                     <div style="font-size:12px; font-weight:800; color:#ffd97a;">${p.summary}</div>
                     <div class="perk-card-desc">${p.detail}</div>
                     <div class="perk-card-foot">
-                      ${curStacks > 0 ? `⬆️ 叠加强化 Lv.${curStacks} → Lv.${curStacks + 1}` : `✨ 全新天赋 (上限 ${p.maxStacks} 层)`}
+                      ${curStacks > 0 ? `⬆️ 叠加强化 Lv.${curStacks} → Lv.${curStacks + 1}${curStacks >= p.maxStacks ? ' (突破上限∞)' : ''}` : `✨ 全新天赋 (可无限叠加∞)`}
                     </div>
                   </button>
                 `;

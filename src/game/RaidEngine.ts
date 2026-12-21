@@ -246,6 +246,11 @@ export interface RaidHudState {
   perkCharge: number;
   perkChargeMax: number;
   perksPickedCount: number;
+  threatLevel: number;
+  enemyHpMult: number;
+  enemyDmgMult: number;
+  effectiveLootMult: number;
+  lootMultCap: number;
   pendingPerkChoices: RoguelikePerkDef[];
   shieldHp: number;
   shieldMax: number;
@@ -431,9 +436,8 @@ export class RaidEngine {
   private activeEvent: RaidEventModifier | null = null;
   private perkStacks: Record<string, number> = {};
   private perkCharge = 0;
-  private perkChargeMax = 150;
+  private perkChargeMax = 120;
   private perksPickedCount = 0;
-  private readonly MAX_RAID_PERKS = 4;
   private pendingPerkChoices: RoguelikePerkDef[] = [];
   private shieldHp = 0;
   private shieldRegenTimer = 0;
@@ -522,7 +526,7 @@ export class RaidEngine {
     // Reset Roguelike run state & roll opening 3-choose-1 perk!
     this.perkStacks = {};
     this.perkCharge = 0;
-    this.perkChargeMax = 150;
+    this.perkChargeMax = 120;
     this.perksPickedCount = 0;
     this.shieldHp = 0;
     this.shieldRegenTimer = 0;
@@ -1464,7 +1468,7 @@ export class RaidEngine {
         tryStoreInSpatialGrid(this.save.backpackItems, bpD.cols, bpD.rows, nadeStack);
       }
     } else if (perkId === 'perk_golden_eye' && this.map && this.zone) {
-      const bonusMult = this.zone.lootMultiplier * (this.activeEvent?.lootMultBonus ?? 1);
+      const bonusMult = this.getEffectiveLootMult();
       for (const c of this.map.containers) {
         if (!c.openedOnce && c.kind === 'iron_safe') {
           const extra = rollContainerLoot(c.kind, bonusMult, this.zone.id);
@@ -1473,7 +1477,103 @@ export class RaidEngine {
       }
     }
 
-    this.pushToast(`⚡ 激活肉鸽天赋：【${picked.icon} ${picked.cnName}】(${picked.summary})`);
+    // Infinite Mutation Escalation (starting from Lv.2 / threat >= 1):
+    // Each extra mutation strengthens enemies, adds a dark-edge surge, and boosts zone-capped loot!
+    const threat = this.getMutationThreatLevel();
+    if (threat >= 1 && this.map && this.zone) {
+      this.applyMutationEscalation(threat);
+      const mult = this.getEffectiveLootMult();
+      const cap = this.getZoneLootMultCap();
+      const atCap = mult >= cap - 0.01;
+      const eMult = this.getMutationEnemyMultipliers();
+      this.pushToast(
+        `⚡ 突变 Lv.${this.perksPickedCount}【${picked.icon} ${picked.cnName}】｜ 威胁+${threat} (敌HP×${eMult.hp.toFixed(2)}/伤×${eMult.dmg.toFixed(2)}) · 掉率×${mult.toFixed(2)}${atCap ? '(已达本图上限)' : ''}`
+      );
+    } else {
+      this.pushToast(`⚡ 激活肉鸽天赋：【${picked.icon} ${picked.cnName}】(${picked.summary})`);
+    }
+  }
+
+  private getMutationThreatLevel(): number {
+    return Math.max(0, this.perksPickedCount - 1);
+  }
+
+  private getMutationEnemyMultipliers(): { hp: number; dmg: number; spd: number } {
+    const t = this.getMutationThreatLevel();
+    return {
+      hp: 1 + t * 0.1,
+      dmg: Math.min(2.2, 1 + t * 0.05),
+      spd: Math.min(1.35, 1 + t * 0.02)
+    };
+  }
+
+  private getZoneLootMultCap(): number {
+    const base = this.zone?.lootMultiplier ?? 1;
+    switch (this.zone?.id) {
+      case 'cordon':
+        return 1.3;
+      case 'swamp':
+        return 1.65;
+      case 'depot':
+        return 2.3;
+      case 'pripyat':
+        return 3.1;
+      case 'lab_x4':
+        return 3.85;
+      case 'cnpp':
+        return 4.8;
+      default:
+        return +(base * 1.5).toFixed(2);
+    }
+  }
+
+  private getEffectiveLootMult(): number {
+    if (!this.zone) return 1;
+    const t = this.getMutationThreatLevel();
+    const step =
+      this.zone.id === 'cordon'
+        ? 0.1
+        : this.zone.id === 'swamp'
+          ? 0.12
+          : this.zone.id === 'depot'
+            ? 0.14
+            : this.zone.id === 'pripyat'
+              ? 0.16
+              : this.zone.id === 'lab_x4'
+                ? 0.18
+                : 0.2;
+    const raw = (this.zone.lootMultiplier + t * step) * (this.activeEvent?.lootMultBonus ?? 1);
+    const cap = this.getZoneLootMultCap() * (this.activeEvent?.lootMultBonus ?? 1);
+    return +Math.min(cap, raw).toFixed(2);
+  }
+
+  private applyMutationEscalation(threat: number): void {
+    if (!this.map || !this.zone) return;
+
+    // 1. Gently strengthen unalerted distant living enemies so old sectors scale up smoothly
+    for (const e of this.enemies) {
+      const isBoss = e.kind === 'boss_butcher' || e.kind === 'boss_warlord';
+      if (isBoss) continue;
+      if (Math.hypot(e.x - this.px, e.y - this.py) > 360) {
+        const hpBoost = Math.round(e.maxHp * 0.06);
+        e.maxHp += hpBoost;
+        e.hp = Math.min(e.maxHp, e.hp + hpBoost);
+        e.damage = Math.max(e.damage + 1, Math.round(e.damage * 1.03));
+      }
+    }
+
+    // 2. Spawn an immediate dark-edge reinforcement surge outside player LOS
+    const surgeCount = Math.min(4, 2 + Math.floor(threat / 3));
+    this.spawnDarkEdgePack(surgeCount, threat);
+
+    // 3. Upgrade up to 2 unopened containers with an extra zone-gated loot roll!
+    const effMult = this.getEffectiveLootMult();
+    const unopened = this.map.containers.filter((c) => !c.openedOnce && c.items.length < 7);
+    for (let k = 0; k < Math.min(2, unopened.length); k++) {
+      const target = unopened[Math.floor(Math.random() * unopened.length)];
+      const bonus = rollContainerLoot(target.kind, effMult, this.zone.id);
+      if (bonus.length > 0) target.items.push(bonus[0]);
+    }
   }
 
   private perkCount(id: string): number {
@@ -1485,12 +1585,11 @@ export class RaidEngine {
   }
 
   private addPerkCharge(amount: number): void {
-    if (this.perksPickedCount >= this.MAX_RAID_PERKS) return;
     if (this.pendingPerkChoices.length > 0) return;
     this.perkCharge += amount;
     if (this.perkCharge >= this.perkChargeMax) {
       this.perkCharge = 0;
-      this.perkChargeMax += 80;
+      this.perkChargeMax = Math.min(420, this.perkChargeMax + 45);
       const excludePerks = this.zone && this.zone.safeCount <= 0 ? ['perk_golden_eye'] : [];
       this.pendingPerkChoices = rollRoguelikePerkChoices(this.perkStacks, 3, excludePerks);
       if (this.pendingPerkChoices.length > 0) {
@@ -1498,7 +1597,7 @@ export class RaidEngine {
         this.bagOpen = false;
         this.bigMapOpen = false;
         this.sound.playQuestComplete();
-        this.pushToast('☢️ 肉鸽突变充能已满！请选择 1 项局内战术强化！');
+        this.pushToast(`☢️ 突变 Lv.${this.perksPickedCount + 1} 充能已满！（威胁将上升，奖励同步提升至本图上限）`);
       }
     }
   }
@@ -1512,8 +1611,10 @@ export class RaidEngine {
   ): ActiveEnemy {
     const isCnpp = this.zone?.id === 'cnpp';
     const isLab = this.zone?.id === 'lab_x4';
-    const spdMult = this.activeEvent?.id === 'ev_blood_moon' ? 1.1 : 1.0;
-    const dmgMult = this.activeEvent?.id === 'ev_blood_moon' ? 1.15 : 1.0;
+    const mMult = this.getMutationEnemyMultipliers();
+    const spdMult = (this.activeEvent?.id === 'ev_blood_moon' ? 1.1 : 1.0) * mMult.spd;
+    const dmgMult = (this.activeEvent?.id === 'ev_blood_moon' ? 1.15 : 1.0) * mMult.dmg;
+    const hpMult = mMult.hp;
 
     const statsTable: Record<
       EnemyKind,
@@ -1535,8 +1636,8 @@ export class RaidEngine {
       vx: 0,
       vy: 0,
       angle: Math.random() * Math.PI * 2,
-      hp: st.hp,
-      maxHp: st.hp,
+      hp: Math.round(st.hp * hpMult),
+      maxHp: Math.round(st.hp * hpMult),
       speed: Math.round(st.speed * spdMult),
       damage: Math.round(st.dmg * dmgMult),
       attackRange: st.range,
@@ -4492,7 +4593,7 @@ export class RaidEngine {
             : this.zone.id === 'depot'
               ? ['mp153', 'pp19_bizon', 'sks_carbine', 'aks74u', 'mosin_nagant']
               : ['aks74u', 'ak74m', 'akm_762', 'saiga12k', 'mosin_nagant', 'sr2m_veresk'];
-      const items: ItemStack[] = [...rollContainerLoot('corpse_bag', this.zone.lootMultiplier, this.zone.id)];
+      const items: ItemStack[] = [...rollContainerLoot('corpse_bag', this.getEffectiveLootMult(), this.zone.id)];
       if (droppedKeycardId) {
         items.unshift(createItemStack(droppedKeycardId, 1, false));
       }
@@ -4502,7 +4603,8 @@ export class RaidEngine {
         items.unshift(createLootWeaponWithRandomMods(pickedGun, modChance, false, 24, 54));
       } else if (Math.random() < 0.55) {
         items.push(createItemStack('gun_parts', Math.random() < 0.35 ? 2 : 1, false));
-        if (Math.random() < (this.zone.id === 'cordon' ? 0.06 : 0.14)) {
+        // Only mid/deep zones drop blueprint fragments from bandits (low-tier maps stay gated!)
+        if (this.zone.id !== 'cordon' && this.zone.id !== 'swamp' && Math.random() < 0.15) {
           items.push(createItemStack('blueprint_frag', 1, false));
         }
       }
@@ -4516,7 +4618,7 @@ export class RaidEngine {
         openedOnce: false
       });
     } else if (droppedKeycardId || (e.kind === 'armored_zombie' && Math.random() < 0.55) || Math.random() < 0.18) {
-      const zItems = rollContainerLoot('corpse_bag', this.zone.lootMultiplier * 0.85, this.zone.id);
+      const zItems = rollContainerLoot('corpse_bag', this.getEffectiveLootMult() * 0.85, this.zone.id);
       if (droppedKeycardId) {
         zItems.unshift(createItemStack(droppedKeycardId, 1, false));
       }
@@ -5119,18 +5221,43 @@ export class RaidEngine {
     const night = this.getNightFactor();
     const isNight = night >= 0.48;
     const isBloodMoon = this.activeEvent?.id === 'ev_blood_moon';
-    // All-day low-frequency dark-edge replenishment; exact 2× rate at night!
-    const rateMult = (isNight ? 2.0 : night >= 0.25 ? 1.35 : 1.0) * (isBloodMoon ? 1.25 : 1.0);
+    const threat = this.getMutationThreatLevel();
+    // All-day low-frequency dark-edge replenishment; exact 2× rate at night + mutation acceleration!
+    const threatRate = Math.min(2.8, 1 + threat * 0.14);
+    const rateMult = (isNight ? 2.0 : night >= 0.25 ? 1.35 : 1.0) * (isBloodMoon ? 1.25 : 1.0) * threatRate;
     this.darkSpawnTimer -= dt * rateMult;
     if (this.darkSpawnTimer > 0) return;
 
     const isCordon = this.zone.id === 'cordon';
     this.darkSpawnTimer = (isCordon ? 48 : 38) + Math.random() * (isCordon ? 16 : 14);
 
-    const maxAlive = this.initialEnemyCount + 18;
+    const maxAlive = this.initialEnemyCount + 18 + Math.min(24, threat * 4);
     if (this.enemies.length >= maxAlive) return;
 
-    // Pick a dark-edge walkable anchor 420..680px from player, outside forward LOS/vision cone.
+    const basePack = isNight
+      ? isCordon
+        ? 1 + (Math.random() < 0.7 ? 1 : 0)
+        : 2 + (Math.random() < 0.55 ? 1 : 0)
+      : isCordon
+        ? 1
+        : Math.random() < 0.4
+          ? 2
+          : 1;
+    const packSize = Math.min(4, maxAlive - this.enemies.length, basePack + Math.floor(threat / 4) + (isBloodMoon && Math.random() < 0.5 ? 1 : 0));
+
+    const spawned = this.spawnDarkEdgePack(packSize, threat);
+    if (spawned === 0) {
+      // Retry sooner if no valid dark-edge spot was found (e.g. tight indoor corridor)
+      this.darkSpawnTimer = 8.0;
+    } else if (isNight) {
+      this.sound.playZombieGroan(0.38);
+    }
+  }
+
+  private spawnDarkEdgePack(packSize: number, threat: number): number {
+    if (!this.map || !this.zone) return 0;
+    const isCordon = this.zone.id === 'cordon';
+    const isNight = this.getNightFactor() >= 0.48;
     const mapW = this.map.width * TILE_SIZE;
     const mapH = this.map.height * TILE_SIZE;
     const margin = TILE_SIZE * 2.5;
@@ -5156,7 +5283,6 @@ export class RaidEngine {
       if (this.map.anomalies.some((a) => Math.hypot(cx - a.x, cy - a.y) < a.radius + 32)) continue;
       if (this.map.extractions.some((ex) => Math.hypot(cx - ex.x, cy - ex.y) < 195)) continue;
 
-      // Ensure it spawns strictly outside the player's forward sightline (or occluded by cover).
       const angDiff = Math.abs(this.normalizeAngle(ang - this.aimAngle));
       const inForwardCone = angDiff <= 0.92;
       if (inForwardCone && this.hasLineOfSight(this.px, this.py, cx, cy)) continue;
@@ -5166,14 +5292,7 @@ export class RaidEngine {
       break;
     }
 
-    if (anchorX < 0) {
-      // Retry sooner if no valid dark-edge spot was found (e.g. tight indoor corridor)
-      this.darkSpawnTimer = 8.0;
-      return;
-    }
-
-    const basePack = isNight ? (isCordon ? 1 + (Math.random() < 0.7 ? 1 : 0) : 2 + (Math.random() < 0.55 ? 1 : 0)) : isCordon ? 1 : Math.random() < 0.4 ? 2 : 1;
-    const packSize = Math.min(3, maxAlive - this.enemies.length, basePack + (isBloodMoon && Math.random() < 0.5 ? 1 : 0));
+    if (anchorX < 0) return 0;
 
     let spawned = 0;
     for (let i = 0; i < packSize; i++) {
@@ -5188,9 +5307,11 @@ export class RaidEngine {
 
       const roll = Math.random();
       let kind: EnemyKind = 'zombie';
-      if (isNight && !isCordon && roll < 0.22) {
+      if (threat >= 3 && !isCordon && roll < Math.min(0.26, 0.08 + threat * 0.03)) {
+        kind = 'bandit';
+      } else if ((isNight || threat >= 2) && !isCordon && roll < Math.min(0.45, 0.2 + threat * 0.04)) {
         kind = 'armored_zombie';
-      } else if (roll < (isNight ? 0.58 : 0.42)) {
+      } else if (roll < (isNight ? 0.62 : 0.44)) {
         kind = 'fast_hound';
       }
 
@@ -5199,10 +5320,7 @@ export class RaidEngine {
       this.enemies.push(fresh);
       spawned++;
     }
-
-    if (spawned > 0 && isNight) {
-      this.sound.playZombieGroan(0.38);
-    }
+    return spawned;
   }
 
   private updateParticles(dt: number): void {
@@ -5366,6 +5484,11 @@ export class RaidEngine {
       perkCharge: this.perkCharge,
       perkChargeMax: this.perkChargeMax,
       perksPickedCount: this.perksPickedCount,
+      threatLevel: this.getMutationThreatLevel(),
+      enemyHpMult: +this.getMutationEnemyMultipliers().hp.toFixed(2),
+      enemyDmgMult: +this.getMutationEnemyMultipliers().dmg.toFixed(2),
+      effectiveLootMult: this.getEffectiveLootMult(),
+      lootMultCap: +(this.getZoneLootMultCap() * (this.activeEvent?.lootMultBonus ?? 1)).toFixed(2),
       pendingPerkChoices: this.pendingPerkChoices,
       shieldHp: Math.ceil(this.shieldHp),
       shieldMax: this.getShieldMax(),

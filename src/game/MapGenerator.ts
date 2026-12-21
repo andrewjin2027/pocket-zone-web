@@ -198,23 +198,31 @@ export function rollContainerLoot(kind: ContainerKind, mult: number, zoneId: Zon
         { item: 'army_medkit', weight: 18 },
         { item: 'mod_optic_kobra', weight: 10 },
         { item: 'mod_comp_dtk', weight: 10 },
-        { item: 'mod_optic_1p87', weight: 6 * Math.sqrt(mult) },
-        { item: 'mod_supp_pbs', weight: 5 * Math.sqrt(mult) },
-        { item: 'mod_optic_pso1', weight: 3.6 * mult },
-        { item: 'mod_supp_alpha', weight: 2.0 * mult },
-        { item: 'mod_mag_drum', weight: 2.0 * mult },
-        // Rare Mythic Red ("绝密大红") Jackpots
+        { item: 'mod_optic_1p87', weight: midZone ? 6 * Math.sqrt(mult) : 2.5 },
+        { item: 'mod_supp_pbs', weight: midZone ? 5 * Math.sqrt(mult) : 2.0 },
+        ...(midZone
+          ? [
+              { item: 'mod_optic_pso1', weight: 3.6 * mult },
+              { item: 'mod_supp_alpha', weight: 2.0 * mult },
+              { item: 'mod_mag_drum', weight: 2.0 * mult },
+              { item: 'precision_alloy', weight: 3.4 * Math.sqrt(mult) },
+              { item: 'blueprint_frag', weight: deepZone ? 3.2 * Math.sqrt(mult) : 1.5 },
+              { item: 'ammo_545_bs', weight: 2.6 * Math.sqrt(mult) },
+              { item: 'ammo_762x39_bp', weight: 2.4 * Math.sqrt(mult) }
+            ]
+          : []),
+        // Rare Mythic Red ("绝密大红") Jackpots — scaled heavily by zone tier
         { item: 'gold_watch', weight: 2.8 * mult },
-        { item: 'gpu_card', weight: 2.2 * mult },
-        { item: 'ledx_scanner', weight: 1.5 * mult },
-        { item: 'nuclear_blackbox', weight: 0.85 * mult },
-        { item: 'mod_optic_thermal', weight: 0.65 * mult },
-        { item: 'precision_alloy', weight: 3.4 * Math.sqrt(mult) },
-        { item: 'blueprint_frag', weight: 2.8 * Math.sqrt(mult) },
-        { item: 'ammo_762x54_bt', weight: deepZone ? 2.4 * mult : 0.9 },
-        { item: 'ammo_9x39_bp', weight: deepZone ? 2.2 * mult : 0.7 },
-        { item: 'ammo_545_bs', weight: midZone ? 2.4 * Math.sqrt(mult) : 0.9 },
-        { item: 'ammo_762x39_bp', weight: midZone ? 2.2 * Math.sqrt(mult) : 0.8 }
+        { item: 'gpu_card', weight: deepZone ? 2.4 * mult : 1.1 * mult },
+        { item: 'ledx_scanner', weight: deepZone ? 1.8 * mult : 0.7 * mult },
+        ...(deepZone
+          ? [
+              { item: 'nuclear_blackbox', weight: 0.95 * mult },
+              { item: 'mod_optic_thermal', weight: 0.75 * mult },
+              { item: 'ammo_762x54_bt', weight: 2.6 * mult },
+              { item: 'ammo_9x39_bp', weight: 2.4 * mult }
+            ]
+          : [])
       ];
       // Zone-gated rare safe weapons (only in mid/deep zones!)
       if (midZone) {
@@ -258,37 +266,60 @@ export function rollContainerLoot(kind: ContainerKind, mult: number, zoneId: Zon
         { item: 'ammo_12g', weight: 26 },
         { item: 'ammo_545', weight: 28 },
         { item: 'ammo_762x39', weight: 24 },
-        { item: 'ammo_762x54', weight: 10 * Math.sqrt(mult) },
-        { item: 'ammo_9x39', weight: deepZone ? 8 * mult : 3 },
-        { item: 'ammo_9x18_ap', weight: midZone ? 6 * Math.sqrt(mult) : 2.5 },
-        { item: 'ammo_12g_ap20', weight: midZone ? 5.5 * Math.sqrt(mult) : 2 },
-        { item: 'ammo_545_bs', weight: midZone ? 4.8 * Math.sqrt(mult) : 1.5 },
-        { item: 'ammo_762x39_bp', weight: midZone ? 4.2 * Math.sqrt(mult) : 1.2 },
-        { item: 'ammo_762x54_bt', weight: deepZone ? 3.2 * mult : 0.6 },
-        { item: 'ammo_9x39_bp', weight: deepZone ? 2.8 * mult : 0.4 },
+        { item: 'ammo_762x54', weight: midZone ? 10 * Math.sqrt(mult) : zoneId === 'swamp' ? 3 : 0 },
+        { item: 'ammo_9x39', weight: deepZone ? 8 * mult : 0 },
+        // Strict zone-gated AP ammo & crafting materials: low-tier zones cannot farm endgame gear!
+        ...(zoneId !== 'cordon'
+          ? [
+              { item: 'ammo_9x18_ap', weight: midZone ? 6 * Math.sqrt(mult) : 3.2 },
+              { item: 'ammo_12g_ap20', weight: midZone ? 5.5 * Math.sqrt(mult) : 2.6 }
+            ]
+          : []),
+        ...(midZone
+          ? [
+              { item: 'ammo_545_bs', weight: 4.8 * Math.sqrt(mult) },
+              { item: 'ammo_762x39_bp', weight: 4.2 * Math.sqrt(mult) },
+              { item: 'precision_alloy', weight: 7.5 * Math.sqrt(mult) },
+              { item: 'blueprint_frag', weight: deepZone ? 3.8 * Math.sqrt(mult) : 1.4 }
+            ]
+          : zoneId === 'swamp'
+            ? [{ item: 'precision_alloy', weight: 1.6 }]
+            : []),
+        ...(deepZone
+          ? [
+              { item: 'ammo_762x54_bt', weight: 3.4 * mult },
+              { item: 'ammo_9x39_bp', weight: 3.0 * mult }
+            ]
+          : []),
         { item: 'frag_grenade', weight: 18 },
         { item: 'flashbang', weight: 18 },
         { item: 'scrap_bolts', weight: 24 },
-        { item: 'gun_parts', weight: 20 },
-        { item: 'precision_alloy', weight: midZone ? 7.5 * Math.sqrt(mult) : 2.5 },
-        { item: 'blueprint_frag', weight: deepZone ? 3.5 * Math.sqrt(mult) : 1.5 },
+        { item: 'gun_parts', weight: zoneId === 'cordon' ? 11 : zoneId === 'swamp' ? 16 : 22 },
         // Weapon Attachments (gunsmithing parts!)
         { item: 'mod_choke_12g', weight: 7 },
         { item: 'mod_comp_dtk', weight: 6 },
         { item: 'mod_optic_kobra', weight: 6.5 },
         { item: 'mod_grip_rk1', weight: 6 },
         { item: 'mod_mag_fast', weight: 6 },
-        { item: 'mod_supp_pbs', weight: 3.0 * Math.sqrt(mult) },
-        { item: 'mod_optic_1p87', weight: 3.0 * Math.sqrt(mult) },
-        { item: 'mod_laser_perst', weight: 3.5 * Math.sqrt(mult) },
-        { item: 'mod_mag_ext', weight: 3.0 * Math.sqrt(mult) },
-        { item: 'mod_optic_pso1', weight: midZone ? 1.8 * mult : 0.4 },
-        { item: 'mod_grip_b25u', weight: midZone ? 1.8 * mult : 0.4 },
-        { item: 'mod_mag_drum', weight: deepZone ? 1.0 * mult : 0.2 },
+        { item: 'mod_supp_pbs', weight: midZone ? 3.5 * Math.sqrt(mult) : 1.8 },
+        { item: 'mod_optic_1p87', weight: midZone ? 3.5 * Math.sqrt(mult) : 1.6 },
+        { item: 'mod_laser_perst', weight: midZone ? 3.8 * Math.sqrt(mult) : 1.8 },
+        { item: 'mod_mag_ext', weight: midZone ? 3.2 * Math.sqrt(mult) : 1.5 },
+        ...(midZone
+          ? [
+              { item: 'mod_optic_pso1', weight: 2.0 * mult },
+              { item: 'mod_grip_b25u', weight: 2.0 * mult }
+            ]
+          : []),
+        ...(deepZone ? [{ item: 'mod_mag_drum', weight: 1.2 * mult }] : []),
         // Rare Gear
         { item: 'vest_6b2', weight: 2.5 },
-        { item: 'armor_6b13', weight: midZone ? 1.2 * mult : 0.15 },
-        { item: 'berkut_pack', weight: midZone ? 1.5 * mult : 0.25 }
+        ...(midZone
+          ? [
+              { item: 'armor_6b13', weight: 1.2 * mult },
+              { item: 'berkut_pack', weight: 1.5 * mult }
+            ]
+          : [])
       ]);
       const qty =
         choice === 'ammo_545' ||

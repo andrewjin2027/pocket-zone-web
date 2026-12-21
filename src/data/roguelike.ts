@@ -251,9 +251,13 @@ export function rollRoguelikePerkChoices(
   count = 3,
   excludeIds: string[] = []
 ): RoguelikePerkDef[] {
-  const eligible = ROGUELIKE_PERKS.filter(
+  let eligible = ROGUELIKE_PERKS.filter(
     (p) => (currentStacks[p.id] ?? 0) < p.maxStacks && !excludeIds.includes(p.id)
   );
+  // Infinite mutation stacking: once all perks hit soft maxStacks, allow endless stacking from the full pool!
+  if (eligible.length < count) {
+    eligible = ROGUELIKE_PERKS.filter((p) => !excludeIds.includes(p.id));
+  }
   const pool = [...eligible];
   const chosen: RoguelikePerkDef[] = [];
   while (chosen.length < count && pool.length > 0) {
