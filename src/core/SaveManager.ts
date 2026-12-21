@@ -15,7 +15,17 @@ import {
   rotateItemInSpatialGrid
 } from './SpatialGrid';
 import { AmmoCaliber, ArtifactStats, ItemDef, ItemStack, ModSlot, PlayerSave, WeaponAffix, WeaponClass } from '../types/game';
+import {
+  MAX_ARTIFACT_LV,
+  getArtifactTier,
+  getArtifactTierMeta,
+  getWeaponStatLv,
+  getWeaponTotalUpgradeLv,
+  scaleAttachmentStatsByLv
+} from './UpgradeSystems';
 import { STARTER_BLUEPRINTS } from './WeaponSystems';
+
+export { MAX_ARTIFACT_LV };
 
 export {
   autoPackSpatialGrid,
@@ -277,8 +287,6 @@ export function getBackpackSlotCapacity(save: PlayerSave): number {
   return d.cols * d.rows;
 }
 
-export const MAX_ARTIFACT_LV = 5;
-
 export function getArtifactLevel(st: ItemStack | null | undefined): number {
   if (!st || !ITEMS[st.itemId]?.artifact) return 1;
   return Math.max(1, Math.min(MAX_ARTIFACT_LV, st.artifactLv ?? 1));
@@ -288,26 +296,32 @@ export function getEffectiveArtifactStats(st: ItemStack): ArtifactStats | null {
   const base = ITEMS[st.itemId]?.artifact;
   if (!base) return null;
   const lv = getArtifactLevel(st);
-  const posMult = 1 + (lv - 1) * 0.22;
+  const tierMeta = getArtifactTierMeta(getArtifactTier(st));
+  const posMult = tierMeta.statMult * (1 + (lv - 1) * 0.16);
   const radMult =
-    base.radPerSec > 0 ? Math.max(0.44, 1 - (lv - 1) * 0.14) : 1 + (lv - 1) * 0.22;
+    base.radPerSec > 0
+      ? Math.max(0.28, tierMeta.radPenaltyMult * Math.max(0.35, 1 - (lv - 1) * 0.08))
+      : posMult;
   return {
     hpRegenPerSec: +(base.hpRegenPerSec * posMult).toFixed(2),
     speedBonus: +(base.speedBonus * posMult).toFixed(3),
     damageReductionBonus: +(base.damageReductionBonus * posMult).toFixed(3),
     bonusWeightKg: +(base.bonusWeightKg * posMult).toFixed(1),
     radPerSec: +(base.radPerSec * radMult).toFixed(2),
-    glowColor: base.glowColor
+    glowColor: tierMeta.tier >= 6 ? tierMeta.color : base.glowColor
   };
 }
 
-export function getArtifactUpgradeCost(st: ItemStack): { rubles: number; alloy: number; nextLv: number } | null {
+export function getArtifactUpgradeCost(
+  st: ItemStack
+): { rubles: number; alloy: number; shards: number; nextLv: number } | null {
   const lv = getArtifactLevel(st);
   if (lv >= MAX_ARTIFACT_LV) return null;
-  const rublesTable = [8000, 18000, 38000, 75000];
-  const alloyTable = [0, 1, 2, 4];
+  const rublesTable = [6000, 12000, 22000, 36000, 56000, 82000, 118000, 165000, 230000];
+  const alloyTable = [0, 1, 1, 2, 2, 3, 4, 5, 7];
+  const shardTable = [0, 0, 1, 1, 2, 2, 3, 4, 6];
   const idx = Math.max(0, Math.min(rublesTable.length - 1, lv - 1));
-  return { rubles: rublesTable[idx], alloy: alloyTable[idx], nextLv: lv + 1 };
+  return { rubles: rublesTable[idx], alloy: alloyTable[idx], shards: shardTable[idx], nextLv: lv + 1 };
 }
 
 export function getCombinedArtifactBonuses(save: PlayerSave): ArtifactStats {
@@ -404,7 +418,10 @@ export function getStackValueRubles(st: ItemStack | null): number {
     val = Math.round(def.price * ratio);
   } else if (def.artifact) {
     const lv = getArtifactLevel(st);
-    val = Math.round(def.price * (1 + (lv - 1) * 0.35));
+    const tierMeta = getArtifactTierMeta(getArtifactTier(st));
+    val = Math.round(def.price * tierMeta.valueMult * (1 + (lv - 1) * 0.25));
+  } else if (def.attachment && (st.attachLv ?? 0) > 0) {
+    val = Math.round(def.price * (1 + (st.attachLv ?? 0) * 0.18) * st.count);
   } else if (def.weapon) {
     const cond = getWeaponCondition(st);
     const ratio = 0.28 + 0.72 * (cond / 100);
@@ -414,11 +431,15 @@ export function getStackValueRubles(st: ItemStack | null): number {
         if (ax.valueMult) affixValMult *= ax.valueMult;
       }
     }
-    val = Math.round(def.price * ratio * affixValMult);
+    const upgLvSum = getWeaponTotalUpgradeLv(st);
+    val = Math.round(def.price * ratio * affixValMult * (1 + upgLvSum * 0.03));
   }
   if (st.mods) {
-    for (const modId of Object.values(st.mods)) {
-      if (modId && ITEMS[modId]) val += ITEMS[modId].price;
+    for (const [slot, modId] of Object.entries(st.mods)) {
+      if (modId && ITEMS[modId]) {
+        const mLv = st.modLevels?.[slot as ModSlot] ?? 0;
+        val += Math.round(ITEMS[modId].price * (1 + mLv * 0.18));
+      }
     }
   }
   return val;
@@ -507,7 +528,9 @@ export interface EffectiveWeaponStats {
 export function computeWeaponStats(stackOrId: ItemStack | string): EffectiveWeaponStats | null {
   const itemId = typeof stackOrId === 'string' ? stackOrId : stackOrId.itemId;
   const mods = typeof stackOrId === 'string' ? undefined : stackOrId.mods;
+  const modLevels = typeof stackOrId === 'string' ? undefined : stackOrId.modLevels;
   const affixes = typeof stackOrId === 'string' ? undefined : stackOrId.affixes;
+  const gunStackRef = typeof stackOrId === 'string' ? null : stackOrId;
   const w = ITEMS[itemId]?.weapon;
   if (!w) return null;
 
@@ -536,8 +559,9 @@ export function computeWeaponStats(stackOrId: ItemStack | string): EffectiveWeap
       const modId = mods[slot];
       if (!modId) continue;
       const mItem = ITEMS[modId];
-      const att = mItem?.attachment;
-      if (!mItem || !att) continue;
+      const baseAtt = mItem?.attachment;
+      if (!mItem || !baseAtt) continue;
+      const att = scaleAttachmentStatsByLv(baseAtt, modLevels?.[slot] ?? 0);
       installedMods.push(mItem);
       if (att.damageMult) dmgMult *= att.damageMult;
       if (att.fireRateMult) fireRateMult *= att.fireRateMult;
@@ -572,6 +596,29 @@ export function computeWeaponStats(stackOrId: ItemStack | string): EffectiveWeap
       if (ax.critChanceBonus) critChanceBonus += ax.critChanceBonus;
       if (ax.wearMult) wearMult *= ax.wearMult;
     }
+  }
+
+  // Per-weapon individual attribute upgrades (Lv.0..10 per stat!)
+  if (gunStackRef?.gunUpgrades) {
+    const uDmg = getWeaponStatLv(gunStackRef, 'damage');
+    const uRof = getWeaponStatLv(gunStackRef, 'fireRate');
+    const uRng = getWeaponStatLv(gunStackRef, 'range');
+    const uAcc = getWeaponStatLv(gunStackRef, 'accuracy');
+    const uRel = getWeaponStatLv(gunStackRef, 'reload');
+    const uMag = getWeaponStatLv(gunStackRef, 'mag');
+    const uNoi = getWeaponStatLv(gunStackRef, 'noise');
+    const uMob = getWeaponStatLv(gunStackRef, 'mobility');
+    if (uDmg > 0) dmgMult *= 1 + uDmg * 0.04;
+    if (uRof > 0) fireRateMult /= 1 + uRof * 0.03;
+    if (uRng > 0) rangeMult *= 1 + uRng * 0.04;
+    if (uAcc > 0) spreadMult *= Math.max(0.45, 1 - uAcc * 0.045);
+    if (uRel > 0) reloadMult *= Math.max(0.50, 1 - uRel * 0.04);
+    if (uMag > 0) {
+      magMult *= 1 + uMag * 0.04;
+      magBonus += Math.floor(uMag / 3);
+    }
+    if (uNoi > 0) noiseMult *= Math.max(0.45, 1 - uNoi * 0.045);
+    if (uMob > 0) moveBonus += uMob * 0.012;
   }
 
   const damage = Math.round(w.damage * dmgMult);
@@ -683,7 +730,12 @@ export function tryStoreInSpatialGrid(
   if (def.maxStack > 1 && preferX === undefined && preferY === undefined) {
     for (const existing of list) {
       if (incoming.count <= 0) return true;
-      if (existing.itemId === incoming.itemId && existing.count < def.maxStack) {
+      if (
+        existing.itemId === incoming.itemId &&
+        existing.count < def.maxStack &&
+        (existing.attachLv ?? 0) === (incoming.attachLv ?? 0) &&
+        (existing.artifactTier ?? 3) === (incoming.artifactTier ?? 3)
+      ) {
         const space = def.maxStack - existing.count;
         const move = Math.min(space, incoming.count);
         existing.count += move;
@@ -735,7 +787,12 @@ export function tryStoreInList(list: ItemStack[], maxSlots: number, incoming: It
   if (def.maxStack > 1) {
     for (const existing of list) {
       if (incoming.count <= 0) return true;
-      if (existing.itemId === incoming.itemId && existing.count < def.maxStack) {
+      if (
+        existing.itemId === incoming.itemId &&
+        existing.count < def.maxStack &&
+        (existing.attachLv ?? 0) === (incoming.attachLv ?? 0) &&
+        (existing.artifactTier ?? 3) === (incoming.artifactTier ?? 3)
+      ) {
         const space = def.maxStack - existing.count;
         const move = Math.min(space, incoming.count);
         existing.count += move;

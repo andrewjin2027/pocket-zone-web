@@ -45,6 +45,24 @@ import {
 } from '../core/SaveManager';
 import { ZONE_DISTRICT_BLUEPRINTS } from '../data/districts';
 import {
+  ARTIFACT_QUALITY_TIERS,
+  MAX_ATTACH_LV,
+  MAX_GUN_STAT_LV,
+  WEAPON_UPGRADE_STAT_LIST,
+  formatAttachmentSummary,
+  getArtifactDirectFuseCost,
+  getArtifactSameTierFuseFee,
+  getArtifactSalvageYield,
+  getArtifactTier,
+  getArtifactTierMeta,
+  getAttachLv,
+  getAttachUpgradeCost,
+  getWeaponStatLv,
+  getWeaponStatUpgradeCost,
+  getWeaponTotalUpgradeLv,
+  scaleAttachmentStatsByLv
+} from '../core/UpgradeSystems';
+import {
   STARTER_BLUEPRINTS,
   WEAPON_BLUEPRINTS,
   getAffixStyle,
@@ -177,9 +195,9 @@ export class GameUI {
   private stashSort: StashSortMode = 'grouped';
   private sellFilter: StashFilter = 'all';
   private selectedGunUid: string | null = null;
-  private gunsmithSubTab: 'mod' | 'craft' = 'mod';
+  private gunsmithSubTab: 'mod' | 'upgrade' | 'craft' = 'mod';
   private lastRenderedBunkerTab: BunkerTab | null = null;
-  private lastRenderedGunsmithSubTab: 'mod' | 'craft' = 'mod';
+  private lastRenderedGunsmithSubTab: 'mod' | 'upgrade' | 'craft' = 'mod';
   private bunkerNotice = 'Добро пожаловать, Сталкер! 整备好枪械、战术配件与安全箱，随时进入禁区搜刮大红！';
   private lastSummary: RaidSummary | null = null;
 
@@ -586,7 +604,7 @@ export class GameUI {
             : def.helmet && st.durability !== undefined
               ? `耐久 ${st.durability}/${def.helmet.maxDurability}`
               : def.artifact
-              ? `神器 Lv.${getArtifactLevel(st)}/${MAX_ARTIFACT_LV}`
+              ? `${getArtifactTierMeta(getArtifactTier(st)).shortName} · Lv.${getArtifactLevel(st)}/${MAX_ARTIFACT_LV}`
               : st.count > 1
               ? `数量 ×${st.count}`
               : def.shortTag;
@@ -1231,7 +1249,7 @@ export class GameUI {
               ? `
               <div style="font-size:12px; font-weight:800; color:${rm!.color}; margin:3px 0; display:flex; align-items:center; gap:5px; min-width:0;">
                 ${pxItemIcon(def, 15)}
-                <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; flex:1;" title="${def.cnName}">${def.cnName}${def.artifact ? ` Lv.${getArtifactLevel(st)}` : ''}</span>
+                <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; flex:1;" title="${def.cnName}">${def.cnName}${def.artifact ? ` [${getArtifactTierMeta(getArtifactTier(st)).shortName}·Lv.${getArtifactLevel(st)}]` : def.attachment && getAttachLv(st) > 0 ? ` +${getAttachLv(st)}` : def.weapon && getWeaponTotalUpgradeLv(st) > 0 ? ` +${getWeaponTotalUpgradeLv(st)}` : ''}</span>
                 ${eff && eff.installedMods.length > 0 ? `<span style="color:var(--pz-cyan); font-size:10px; white-space:nowrap;">(${eff.installedMods.length}改)</span>` : ''}
               </div>
               ${
@@ -1469,6 +1487,9 @@ export class GameUI {
           <button class="filter-pill ${this.gunsmithSubTab === 'mod' ? 'active' : ''}" data-gs-tab="mod">
             ${pxIcon('wrench', 12)} 改装与分解
           </button>
+          <button class="filter-pill ${this.gunsmithSubTab === 'upgrade' ? 'active' : ''}" data-gs-tab="upgrade">
+            ${pxIcon('bolt', 12)} 强化升级
+          </button>
           <button class="filter-pill ${this.gunsmithSubTab === 'craft' ? 'active' : ''}" data-gs-tab="craft">
             ${pxIcon('dna', 12)} 图纸锻造 <span class="filter-count">${unlockedSet.size}/${WEAPON_BLUEPRINTS.length}</span>
           </button>
@@ -1484,6 +1505,10 @@ export class GameUI {
 
     if (this.gunsmithSubTab === 'craft') {
       return `${topBarHtml}${this.buildBlueprintCraftHtml(unlockedSet, partsCnt, alloyCnt, boltsCnt, fragCnt)}`;
+    }
+    if (this.gunsmithSubTab === 'upgrade') {
+      const ownedForUpg = this.collectAllOwnedWeapons();
+      return `${topBarHtml}${this.buildWeaponAndAttachmentUpgradeHtml(ownedForUpg, partsCnt, alloyCnt, boltsCnt)}`;
     }
 
     const ownedGuns = this.collectAllOwnedWeapons();
@@ -1940,6 +1965,235 @@ export class GameUI {
     g.restore();
   }
 
+  private buildWeaponAndAttachmentUpgradeHtml(
+    ownedGuns: Array<{ st: ItemStack; locationLabel: string }>,
+    partsCnt: number,
+    alloyCnt: number,
+    boltsCnt: number
+  ): string {
+    if (ownedGuns.length > 0 && (!this.selectedGunUid || !ownedGuns.some((g) => g.st.uid === this.selectedGunUid))) {
+      this.selectedGunUid = ownedGuns[0].st.uid;
+    }
+    const activeEntry = ownedGuns.find((g) => g.st.uid === this.selectedGunUid) ?? ownedGuns[0] ?? null;
+    const gunStack = activeEntry?.st ?? null;
+    const gunDef = gunStack ? ITEMS[gunStack.itemId] : null;
+    const curEff = gunStack ? computeWeaponStats(gunStack) : null;
+
+    const gunListHtml = ownedGuns
+      .map(({ st, locationLabel }) => {
+        const d = ITEMS[st.itemId];
+        if (!d?.weapon) return '';
+        const rm = RARITY_META[d.rarity];
+        const totalLv = getWeaponTotalUpgradeLv(st);
+        const sel = gunStack?.uid === st.uid;
+        return `
+          <button class="gun-select-item ${sel ? 'active' : ''}" data-select-gun="${st.uid}" style="border-color:${sel ? '#67c4d1' : rm.border};">
+            <div style="display:flex; align-items:center; gap:6px; min-width:0;">
+              ${pxItemIcon(d, 18)}
+              <div style="text-align:left; min-width:0; flex:1;">
+                <div style="font-size:12px; font-weight:900; color:${rm.color}; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
+                  ${d.cnName}${totalLv > 0 ? ` <span style="color:#ffd97a;">+${totalLv}</span>` : ''}
+                </div>
+                <div style="font-size:10px; color:#8fa2ad;">${locationLabel}</div>
+              </div>
+            </div>
+          </button>
+        `;
+      })
+      .join('');
+
+    const gunStatRowsHtml =
+      gunStack && gunDef && curEff
+        ? WEAPON_UPGRADE_STAT_LIST.map((meta) => {
+            const lv = getWeaponStatLv(gunStack, meta.key);
+            const cost = getWeaponStatUpgradeCost(lv);
+            const previewStack: ItemStack = {
+              ...gunStack,
+              gunUpgrades: { ...(gunStack.gunUpgrades ?? {}), [meta.key]: lv + 1 }
+            };
+            const nextEff = cost ? computeWeaponStats(previewStack) : null;
+            const fmtVal = (eff: NonNullable<typeof curEff>) => {
+              switch (meta.key) {
+                case 'damage':
+                  return eff.pellets > 1 ? `${eff.damage}×${eff.pellets}` : `${eff.damage}`;
+                case 'fireRate':
+                  return `${eff.rpm}RPM`;
+                case 'range':
+                  return `${eff.rangeMeters}m`;
+                case 'accuracy':
+                  return `${eff.accuracyPct}%`;
+                case 'reload':
+                  return `${eff.reloadTime.toFixed(2)}s`;
+                case 'mag':
+                  return `${eff.magSize}发`;
+                case 'noise':
+                  return `${eff.noiseMeters}m`;
+                case 'mobility':
+                  return `${Math.round(eff.moveSpeedMult * 100)}%`;
+              }
+            };
+            const canAfford = Boolean(
+              cost &&
+                this.save.rubles >= cost.rubles &&
+                partsCnt >= cost.parts &&
+                boltsCnt >= cost.bolts &&
+                alloyCnt >= cost.alloy
+            );
+            return `
+              <div style="background:#101518; border:1px solid #2b3840; border-radius:2px; padding:8px; display:flex; flex-direction:column; gap:5px;">
+                <div style="display:flex; justify-content:space-between; align-items:center; font-size:12px;">
+                  <strong style="color:${meta.color};">${meta.label}</strong>
+                  <span style="font-family:var(--pz-mono); color:#ffd97a; font-weight:800;">Lv.${lv}/${MAX_GUN_STAT_LV}</span>
+                </div>
+                <div class="bar-track" style="height:6px;">
+                  <div class="bar-fill" style="width:${(lv / MAX_GUN_STAT_LV) * 100}%; background:${meta.color};"></div>
+                </div>
+                <div style="font-size:11px; color:#c8d6df; font-family:var(--pz-mono);">
+                  ${fmtVal(curEff)}${nextEff ? ` <span style="color:#69e38a;">→ ${fmtVal(nextEff)}</span>` : ' <span style="color:#69e38a;">(已满级)</span>'}
+                  <span style="color:#7c8f9c; margin-left:4px;">${meta.effectPerLv}</span>
+                </div>
+                ${
+                  cost
+                    ? `<button class="pz-btn ${canAfford ? 'pz-btn-amber' : ''}" data-upg-gun-stat="${meta.key}" ${canAfford ? '' : 'disabled'} style="width:100%; justify-content:center; padding:4px 7px; font-size:10px;">
+                        ▲ 强化至 Lv.${cost.nextLv} (₽${cost.rubles.toLocaleString()} · 部${cost.parts} · 螺${cost.bolts}${cost.alloy > 0 ? ` · 合${cost.alloy}` : ''})
+                      </button>`
+                    : `<div style="font-size:10px; color:#69e38a; text-align:center; font-weight:800;">✓ 已达最高强化 Lv.10</div>`
+                }
+              </div>
+            `;
+          }).join('')
+        : `<div style="font-size:12px; color:#7c8f99; padding:12px;">请先拥有至少一柄武器进行属性强化。</div>`;
+
+    const installedModCards =
+      gunStack?.mods
+        ? (['muzzle', 'optic', 'grip', 'mag'] as ModSlot[])
+            .map((slot) => {
+              const modId = gunStack.mods?.[slot];
+              if (!modId) return '';
+              const mDef = ITEMS[modId];
+              if (!mDef?.attachment) return '';
+              const lv = gunStack.modLevels?.[slot] ?? 0;
+              const cost = getAttachUpgradeCost(lv);
+              const curAtt = scaleAttachmentStatsByLv(mDef.attachment, lv);
+              const nextAtt = cost ? scaleAttachmentStatsByLv(mDef.attachment, cost.nextLv) : null;
+              const canUp = Boolean(
+                cost &&
+                  this.save.rubles >= cost.rubles &&
+                  partsCnt >= cost.parts &&
+                  alloyCnt >= cost.alloy
+              );
+              const rm = RARITY_META[mDef.rarity];
+              return `
+                <div style="background:${rm.bg}; border:1px solid ${rm.border}; border-radius:2px; padding:8px; display:flex; flex-direction:column; gap:5px;">
+                  <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+                    <div style="display:flex; align-items:center; gap:5px; min-width:0;">
+                      ${pxItemIcon(mDef, 17)}
+                      <span style="font-size:12px; font-weight:800; color:${rm.color}; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${mDef.cnName}</span>
+                    </div>
+                    <span style="font-size:10px; font-family:var(--pz-mono); color:#ffd97a; white-space:nowrap;">已装 · +${lv}/${MAX_ATTACH_LV}</span>
+                  </div>
+                  <div style="font-size:10px; color:#d2dfe8; font-family:var(--pz-mono);">当前：${formatAttachmentSummary(curAtt)}</div>
+                  ${nextAtt ? `<div style="font-size:10px; color:#7ef0a6; font-family:var(--pz-mono);">强化：${formatAttachmentSummary(nextAtt)}</div>` : ''}
+                  ${
+                    cost
+                      ? `<button class="pz-btn ${canUp ? 'pz-btn-green' : ''}" data-upg-mod-installed="${slot}" ${canUp ? '' : 'disabled'} style="width:100%; justify-content:center; padding:4px 7px; font-size:10px;">
+                          ▲ 强化至 +${cost.nextLv} (₽${cost.rubles.toLocaleString()} · 部${cost.parts}${cost.alloy > 0 ? ` · 合${cost.alloy}` : ''})
+                        </button>`
+                      : `<div style="font-size:10px; color:#69e38a; text-align:center; font-weight:800;">✓ 配件已满级 +10</div>`
+                  }
+                </div>
+              `;
+            })
+            .filter(Boolean)
+            .join('')
+        : '';
+
+    const invModEntries: Array<{ st: ItemStack; loc: string }> = [];
+    for (const [arr, loc] of [
+      [this.save.stashItems, '仓库'],
+      [this.save.backpackItems, '背包'],
+      [this.save.safeBoxItems, '安全箱']
+    ] as Array<[ItemStack[], string]>) {
+      for (const st of arr) {
+        if (ITEMS[st.itemId]?.attachment) invModEntries.push({ st, loc });
+      }
+    }
+    const invModCards = invModEntries
+      .map(({ st, loc }) => {
+        const mDef = ITEMS[st.itemId]!;
+        const lv = getAttachLv(st);
+        const cost = getAttachUpgradeCost(lv);
+        const curAtt = scaleAttachmentStatsByLv(mDef.attachment!, lv);
+        const nextAtt = cost ? scaleAttachmentStatsByLv(mDef.attachment!, cost.nextLv) : null;
+        const canUp = Boolean(
+          cost &&
+            this.save.rubles >= cost.rubles &&
+            partsCnt >= cost.parts &&
+            alloyCnt >= cost.alloy
+        );
+        const rm = RARITY_META[mDef.rarity];
+        return `
+          <div style="background:${rm.bg}; border:1px solid ${rm.border}; border-radius:2px; padding:8px; display:flex; flex-direction:column; gap:5px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+              <div style="display:flex; align-items:center; gap:5px; min-width:0;">
+                ${pxItemIcon(mDef, 17)}
+                <span style="font-size:12px; font-weight:800; color:${rm.color}; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${mDef.cnName}${st.count > 1 ? ` ×${st.count}` : ''}</span>
+              </div>
+              <span style="font-size:10px; font-family:var(--pz-mono); color:#ffd97a; white-space:nowrap;">${loc} · +${lv}/${MAX_ATTACH_LV}</span>
+            </div>
+            <div style="font-size:10px; color:#d2dfe8; font-family:var(--pz-mono);">当前：${formatAttachmentSummary(curAtt)}</div>
+            ${nextAtt ? `<div style="font-size:10px; color:#7ef0a6; font-family:var(--pz-mono);">强化：${formatAttachmentSummary(nextAtt)}</div>` : ''}
+            ${
+              cost
+                ? `<button class="pz-btn ${canUp ? 'pz-btn-green' : ''}" data-upg-mod-inv="${st.uid}" ${canUp ? '' : 'disabled'} style="width:100%; justify-content:center; padding:4px 7px; font-size:10px;">
+                    ▲ 强化至 +${cost.nextLv} (₽${cost.rubles.toLocaleString()} · 部${cost.parts}${cost.alloy > 0 ? ` · 合${cost.alloy}` : ''})${st.count > 1 ? ' [拆分1件]' : ''}
+                  </button>`
+                : `<div style="font-size:10px; color:#69e38a; text-align:center; font-weight:800;">✓ 配件已满级 +10</div>`
+            }
+          </div>
+        `;
+      })
+      .join('');
+
+    return `
+      <div class="gunsmith-layout">
+        <div class="panel-card" style="display:flex; flex-direction:column; gap:8px;">
+          <div style="font-size:13px; font-weight:900; color:#7de2ff;">⚡ 选择待强化武器</div>
+          <div class="gun-select-list">${gunListHtml}</div>
+        </div>
+        <div style="display:flex; flex-direction:column; gap:12px; min-width:0;">
+          <div class="panel-card">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:10px;">
+              <div>
+                <strong style="font-size:15px; color:#ffd97a;">🔧 枪械单项属性强化（每项最高 Lv.10）</strong>
+                <div style="font-size:11px; color:var(--pz-muted); margin-top:2px;">
+                  ${gunDef && gunStack ? `当前选中：<strong>${gunDef.cnName}</strong>（累计强化 +${getWeaponTotalUpgradeLv(gunStack)} / 80）` : '选择左侧武器'} · 拆卸/换装配件不会丢失武器强化等级！
+                </div>
+              </div>
+            </div>
+            <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:8px;">
+              ${gunStatRowsHtml}
+            </div>
+          </div>
+
+          <div class="panel-card">
+            <div style="margin-bottom:10px;">
+              <strong style="font-size:15px; color:#72e39a;">🧩 改装配件强化（每件最高 +10 · 每级正面属性 +8%）</strong>
+              <div style="font-size:11px; color:var(--pz-muted); margin-top:2px;">
+                支持直接强化【当前武器已装配件】以及【仓库/背包/安全箱】内配件；拆装、一键最优适配均完整保留强化等级！
+              </div>
+            </div>
+            ${
+              installedModCards || invModCards
+                ? `<div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(230px, 1fr)); gap:8px;">${installedModCards}${invModCards}</div>`
+                : `<div style="font-size:12px; color:#7c8f99; padding:8px;">暂无可强化的改装配件，前往黑市购买或禁区搜刮吧！</div>`
+            }
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
   private buildBlueprintCraftHtml(
     unlockedSet: Set<string>,
     partsCnt: number,
@@ -2040,7 +2294,8 @@ export class GameUI {
       if (!wRaw.allowedSlots.includes(slot)) continue;
 
       const curModId = gunStack.mods?.[slot];
-      const curScore = curModId ? scoreAttachmentForGun(gunStack.itemId, curModId) : -1;
+      const curModLv = gunStack.modLevels?.[slot] ?? 0;
+      const curScore = curModId ? scoreAttachmentForGun(gunStack.itemId, curModId) + curModLv * 3 : -1;
 
       let bestList: ItemStack[] | null = null;
       let bestIdx = -1;
@@ -2052,7 +2307,7 @@ export class GameUI {
           const def = ITEMS[st.itemId];
           if (!def?.attachment || def.attachment.slot !== slot) continue;
           if (!canAttachMod(gunStack.itemId, st.itemId).ok) continue;
-          const sc = scoreAttachmentForGun(gunStack.itemId, st.itemId);
+          const sc = scoreAttachmentForGun(gunStack.itemId, st.itemId) + getAttachLv(st) * 3;
           if (sc > bestScore) {
             bestScore = sc;
             bestList = list;
@@ -2065,10 +2320,12 @@ export class GameUI {
 
       const chosen = bestList[bestIdx];
       const chosenDef = ITEMS[chosen.itemId]!;
-      // Return previous mod safely
+      const chosenLv = getAttachLv(chosen);
+      // Return previous mod safely (preserving its attachLv!)
       if (curModId) {
         const bpD = getBackpackGridDims(this.save);
         const prev = createItemStack(curModId, 1);
+        if (curModLv > 0) prev.attachLv = curModLv;
         if (!tryStoreInList(this.save.stashItems, getStashCapacity(this.save) + 12, prev)) {
           tryStoreInSpatialGrid(this.save.backpackItems, bpD.cols, bpD.rows, prev);
         }
@@ -2077,7 +2334,10 @@ export class GameUI {
       if (chosen.count <= 0) bestList.splice(bestIdx, 1);
       if (!gunStack.mods) gunStack.mods = {};
       gunStack.mods[slot] = chosenDef.id;
-      installedNames.push(chosenDef.cnName);
+      if (!gunStack.modLevels) gunStack.modLevels = {};
+      if (chosenLv > 0) gunStack.modLevels[slot] = chosenLv;
+      else delete gunStack.modLevels[slot];
+      installedNames.push(`${chosenDef.cnName}${chosenLv > 0 ? `+${chosenLv}` : ''}`);
     }
 
     if (installedNames.length === 0) {
@@ -2106,7 +2366,9 @@ export class GameUI {
     for (const slot of slots) {
       const modId = gunStack.mods![slot];
       if (!modId) continue;
+      const mLv = gunStack.modLevels?.[slot] ?? 0;
       const ret = createItemStack(modId, 1);
+      if (mLv > 0) ret.attachLv = mLv;
       if (
         !tryStoreInList(this.save.stashItems, getStashCapacity(this.save) + 12, ret) &&
         !tryStoreInSpatialGrid(this.save.backpackItems, bpD.cols, bpD.rows, ret)
@@ -2116,9 +2378,11 @@ export class GameUI {
         return;
       }
       delete gunStack.mods![slot];
-      returnedNames.push(ITEMS[modId]?.cnName ?? modId);
+      if (gunStack.modLevels) delete gunStack.modLevels[slot];
+      returnedNames.push(`${ITEMS[modId]?.cnName ?? modId}${mLv > 0 ? `+${mLv}` : ''}`);
     }
     delete gunStack.mods;
+    delete gunStack.modLevels;
     const eff = computeWeaponStats(gunStack)!;
     if ((gunStack.mag ?? 0) > eff.magSize) gunStack.mag = eff.magSize;
     persistSave(this.save);
@@ -2160,12 +2424,14 @@ export class GameUI {
       return;
     }
 
-    // Safely return any installed mods first
+    // Safely return any installed mods first (preserving attachLv!)
     const bpD = getBackpackGridDims(this.save);
     if (gunStack.mods) {
-      for (const modId of Object.values(gunStack.mods)) {
+      for (const [slot, modId] of Object.entries(gunStack.mods)) {
         if (!modId) continue;
+        const mLv = gunStack.modLevels?.[slot as ModSlot] ?? 0;
         const ret = createItemStack(modId, 1);
+        if (mLv > 0) ret.attachLv = mLv;
         if (!tryStoreInList(this.save.stashItems, getStashCapacity(this.save) + 12, ret)) {
           tryStoreInSpatialGrid(this.save.backpackItems, bpD.cols, bpD.rows, ret);
         }
@@ -2293,8 +2559,10 @@ export class GameUI {
 
     this.save.rubles -= modDef.price;
     const prevModId = gunStack.mods?.[slot];
+    const prevModLv = gunStack.modLevels?.[slot] ?? 0;
     if (prevModId) {
       const prevStack = createItemStack(prevModId, 1);
+      if (prevModLv > 0) prevStack.attachLv = prevModLv;
       const bpD = getBackpackGridDims(this.save);
       if (!tryStoreInList(this.save.stashItems, getStashCapacity(this.save) + 12, prevStack)) {
         tryStoreInSpatialGrid(this.save.backpackItems, bpD.cols, bpD.rows, prevStack);
@@ -2302,6 +2570,7 @@ export class GameUI {
     }
     if (!gunStack.mods) gunStack.mods = {};
     gunStack.mods[slot] = modDef.id;
+    if (gunStack.modLevels) delete gunStack.modLevels[slot];
     const newEff = computeWeaponStats(gunStack)!;
     if ((gunStack.mag ?? 0) > newEff.magSize) {
       const excess = (gunStack.mag ?? 0) - newEff.magSize;
@@ -2346,17 +2615,20 @@ export class GameUI {
       return;
     }
 
-    // Return previously installed mod in that slot to Stash/Backpack
+    // Return previously installed mod in that slot to Stash/Backpack (preserving attachLv!)
     const prevModId = gunStack.mods?.[slot];
+    const prevModLv = gunStack.modLevels?.[slot] ?? 0;
     if (prevModId) {
       const prevStack = createItemStack(prevModId, 1);
+      if (prevModLv > 0) prevStack.attachLv = prevModLv;
       const bpD = getBackpackGridDims(this.save);
       if (!tryStoreInList(this.save.stashItems, getStashCapacity(this.save) + 10, prevStack)) {
         tryStoreInSpatialGrid(this.save.backpackItems, bpD.cols, bpD.rows, prevStack);
       }
     }
 
-    // Consume 1 attachment from source stack & install
+    // Consume 1 attachment from source stack & install (preserving attachLv!)
+    const incomingLv = getAttachLv(modStack);
     modStack.count -= 1;
     if (modStack.count <= 0) {
       foundList.splice(foundIdx, 1);
@@ -2364,6 +2636,9 @@ export class GameUI {
 
     if (!gunStack.mods) gunStack.mods = {};
     gunStack.mods[slot] = modDef.id;
+    if (!gunStack.modLevels) gunStack.modLevels = {};
+    if (incomingLv > 0) gunStack.modLevels[slot] = incomingLv;
+    else delete gunStack.modLevels[slot];
 
     // Clamp mag if capacity shrank (e.g. swapping drum -> fast mag) and refund excess rounds
     const newEff = computeWeaponStats(gunStack)!;
@@ -2388,8 +2663,10 @@ export class GameUI {
 
     const gunStack = gunEntry.st;
     const modId = gunStack.mods![slot]!;
+    const modLv = gunStack.modLevels?.[slot] ?? 0;
     const modDef = ITEMS[modId];
     const returned = createItemStack(modId, 1);
+    if (modLv > 0) returned.attachLv = modLv;
 
     const bpD = getBackpackGridDims(this.save);
     if (
@@ -2402,6 +2679,10 @@ export class GameUI {
     }
 
     delete gunStack.mods![slot];
+    if (gunStack.modLevels) {
+      delete gunStack.modLevels[slot];
+      if (Object.keys(gunStack.modLevels).length === 0) delete gunStack.modLevels;
+    }
     if (Object.keys(gunStack.mods!).length === 0) {
       delete gunStack.mods;
     }
@@ -2851,6 +3132,8 @@ export class GameUI {
       if (ITEMS[s.itemId]?.artifact) ownedArtifacts.push({ st: s, loc: '🔒 安全箱' });
     }
     const alloyOwned = this.countOwnedItemEverywhere('precision_alloy');
+    const shardOwned = this.countOwnedItemEverywhere('artifact_shard');
+    const partOwned = this.countOwnedItemEverywhere('artifact_part');
     const fmtArtStats = (a: NonNullable<ReturnType<typeof getEffectiveArtifactStats>>) =>
       [
         a.hpRegenPerSec > 0 ? `回血+${a.hpRegenPerSec}/s` : '',
@@ -2861,49 +3144,108 @@ export class GameUI {
       ]
         .filter(Boolean)
         .join(' · ');
+    const tierLegendHtml = ARTIFACT_QUALITY_TIERS.map(
+      (tm) => `<span style="font-size:10px; padding:1px 5px; border:1px solid ${tm.border}; color:${tm.color}; background:${tm.bg}; font-weight:700;">${tm.shortName}×${tm.statMult.toFixed(2)}</span>`
+    ).join('');
+    const canCraftPart = shardOwned >= 3 && this.save.rubles >= 1800;
+    const canCraftBrokenArt = partOwned >= 2 && this.save.rubles >= 4500;
     const artifactUpgradeHtml = `
       <div class="panel-card" style="margin-bottom:12px; border-color:rgba(92,242,255,0.38);">
-        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
           <div>
-            <strong style="font-size:15px; color:var(--pz-cyan);">✨ 神器共鸣升级台 (АРТЕФАКТЫ)</strong>
+            <strong style="font-size:15px; color:var(--pz-cyan);">✨ 神器共鸣升级与九阶融合台 (АРТЕФАКТЫ)</strong>
             <div style="font-size:11px; color:var(--pz-muted); margin-top:2px;">
-              消耗卢布与【军工合金钢材】升级神器至 Lv.5：每级所有正面增益 <strong>+22%</strong>，辐射副作用 <strong>-14%</strong>（消辐神器效果 +22%）！
+              可升级至 <strong>Lv.${MAX_ARTIFACT_LV}</strong>（每级正面增益 +16%，辐射副作用 -8%）；还可通过<strong>同阶吞噬融合</strong>或<strong>碎片/部件凝炼</strong>一路晋升至【创世神器】！
             </div>
           </div>
-          <span class="mat-chip">${pxItemIcon(ITEMS.precision_alloy, 13)} 合金 <strong>${alloyOwned}</strong></span>
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            <span class="mat-chip" style="border-color:#5db7ff; color:#bfe0ff;">${pxItemIcon(ITEMS.artifact_shard, 13)} 碎片 <strong>${shardOwned}</strong></span>
+            <span class="mat-chip" style="border-color:#c084fc; color:#e5ccff;">${pxItemIcon(ITEMS.artifact_part, 13)} 部件 <strong>${partOwned}</strong></span>
+            <span class="mat-chip">${pxItemIcon(ITEMS.precision_alloy, 13)} 合金 <strong>${alloyOwned}</strong></span>
+          </div>
+        </div>
+        <div style="display:flex; gap:4px; flex-wrap:wrap; margin-bottom:8px;">${tierLegendHtml}</div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px; padding:7px 9px; background:#0f1417; border:1px solid #263540;">
+          <button class="pz-btn ${canCraftPart ? 'pz-btn-green' : ''}" id="btn-art-craft-part" ${canCraftPart ? '' : 'disabled'} style="font-size:11px; padding:5px 10px;">
+            💎 凝炼部件：3碎片 + ₽1,800 → 1部件
+          </button>
+          <button class="pz-btn ${canCraftBrokenArt ? 'pz-btn-amber' : ''}" id="btn-art-craft-pod" ${canCraftBrokenArt ? '' : 'disabled'} style="font-size:11px; padding:5px 10px;">
+            🔮 凝炼神器：2部件 + ₽4,500 → 随机「残破神器」
+          </button>
         </div>
         ${
           ownedArtifacts.length === 0
-            ? `<div style="font-size:12px; color:#7c8f99; padding:8px;">当前暂无持有神器，前往禁区异象囊（Artifact Pod）搜刮吧！</div>`
+            ? `<div style="font-size:12px; color:#7c8f99; padding:8px;">当前暂无持有神器，可前往禁区异象囊（Artifact Pod）搜刮或上方直接凝炼！</div>`
             : `<div class="bp-grid">
                 ${ownedArtifacts
                   .map(({ st, loc }) => {
                     const def = ITEMS[st.itemId]!;
-                    const rm = RARITY_META[def.rarity];
+                    const tier = getArtifactTier(st);
+                    const tierMeta = getArtifactTierMeta(tier);
                     const lv = getArtifactLevel(st);
                     const eff = getEffectiveArtifactStats(st)!;
                     const cost = getArtifactUpgradeCost(st);
                     const nextEff = cost ? getEffectiveArtifactStats({ ...st, artifactLv: cost.nextLv }) : null;
-                    const canUp = Boolean(cost && this.save.rubles >= cost.rubles && alloyOwned >= cost.alloy);
+                    const canUp = Boolean(
+                      cost &&
+                        this.save.rubles >= cost.rubles &&
+                        alloyOwned >= cost.alloy &&
+                        shardOwned >= cost.shards
+                    );
+                    const sameTierPartner = ownedArtifacts.find(
+                      (x) => x.st.uid !== st.uid && getArtifactTier(x.st) === tier
+                    );
+                    const sameFuseFee = getArtifactSameTierFuseFee(tier);
+                    const canSameFuse = Boolean(
+                      sameTierPartner &&
+                        sameFuseFee &&
+                        this.save.rubles >= sameFuseFee.rubles &&
+                        alloyOwned >= sameFuseFee.alloy
+                    );
+                    const matFuseCost = getArtifactDirectFuseCost(tier);
+                    const canMatFuse = Boolean(
+                      matFuseCost &&
+                        this.save.rubles >= matFuseCost.rubles &&
+                        shardOwned >= matFuseCost.shards &&
+                        partOwned >= matFuseCost.parts &&
+                        alloyOwned >= matFuseCost.alloy
+                    );
+                    const salv = getArtifactSalvageYield(tier, lv);
+                    const nextTierMeta = tier < 8 ? getArtifactTierMeta((tier + 1) as typeof tier) : null;
                     return `
-                      <div class="bp-card" style="border-color:${rm.border}; background:${rm.bg};">
+                      <div class="bp-card" style="border-color:${tierMeta.border}; background:${tierMeta.bg};">
                         <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
                           <div style="display:flex; align-items:center; gap:6px; min-width:0;">
                             ${pxItemIcon(def, 20)}
                             <div>
-                              <div style="font-size:13px; font-weight:900; color:${rm.color};">${def.cnName} <span style="color:#ffd97a;">Lv.${lv}/${MAX_ARTIFACT_LV}</span></div>
-                              <div style="font-size:10px; color:#9eb0bd;">${loc}</div>
+                              <div style="font-size:13px; font-weight:900; color:${tierMeta.color};">
+                                【${tierMeta.name}】${def.cnName} <span style="color:#ffd97a;">Lv.${lv}/${MAX_ARTIFACT_LV}</span>
+                              </div>
+                              <div style="font-size:10px; color:#9eb0bd;">${loc} · 效能×${tierMeta.statMult.toFixed(2)}</div>
                             </div>
                           </div>
+                          <button class="pz-btn" data-salvage-art="${st.uid}" title="分解可得：碎片×${salv.shards}、部件×${salv.parts}" style="padding:3px 7px; font-size:10px; color:#ffadb3;">♻️ 分解</button>
                         </div>
                         <div style="font-size:11px; color:#d8e6f0; font-family:var(--pz-mono);">当前：${fmtArtStats(eff)}</div>
                         ${nextEff ? `<div style="font-size:10px; color:#7ef0a6; font-family:var(--pz-mono);">升级：${fmtArtStats(nextEff)}</div>` : ''}
                         ${
                           cost
                             ? `<button class="pz-btn ${canUp ? 'pz-btn-amber' : ''}" data-upgrade-artifact="${st.uid}" ${canUp ? '' : 'disabled'} style="width:100%; justify-content:center; padding:5px 8px; font-size:11px;">
-                                ✨ 升至 Lv.${cost.nextLv} (₽${cost.rubles.toLocaleString()}${cost.alloy > 0 ? ` + ${cost.alloy}合金` : ''})
+                                ✨ 升至 Lv.${cost.nextLv} (₽${cost.rubles.toLocaleString()}${cost.alloy > 0 ? ` · 合${cost.alloy}` : ''}${cost.shards > 0 ? ` · 碎${cost.shards}` : ''})
                               </button>`
-                            : `<div style="font-size:11px; color:#69e38a; text-align:center; font-weight:800;">✓ 已达最高共鸣等级 Lv.5</div>`
+                            : `<div style="font-size:10px; color:#69e38a; text-align:center; font-weight:800;">✓ 共鸣等级已满 Lv.${MAX_ARTIFACT_LV}</div>`
+                        }
+                        ${
+                          nextTierMeta && sameFuseFee && matFuseCost
+                            ? `<div style="display:flex; flex-direction:column; gap:4px; margin-top:2px;">
+                                <button class="pz-btn ${canSameFuse ? 'pz-btn-green' : ''}" data-fuse-same-art="${st.uid}" ${canSameFuse ? '' : 'disabled'} style="width:100%; justify-content:center; padding:4px 7px; font-size:10px;">
+                                  🔥 同阶融合 →【${nextTierMeta.name}】${sameTierPartner ? `(吞噬同阶+₽${sameFuseFee.rubles.toLocaleString()}${sameFuseFee.alloy > 0 ? `+合${sameFuseFee.alloy}` : ''})` : '(缺另一件同阶神器)'}
+                                </button>
+                                <button class="pz-btn ${canMatFuse ? 'pz-btn-amber' : ''}" data-fuse-mat-art="${st.uid}" ${canMatFuse ? '' : 'disabled'} style="width:100%; justify-content:center; padding:4px 7px; font-size:10px;">
+                                  ✨ 材料升阶 →【${nextTierMeta.name}】(₽${matFuseCost.rubles.toLocaleString()}·碎${matFuseCost.shards}${matFuseCost.parts > 0 ? `·部${matFuseCost.parts}` : ''}${matFuseCost.alloy > 0 ? `·合${matFuseCost.alloy}` : ''})
+                                </button>
+                              </div>`
+                            : `<div style="font-size:11px; color:#ff7a96; text-align:center; font-weight:900;">👑 已达至高品阶【创世神器】</div>`
                         }
                       </div>
                     `;
@@ -3293,7 +3635,7 @@ export class GameUI {
     // Gunsmith Workbench interactions
     this.root.querySelectorAll('[data-gs-tab]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const tab = (btn as HTMLElement).dataset.gsTab as 'mod' | 'craft';
+        const tab = (btn as HTMLElement).dataset.gsTab as 'mod' | 'upgrade' | 'craft';
         if (tab) {
           this.gunsmithSubTab = tab;
           this.sound.playUiClick();
@@ -3306,18 +3648,191 @@ export class GameUI {
     this.root.querySelector('#btn-gun-detach-all')?.addEventListener('click', () => this.detachAllModsFromSelectedGun());
     this.root.querySelector('#btn-gun-salvage')?.addEventListener('click', () => this.salvageSelectedGun());
 
+    this.root.querySelectorAll('[data-upg-gun-stat]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const key = (btn as HTMLElement).dataset.upgGunStat as keyof NonNullable<ItemStack['gunUpgrades']>;
+        const owned = this.collectAllOwnedWeapons();
+        const entry = owned.find((g) => g.st.uid === this.selectedGunUid);
+        if (!entry || !key) return;
+        const st = entry.st;
+        const curLv = getWeaponStatLv(st, key);
+        const cost = getWeaponStatUpgradeCost(curLv);
+        if (!cost) return;
+        if (
+          this.save.rubles < cost.rubles ||
+          this.countOwnedItemEverywhere('gun_parts') < cost.parts ||
+          this.countOwnedItemEverywhere('scrap_bolts') < cost.bolts ||
+          this.countOwnedItemEverywhere('precision_alloy') < cost.alloy
+        ) {
+          this.sound.playError();
+          this.showBunker('⚠️ 卢布或强化材料不足！');
+          return;
+        }
+        this.save.rubles -= cost.rubles;
+        if (cost.parts > 0) this.consumeOwnedItemEverywhere('gun_parts', cost.parts);
+        if (cost.bolts > 0) this.consumeOwnedItemEverywhere('scrap_bolts', cost.bolts);
+        if (cost.alloy > 0) this.consumeOwnedItemEverywhere('precision_alloy', cost.alloy);
+        if (!st.gunUpgrades) st.gunUpgrades = {};
+        st.gunUpgrades[key] = cost.nextLv;
+        const eff = computeWeaponStats(st)!;
+        if (key === 'mag' && (st.mag ?? 0) > eff.magSize) st.mag = eff.magSize;
+        persistSave(this.save);
+        this.sound.playQuestComplete();
+        const meta = WEAPON_UPGRADE_STAT_LIST.find((x) => x.key === key);
+        this.showBunker(`⚡ 强化成功！【${ITEMS[st.itemId]?.cnName}】${meta?.label ?? key} → Lv.${cost.nextLv}/10！`);
+      });
+    });
+
+    this.root.querySelectorAll('[data-upg-mod-installed]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const slot = (btn as HTMLElement).dataset.upgModInstalled as ModSlot;
+        const owned = this.collectAllOwnedWeapons();
+        const entry = owned.find((g) => g.st.uid === this.selectedGunUid);
+        if (!entry || !slot || !entry.st.mods?.[slot]) return;
+        const st = entry.st;
+        const curLv = st.modLevels?.[slot] ?? 0;
+        const cost = getAttachUpgradeCost(curLv);
+        if (!cost) return;
+        if (
+          this.save.rubles < cost.rubles ||
+          this.countOwnedItemEverywhere('gun_parts') < cost.parts ||
+          this.countOwnedItemEverywhere('precision_alloy') < cost.alloy
+        ) {
+          this.sound.playError();
+          this.showBunker('⚠️ 卢布或配件强化材料不足！');
+          return;
+        }
+        this.save.rubles -= cost.rubles;
+        if (cost.parts > 0) this.consumeOwnedItemEverywhere('gun_parts', cost.parts);
+        if (cost.alloy > 0) this.consumeOwnedItemEverywhere('precision_alloy', cost.alloy);
+        if (!st.modLevels) st.modLevels = {};
+        st.modLevels[slot] = cost.nextLv;
+        persistSave(this.save);
+        this.sound.playQuestComplete();
+        const mDef = ITEMS[st.mods?.[slot] ?? ''];
+        this.showBunker(`🧩 配件强化成功！【${mDef?.cnName ?? slot}】已升至 +${cost.nextLv}/10！`);
+      });
+    });
+
+    this.root.querySelectorAll('[data-upg-mod-inv]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const uid = (btn as HTMLElement).dataset.upgModInv;
+        if (!uid) return;
+        let ownerList: ItemStack[] | null = null;
+        let idx = -1;
+        for (const list of [this.save.stashItems, this.save.backpackItems, this.save.safeBoxItems]) {
+          const i = list.findIndex((x) => x.uid === uid);
+          if (i !== -1) {
+            ownerList = list;
+            idx = i;
+            break;
+          }
+        }
+        if (!ownerList || idx === -1) return;
+        const target = ownerList[idx];
+        const mDef = ITEMS[target.itemId];
+        if (!mDef?.attachment) return;
+        const curLv = getAttachLv(target);
+        const cost = getAttachUpgradeCost(curLv);
+        if (!cost) return;
+        if (
+          this.save.rubles < cost.rubles ||
+          this.countOwnedItemEverywhere('gun_parts') < cost.parts ||
+          this.countOwnedItemEverywhere('precision_alloy') < cost.alloy
+        ) {
+          this.sound.playError();
+          this.showBunker('⚠️ 卢布或配件强化材料不足！');
+          return;
+        }
+        this.save.rubles -= cost.rubles;
+        if (cost.parts > 0) this.consumeOwnedItemEverywhere('gun_parts', cost.parts);
+        if (cost.alloy > 0) this.consumeOwnedItemEverywhere('precision_alloy', cost.alloy);
+        if (target.count > 1) {
+          target.count -= 1;
+          const upgCopy = createItemStack(target.itemId, 1);
+          upgCopy.attachLv = cost.nextLv;
+          const bpD = getBackpackGridDims(this.save);
+          if (!tryStoreInList(this.save.stashItems, getStashCapacity(this.save) + 12, upgCopy)) {
+            tryStoreInSpatialGrid(this.save.backpackItems, bpD.cols, bpD.rows, upgCopy);
+          }
+        } else {
+          target.attachLv = cost.nextLv;
+        }
+        persistSave(this.save);
+        this.sound.playQuestComplete();
+        this.showBunker(`🧩 配件强化成功！【${mDef.cnName}】已升至 +${cost.nextLv}/10！`);
+      });
+    });
+
+    this.root.querySelector('#btn-art-craft-part')?.addEventListener('click', () => {
+      if (this.save.rubles < 1800 || this.countOwnedItemEverywhere('artifact_shard') < 3) {
+        this.sound.playError();
+        this.showBunker('⚠️ 需要 3 个神器碎片 + ₽1,800！');
+        return;
+      }
+      this.save.rubles -= 1800;
+      this.consumeOwnedItemEverywhere('artifact_shard', 3);
+      const bpD = getBackpackGridDims(this.save);
+      const part = createItemStack('artifact_part', 1);
+      if (!tryStoreInList(this.save.stashItems, getStashCapacity(this.save) + 12, part)) {
+        tryStoreInSpatialGrid(this.save.backpackItems, bpD.cols, bpD.rows, part);
+      }
+      persistSave(this.save);
+      this.sound.playQuestComplete();
+      this.showBunker('💎 凝炼成功！获得【神器部件 ×1】！');
+    });
+
+    this.root.querySelector('#btn-art-craft-pod')?.addEventListener('click', () => {
+      if (this.save.rubles < 4500 || this.countOwnedItemEverywhere('artifact_part') < 2) {
+        this.sound.playError();
+        this.showBunker('⚠️ 需要 2 个神器部件 + ₽4,500！');
+        return;
+      }
+      this.save.rubles -= 4500;
+      this.consumeOwnedItemEverywhere('artifact_part', 2);
+      const pool = ['art_medusa', 'art_sparkler', 'art_crystal_thorn', 'art_soul', 'art_nightstar', 'art_compass'];
+      const pickedId = pool[Math.floor(Math.random() * pool.length)];
+      const art = createItemStack(pickedId, 1);
+      art.artifactTier = 2;
+      const bpD = getBackpackGridDims(this.save);
+      if (!tryStoreInList(this.save.stashItems, getStashCapacity(this.save) + 12, art)) {
+        tryStoreInSpatialGrid(this.save.backpackItems, bpD.cols, bpD.rows, art);
+      }
+      persistSave(this.save);
+      this.sound.playQuestComplete();
+      this.showBunker(`🔮 凝炼成功！获得【残破神器】${ITEMS[pickedId]?.cnName}！`);
+    });
+
+    const getAllArtStacks = (): ItemStack[] => [
+      ...(this.save.loadout.artifact1 ? [this.save.loadout.artifact1] : []),
+      ...(this.save.loadout.artifact2 ? [this.save.loadout.artifact2] : []),
+      ...this.save.stashItems,
+      ...this.save.backpackItems,
+      ...this.save.safeBoxItems
+    ];
+    const removeArtByUid = (uid: string): ItemStack | null => {
+      if (this.save.loadout.artifact1?.uid === uid) {
+        const s = this.save.loadout.artifact1;
+        this.save.loadout.artifact1 = null;
+        return s;
+      }
+      if (this.save.loadout.artifact2?.uid === uid) {
+        const s = this.save.loadout.artifact2;
+        this.save.loadout.artifact2 = null;
+        return s;
+      }
+      for (const list of [this.save.stashItems, this.save.backpackItems, this.save.safeBoxItems]) {
+        const idx = list.findIndex((x) => x.uid === uid);
+        if (idx !== -1) return list.splice(idx, 1)[0];
+      }
+      return null;
+    };
+
     this.root.querySelectorAll('[data-upgrade-artifact]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const uid = (btn as HTMLElement).dataset.upgradeArtifact;
         if (!uid) return;
-        const allStacks: ItemStack[] = [
-          ...(this.save.loadout.artifact1 ? [this.save.loadout.artifact1] : []),
-          ...(this.save.loadout.artifact2 ? [this.save.loadout.artifact2] : []),
-          ...this.save.stashItems,
-          ...this.save.backpackItems,
-          ...this.save.safeBoxItems
-        ];
-        const target = allStacks.find((s) => s.uid === uid);
+        const target = getAllArtStacks().find((s) => s.uid === uid);
         if (!target || !ITEMS[target.itemId]?.artifact) return;
         const cost = getArtifactUpgradeCost(target);
         if (!cost) return;
@@ -3331,12 +3846,112 @@ export class GameUI {
           this.showBunker(`⚠️ 军工合金钢材不足（需要 ${cost.alloy} 个）！`);
           return;
         }
+        if (cost.shards > 0 && this.countOwnedItemEverywhere('artifact_shard') < cost.shards) {
+          this.sound.playError();
+          this.showBunker(`⚠️ 神器碎片不足（需要 ${cost.shards} 个）！`);
+          return;
+        }
         this.save.rubles -= cost.rubles;
         if (cost.alloy > 0) this.consumeOwnedItemEverywhere('precision_alloy', cost.alloy);
+        if (cost.shards > 0) this.consumeOwnedItemEverywhere('artifact_shard', cost.shards);
         target.artifactLv = cost.nextLv;
         persistSave(this.save);
         this.sound.playQuestComplete();
         this.showBunker(`✨ 神器共鸣升级成功！【${ITEMS[target.itemId]?.cnName}】已升至 Lv.${cost.nextLv}/${MAX_ARTIFACT_LV}！`);
+      });
+    });
+
+    this.root.querySelectorAll('[data-fuse-same-art]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const uid = (btn as HTMLElement).dataset.fuseSameArt;
+        if (!uid) return;
+        const all = getAllArtStacks();
+        const target = all.find((s) => s.uid === uid);
+        if (!target || !ITEMS[target.itemId]?.artifact) return;
+        const tier = getArtifactTier(target);
+        const fee = getArtifactSameTierFuseFee(tier);
+        if (!fee) return;
+        const partner = all.find(
+          (s) => s.uid !== uid && ITEMS[s.itemId]?.artifact && getArtifactTier(s) === tier
+        );
+        if (!partner) {
+          this.sound.playError();
+          this.showBunker('⚠️ 缺少另一件同品阶神器用于融合！');
+          return;
+        }
+        if (this.save.rubles < fee.rubles || this.countOwnedItemEverywhere('precision_alloy') < fee.alloy) {
+          this.sound.playError();
+          this.showBunker('⚠️ 融合所需卢布或军工合金不足！');
+          return;
+        }
+        this.save.rubles -= fee.rubles;
+        if (fee.alloy > 0) this.consumeOwnedItemEverywhere('precision_alloy', fee.alloy);
+        const partnerLv = getArtifactLevel(partner);
+        removeArtByUid(partner.uid);
+        target.artifactTier = fee.nextTier;
+        target.artifactLv = Math.max(getArtifactLevel(target), partnerLv);
+        persistSave(this.save);
+        this.sound.playQuestComplete();
+        this.showBunker(`🔥 融合升阶成功！【${ITEMS[target.itemId]?.cnName}】已晋升为【${getArtifactTierMeta(fee.nextTier).name}】！`);
+      });
+    });
+
+    this.root.querySelectorAll('[data-fuse-mat-art]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const uid = (btn as HTMLElement).dataset.fuseMatArt;
+        if (!uid) return;
+        const target = getAllArtStacks().find((s) => s.uid === uid);
+        if (!target || !ITEMS[target.itemId]?.artifact) return;
+        const tier = getArtifactTier(target);
+        const cost = getArtifactDirectFuseCost(tier);
+        if (!cost) return;
+        if (
+          this.save.rubles < cost.rubles ||
+          this.countOwnedItemEverywhere('artifact_shard') < cost.shards ||
+          this.countOwnedItemEverywhere('artifact_part') < cost.parts ||
+          this.countOwnedItemEverywhere('precision_alloy') < cost.alloy
+        ) {
+          this.sound.playError();
+          this.showBunker('⚠️ 材料升阶所需卢布或碎片/部件/合金不足！');
+          return;
+        }
+        this.save.rubles -= cost.rubles;
+        if (cost.shards > 0) this.consumeOwnedItemEverywhere('artifact_shard', cost.shards);
+        if (cost.parts > 0) this.consumeOwnedItemEverywhere('artifact_part', cost.parts);
+        if (cost.alloy > 0) this.consumeOwnedItemEverywhere('precision_alloy', cost.alloy);
+        target.artifactTier = cost.nextTier;
+        persistSave(this.save);
+        this.sound.playQuestComplete();
+        this.showBunker(`✨ 神器升阶成功！【${ITEMS[target.itemId]?.cnName}】已晋升为【${getArtifactTierMeta(cost.nextTier).name}】！`);
+      });
+    });
+
+    this.root.querySelectorAll('[data-salvage-art]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const uid = (btn as HTMLElement).dataset.salvageArt;
+        if (!uid) return;
+        const removed = removeArtByUid(uid);
+        if (!removed) return;
+        const tier = getArtifactTier(removed);
+        const y = getArtifactSalvageYield(tier, getArtifactLevel(removed));
+        const bpD = getBackpackGridDims(this.save);
+        if (y.shards > 0) {
+          const sh = createItemStack('artifact_shard', y.shards);
+          if (!tryStoreInList(this.save.stashItems, getStashCapacity(this.save) + 12, sh)) {
+            tryStoreInSpatialGrid(this.save.backpackItems, bpD.cols, bpD.rows, sh);
+          }
+        }
+        if (y.parts > 0) {
+          const pt = createItemStack('artifact_part', y.parts);
+          if (!tryStoreInList(this.save.stashItems, getStashCapacity(this.save) + 12, pt)) {
+            tryStoreInSpatialGrid(this.save.backpackItems, bpD.cols, bpD.rows, pt);
+          }
+        }
+        persistSave(this.save);
+        this.sound.playUiClick();
+        this.showBunker(
+          `♻️ 已分解【${getArtifactTierMeta(tier).name}】${ITEMS[removed.itemId]?.cnName}：获得 碎片×${y.shards}${y.parts > 0 ? `、部件×${y.parts}` : ''}！`
+        );
       });
     });
 

@@ -181,7 +181,35 @@ export function rollContainerLoot(kind: ContainerKind, mult: number, zoneId: Zon
       { item: 'art_nightstar', weight: 1.9 * mult },
       { item: 'art_compass', weight: 0.85 * mult }
     ]);
-    out.push(createItemStack(artId, 1, false));
+    const artStack = createItemStack(artId, 1, false);
+    // Roll artifact fusion quality tier based on zone depth (0=碎片 .. 5=稀有; higher tiers via Fusion!)
+    artStack.artifactTier = deepZone
+      ? pickWeighted([
+          { item: 2 as const, weight: 18 },
+          { item: 3 as const, weight: 42 },
+          { item: 4 as const, weight: 28 },
+          { item: 5 as const, weight: 12 }
+        ])
+      : midZone
+        ? pickWeighted([
+            { item: 1 as const, weight: 18 },
+            { item: 2 as const, weight: 32 },
+            { item: 3 as const, weight: 38 },
+            { item: 4 as const, weight: 12 }
+          ])
+        : pickWeighted([
+            { item: 0 as const, weight: 20 },
+            { item: 1 as const, weight: 30 },
+            { item: 2 as const, weight: 32 },
+            { item: 3 as const, weight: 18 }
+          ]);
+    out.push(artStack);
+    if (Math.random() < (deepZone ? 0.78 : midZone ? 0.58 : 0.42)) {
+      out.push(createItemStack('artifact_shard', deepZone ? 2 : 1, false));
+    }
+    if (Math.random() < (deepZone ? 0.48 : midZone ? 0.24 : 0.08)) {
+      out.push(createItemStack('artifact_part', 1, false));
+    }
     return out;
   }
 

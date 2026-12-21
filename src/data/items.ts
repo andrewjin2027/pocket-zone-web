@@ -2439,6 +2439,34 @@ export const ITEMS: Record<string, ItemDef> = {
     icon: '📜',
     shortTag: '解锁枪械图纸',
     description: '记录苏军/禁区特制枪械工艺的图纸残卷！在改枪工作台消耗 2–5 张即可永久解锁新武器锻造图纸。'
+  },
+  artifact_shard: {
+    id: 'artifact_shard',
+    cnName: '神器碎片',
+    ruName: 'Осколок артефакта',
+    category: 'material',
+    rarity: 'rare',
+    price: 2400,
+    weightKg: 0.1,
+    maxStack: 30,
+    searchSec: 0.45,
+    icon: '💎',
+    shortTag: '神器融合材料',
+    description: '异象能量结晶崩裂后残留的微光碎片。在藏身处神器台可凝炼【神器部件】，或直接用于神器品质升阶！'
+  },
+  artifact_part: {
+    id: 'artifact_part',
+    cnName: '神器部件',
+    ruName: 'Ядро артефакта',
+    category: 'material',
+    rarity: 'epic',
+    price: 6800,
+    weightKg: 0.2,
+    maxStack: 20,
+    searchSec: 0.6,
+    icon: '🔮',
+    shortTag: '高阶神器融合材料',
+    description: '稳定的高能异象共振核心部件。2 件可凝炼为随机【残破神器】，也可用于将神器一路融合升阶至【创世神器】！'
   }
 };
 

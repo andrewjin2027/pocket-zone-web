@@ -24,6 +24,18 @@ export type WeaponClass = 'pistol' | 'smg' | 'shotgun' | 'ar' | 'sniper' | 'lmg'
 
 export type ModSlot = 'muzzle' | 'optic' | 'grip' | 'mag';
 
+export type WeaponUpgradeStatKey =
+  | 'damage'
+  | 'fireRate'
+  | 'range'
+  | 'accuracy'
+  | 'reload'
+  | 'mag'
+  | 'noise'
+  | 'mobility';
+
+export type ArtifactQualityTier = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
+
 export interface WeaponStats {
   weaponClass: WeaponClass;
   classCn: string;
@@ -205,10 +217,14 @@ export interface ItemStack {
   itemId: string;
   count: number;
   durability?: number; // For armor & weapon condition (0..100)
-  artifactLv?: number; // Artifact resonance upgrade level (1..5)
+  artifactLv?: number; // Artifact resonance upgrade level (1..10)
+  artifactTier?: ArtifactQualityTier; // 0=神器碎片 .. 3=普通 .. 8=创世神器
   mag?: number; // Loaded ammo inside weapon
   loadedAmmoId?: string; // Currently loaded ammo itemId (supports tiered ammo per caliber!)
   mods?: Partial<Record<ModSlot, string>>; // Installed attachment itemIds!
+  modLevels?: Partial<Record<ModSlot, number>>; // Installed attachment enhancement levels (0..10)!
+  attachLv?: number; // Attachment enhancement level (0..10) while in inventory!
+  gunUpgrades?: Partial<Record<WeaponUpgradeStatKey, number>>; // Per-stat weapon upgrades (0..10 each)!
   affixes?: WeaponAffix[]; // Random rolled weapon affixes (loot/craft/boss)
   inspected?: boolean; // False when unrevealed inside raid loot containers!
   alarmTriggered?: boolean; // True once this stack's security alarm has already fired!
