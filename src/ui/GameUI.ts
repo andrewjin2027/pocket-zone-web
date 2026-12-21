@@ -163,7 +163,9 @@ export class GameUI {
   private mode: 'bunker' | 'raid' | 'summary' = 'bunker';
   private bunkerTab: BunkerTab = 'deploy';
   private shopFilter: ShopFilter = 'all';
+  private shopModSlotFilter: 'all' | ModSlot = 'all';
   private stashFilter: StashFilter = 'all';
+  private stashModSlotFilter: 'all' | ModSlot = 'all';
   private stashSort: StashSortMode = 'grouped';
   private sellFilter: StashFilter = 'all';
   private selectedGunUid: string | null = null;
@@ -1299,6 +1301,35 @@ export class GameUI {
             }).join('')}
           </div>
 
+          ${
+            this.stashFilter === 'attachment'
+              ? (() => {
+                  const modItems = this.save.stashItems.filter((s) => ITEMS[s.itemId]?.category === 'attachment');
+                  const pills: Array<['all' | ModSlot, string]> = [
+                    ['all', '全部配件'],
+                    ['muzzle', '枪口'],
+                    ['optic', '瞄具'],
+                    ['grip', '握把/激光'],
+                    ['mag', '弹匣']
+                  ];
+                  return `
+                    <div class="stash-sort-bar" style="margin-top:-4px;">
+                      <span style="font-size:10px; color:#b494ff; font-weight:800;">配件槽细分：</span>
+                      ${pills
+                        .map(([k, lbl]) => {
+                          const cnt =
+                            k === 'all'
+                              ? modItems.length
+                              : modItems.filter((s) => ITEMS[s.itemId]?.attachment?.slot === k).length;
+                          return `<button class="filter-pill ${this.stashModSlotFilter === k ? 'active' : ''}" data-stash-mod-slot="${k}">${lbl} <span class="filter-count">${cnt}</span></button>`;
+                        })
+                        .join('')}
+                    </div>
+                  `;
+                })()
+              : ''
+          }
+
           <div style="font-size:11px; color:var(--pz-muted); margin-bottom:10px;">
             提示：点击【武器/护甲/背囊/神器】自动穿戴上身；点击【弹药/急救包/手雷】自动带入随身背包！
           </div>
@@ -1546,6 +1577,16 @@ export class GameUI {
             st.itemId !== installedId &&
             canAttachMod(gunStack.itemId, st.itemId).ok
         );
+        const shopCompatMods = Object.values(ITEMS)
+          .filter(
+            (it) =>
+              it.category === 'attachment' &&
+              it.attachment?.slot === slot &&
+              it.shopUnlockedLevel !== undefined &&
+              it.id !== installedId &&
+              canAttachMod(gunStack.itemId, it.id).ok
+          )
+          .sort((a, b) => (a.shopUnlockedLevel ?? 1) - (b.shopUnlockedLevel ?? 1) || a.price - b.price);
 
         return `
           <div class="mod-slot-panel" style="${instRm ? `border-color:${instRm.border};` : ''}">
@@ -1599,12 +1640,41 @@ export class GameUI {
                         `;
                       })
                       .join('')
-                  : `<div style="display:flex; justify-content:space-between; align-items:center; font-size:11px; color:#77887b; padding:4px 2px;">
-                      <span>仓库暂无其他兼容${slotMeta.find((x) => x.slot === slot)?.title.split(' ')[0]}</span>
-                      <button class="pz-btn" data-goto-shop-cat="mod" style="padding:2px 8px; font-size:10px;">🛒 去酒保购买</button>
+                  : `<div style="font-size:11px; color:#77887b; padding:3px 2px;">
+                      仓库暂无其他兼容${slotMeta.find((x) => x.slot === slot)?.title.split(' ')[0]}
                     </div>`
               }
             </div>
+
+            ${
+              shopCompatMods.length > 0
+                ? `<div style="display:flex; flex-direction:column; gap:5px; margin-top:6px; padding-top:6px; border-top:1px dashed rgba(130,155,140,0.28);">
+                    <div style="font-size:10px; font-weight:800; color:var(--pz-amber);">
+                      🛒 黑市直购并安装 (${shopCompatMods.length})：
+                    </div>
+                    ${shopCompatMods
+                      .map((mDef) => {
+                        const mRm = RARITY_META[mDef.rarity];
+                        const locked = (mDef.shopUnlockedLevel ?? 1) > this.save.level;
+                        const canBuy = !locked && this.save.rubles >= mDef.price;
+                        return `
+                          <div class="mod-compat-option" style="border-color:${locked ? '#3c464f' : mRm.border}; opacity:${locked ? '0.68' : '1'};">
+                            <div style="flex:1; min-width:0;">
+                              <div style="font-weight:800; color:${mRm.color}; display:flex; align-items:center; gap:4px; font-size:11px;">
+                                ${pxItemIcon(mDef, 13)} <span>${mDef.cnName}</span>
+                              </div>
+                              <div style="font-size:10px; color:#aebec4; margin-top:1px;">${mDef.shortTag}</div>
+                            </div>
+                            <button class="pz-btn ${canBuy ? 'pz-btn-amber' : ''}" data-buy-attach-mod="${mDef.id}:${slot}" ${canBuy ? '' : 'disabled'} style="padding:3px 8px; font-size:10px; white-space:nowrap;">
+                              ${locked ? `Lv.${mDef.shopUnlockedLevel}解锁` : `🛒 买装 ₽${mDef.price.toLocaleString()}`}
+                            </button>
+                          </div>
+                        `;
+                      })
+                      .join('')}
+                  </div>`
+                : ''
+            }
           </div>
         `;
       })
@@ -2141,6 +2211,57 @@ export class GameUI {
     this.showBunker(`🔨 锻造成功！【${def.cnName}】100%耐久！随机词条：${affixSummary}`);
   }
 
+  private buyAndAttachModToSelectedGun(modId: string, slot: ModSlot): void {
+    const owned = this.collectAllOwnedWeapons();
+    const gunEntry = owned.find((g) => g.st.uid === this.selectedGunUid);
+    if (!gunEntry) return;
+    const gunStack = gunEntry.st;
+    const modDef = ITEMS[modId];
+    if (!modDef?.attachment || modDef.attachment.slot !== slot) return;
+    if ((modDef.shopUnlockedLevel ?? 1) > this.save.level) {
+      this.sound.playError();
+      this.showBunker(`⚠️ 需要潜行者 Lv.${modDef.shopUnlockedLevel} 才能直购【${modDef.cnName}】！`);
+      return;
+    }
+    if (this.save.rubles < modDef.price) {
+      this.sound.playError();
+      this.showBunker(`⚠️ 卢布不足（需要 ₽${modDef.price.toLocaleString()}）！`);
+      return;
+    }
+    const check = canAttachMod(gunStack.itemId, modDef.id);
+    if (!check.ok) {
+      this.sound.playError();
+      this.showBunker(`⚠️ ${check.reason ?? '配件不兼容'}`);
+      return;
+    }
+
+    this.save.rubles -= modDef.price;
+    const prevModId = gunStack.mods?.[slot];
+    if (prevModId) {
+      const prevStack = createItemStack(prevModId, 1);
+      const bpD = getBackpackGridDims(this.save);
+      if (!tryStoreInList(this.save.stashItems, getStashCapacity(this.save) + 12, prevStack)) {
+        tryStoreInSpatialGrid(this.save.backpackItems, bpD.cols, bpD.rows, prevStack);
+      }
+    }
+    if (!gunStack.mods) gunStack.mods = {};
+    gunStack.mods[slot] = modDef.id;
+    const newEff = computeWeaponStats(gunStack)!;
+    if ((gunStack.mag ?? 0) > newEff.magSize) {
+      const excess = (gunStack.mag ?? 0) - newEff.magSize;
+      gunStack.mag = newEff.magSize;
+      const ammoDef = Object.values(ITEMS).find((i) => i.category === 'ammo' && i.caliber === newEff.caliber);
+      if (ammoDef && excess > 0) {
+        tryStoreInList(this.save.stashItems, getStashCapacity(this.save) + 12, createItemStack(ammoDef.id, excess));
+      }
+    }
+    persistSave(this.save);
+    this.sound.playReload(newEff.soundKind);
+    this.showBunker(
+      `🛒 已直购并安装【${modDef.cnName}】(-₽${modDef.price.toLocaleString()})${prevModId ? `（原配件已退回仓库）` : ''}！`
+    );
+  }
+
   private attachModToSelectedGun(modStackUid: string, slot: ModSlot): void {
     const owned = this.collectAllOwnedWeapons();
     const gunEntry = owned.find((g) => g.st.uid === this.selectedGunUid);
@@ -2253,8 +2374,12 @@ export class GameUI {
     if (this.stashFilter !== 'all') {
       const grp = STASH_GROUPS.find((g) => g.key === this.stashFilter)!;
       const filtered = this.save.stashItems.filter((s) => {
-        const cat = ITEMS[s.itemId]?.category;
-        return cat ? grp.match(cat) : false;
+        const def = ITEMS[s.itemId];
+        if (!def || !grp.match(def.category)) return false;
+        if (this.stashFilter === 'attachment' && this.stashModSlotFilter !== 'all') {
+          return def.attachment?.slot === this.stashModSlotFilter;
+        }
+        return true;
       });
       if (filtered.length === 0) {
         return `<div style="font-size:13px; color:#748578; padding:16px; text-align:center;">该分类【${grp.title}】下暂无物品。</div>`;
@@ -2391,7 +2516,11 @@ export class GameUI {
     const shopItems = Object.values(ITEMS).filter((it) => {
       if (it.shopUnlockedLevel === undefined) return false;
       if (this.shopFilter === 'weapon') return it.category === 'weapon';
-      if (this.shopFilter === 'mod') return it.category === 'attachment';
+      if (this.shopFilter === 'mod') {
+        if (it.category !== 'attachment') return false;
+        if (this.shopModSlotFilter !== 'all') return it.attachment?.slot === this.shopModSlotFilter;
+        return true;
+      }
       if (this.shopFilter === 'gear') return it.category === 'armor' || it.category === 'backpack';
       if (this.shopFilter === 'ammo') return it.category === 'ammo';
       if (this.shopFilter === 'med') return it.category === 'med' || it.category === 'throwable';
@@ -2431,6 +2560,31 @@ export class GameUI {
               )
               .join('')}
           </div>
+
+          ${
+            this.shopFilter === 'mod'
+              ? (() => {
+                  const pills: Array<['all' | ModSlot, string]> = [
+                    ['all', '全部配件'],
+                    ['muzzle', '枪口'],
+                    ['optic', '瞄具'],
+                    ['grip', '握把/激光'],
+                    ['mag', '弹匣']
+                  ];
+                  return `
+                    <div class="stash-sort-bar" style="margin-top:-6px;">
+                      <span style="font-size:10px; color:#b494ff; font-weight:800;">配件槽细分：</span>
+                      ${pills
+                        .map(
+                          ([k, lbl]) =>
+                            `<button class="filter-pill ${this.shopModSlotFilter === k ? 'active' : ''}" data-shop-mod-slot="${k}">${lbl}</button>`
+                        )
+                        .join('')}
+                    </div>
+                  `;
+                })()
+              : ''
+          }
 
           <div class="item-grid" style="grid-template-columns: repeat(auto-fill, minmax(195px, 1fr));">
             ${shopItems
@@ -3107,6 +3261,29 @@ export class GameUI {
         this.selectedGunUid = (el as HTMLElement).dataset.selectGun ?? null;
         this.sound.playUiClick();
         this.renderBunker();
+      });
+    });
+
+    this.root.querySelectorAll('[data-stash-mod-slot]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.stashModSlotFilter = ((btn as HTMLElement).dataset.stashModSlot as 'all' | ModSlot) || 'all';
+        this.sound.playUiClick();
+        this.renderBunker();
+      });
+    });
+
+    this.root.querySelectorAll('[data-shop-mod-slot]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.shopModSlotFilter = ((btn as HTMLElement).dataset.shopModSlot as 'all' | ModSlot) || 'all';
+        this.sound.playUiClick();
+        this.renderBunker();
+      });
+    });
+
+    this.root.querySelectorAll('[data-buy-attach-mod]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const [modId, slot] = ((btn as HTMLElement).dataset.buyAttachMod ?? '').split(':') as [string, ModSlot];
+        if (modId && slot) this.buyAndAttachModToSelectedGun(modId, slot);
       });
     });
 
