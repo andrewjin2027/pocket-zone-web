@@ -50,7 +50,6 @@ import {
   MAX_GUN_STAT_LV,
   WEAPON_UPGRADE_STAT_LIST,
   formatAttachmentSummary,
-  getArtifactDirectFuseCost,
   getArtifactSameTierFuseFee,
   getArtifactSalvageYield,
   getArtifactTier,
@@ -3155,7 +3154,7 @@ export class GameUI {
           <div>
             <strong style="font-size:15px; color:var(--pz-cyan);">✨ 神器共鸣升级与九阶融合台 (АРТЕФАКТЫ)</strong>
             <div style="font-size:11px; color:var(--pz-muted); margin-top:2px;">
-              可升级至 <strong>Lv.${MAX_ARTIFACT_LV}</strong>（每级正面增益 +16%，辐射副作用 -8%）；还可通过<strong>同阶吞噬融合</strong>或<strong>碎片/部件凝炼</strong>一路晋升至【创世神器】！
+              可升级至 <strong>Lv.${MAX_ARTIFACT_LV}</strong>（每级正面增益 +16%，辐射副作用 -8%）；<strong>同阶融合</strong>：吞噬同阶神器100%升阶（保留两者最低Lv）；<strong>材料升阶</strong>：消耗同阶神器+合金+卢布（保留主神器Lv）！
             </div>
           </div>
           <div style="display:flex; gap:6px; flex-wrap:wrap;">
@@ -3196,20 +3195,16 @@ export class GameUI {
                       (x) => x.st.uid !== st.uid && getArtifactTier(x.st) === tier
                     );
                     const sameFuseFee = getArtifactSameTierFuseFee(tier);
-                    const canSameFuse = Boolean(
+                    const canSameFuse = Boolean(sameTierPartner && sameFuseFee);
+                    const canMatFuse = Boolean(
                       sameTierPartner &&
                         sameFuseFee &&
                         this.save.rubles >= sameFuseFee.rubles &&
                         alloyOwned >= sameFuseFee.alloy
                     );
-                    const matFuseCost = getArtifactDirectFuseCost(tier);
-                    const canMatFuse = Boolean(
-                      matFuseCost &&
-                        this.save.rubles >= matFuseCost.rubles &&
-                        shardOwned >= matFuseCost.shards &&
-                        partOwned >= matFuseCost.parts &&
-                        alloyOwned >= matFuseCost.alloy
-                    );
+                    const minMergeLv = sameTierPartner
+                      ? Math.min(lv, getArtifactLevel(sameTierPartner.st))
+                      : lv;
                     const salv = getArtifactSalvageYield(tier, lv);
                     const nextTierMeta = tier < 8 ? getArtifactTierMeta((tier + 1) as typeof tier) : null;
                     return `
@@ -3236,13 +3231,13 @@ export class GameUI {
                             : `<div style="font-size:10px; color:#69e38a; text-align:center; font-weight:800;">✓ 共鸣等级已满 Lv.${MAX_ARTIFACT_LV}</div>`
                         }
                         ${
-                          nextTierMeta && sameFuseFee && matFuseCost
+                          nextTierMeta && sameFuseFee
                             ? `<div style="display:flex; flex-direction:column; gap:4px; margin-top:2px;">
                                 <button class="pz-btn ${canSameFuse ? 'pz-btn-green' : ''}" data-fuse-same-art="${st.uid}" ${canSameFuse ? '' : 'disabled'} style="width:100%; justify-content:center; padding:4px 7px; font-size:10px;">
-                                  🔥 同阶融合 →【${nextTierMeta.name}】${sameTierPartner ? `(吞噬同阶+₽${sameFuseFee.rubles.toLocaleString()}${sameFuseFee.alloy > 0 ? `+合${sameFuseFee.alloy}` : ''})` : '(缺另一件同阶神器)'}
+                                  🔥 同阶融合 →【${nextTierMeta.name}】${sameTierPartner ? `(吞噬同阶 · 保留最低Lv.${minMergeLv})` : '(缺另一件同阶神器)'}
                                 </button>
                                 <button class="pz-btn ${canMatFuse ? 'pz-btn-amber' : ''}" data-fuse-mat-art="${st.uid}" ${canMatFuse ? '' : 'disabled'} style="width:100%; justify-content:center; padding:4px 7px; font-size:10px;">
-                                  ✨ 材料升阶 →【${nextTierMeta.name}】(₽${matFuseCost.rubles.toLocaleString()}·碎${matFuseCost.shards}${matFuseCost.parts > 0 ? `·部${matFuseCost.parts}` : ''}${matFuseCost.alloy > 0 ? `·合${matFuseCost.alloy}` : ''})
+                                  ✨ 材料升阶 →【${nextTierMeta.name}】${sameTierPartner ? `(同阶+₽${sameFuseFee.rubles.toLocaleString()}${sameFuseFee.alloy > 0 ? `+合${sameFuseFee.alloy}` : ''} · 保留Lv.${lv})` : '(缺另一件同阶神器)'}
                                 </button>
                               </div>`
                             : `<div style="font-size:11px; color:#ff7a96; text-align:center; font-weight:900;">👑 已达至高品阶【创世神器】</div>`
@@ -3879,20 +3874,14 @@ export class GameUI {
           this.showBunker('⚠️ 缺少另一件同品阶神器用于融合！');
           return;
         }
-        if (this.save.rubles < fee.rubles || this.countOwnedItemEverywhere('precision_alloy') < fee.alloy) {
-          this.sound.playError();
-          this.showBunker('⚠️ 融合所需卢布或军工合金不足！');
-          return;
-        }
-        this.save.rubles -= fee.rubles;
-        if (fee.alloy > 0) this.consumeOwnedItemEverywhere('precision_alloy', fee.alloy);
         const partnerLv = getArtifactLevel(partner);
+        const nextLv = Math.min(getArtifactLevel(target), partnerLv);
         removeArtByUid(partner.uid);
         target.artifactTier = fee.nextTier;
-        target.artifactLv = Math.max(getArtifactLevel(target), partnerLv);
+        target.artifactLv = nextLv;
         persistSave(this.save);
         this.sound.playQuestComplete();
-        this.showBunker(`🔥 融合升阶成功！【${ITEMS[target.itemId]?.cnName}】已晋升为【${getArtifactTierMeta(fee.nextTier).name}】！`);
+        this.showBunker(`🔥 同阶融合成功！【${ITEMS[target.itemId]?.cnName}】已晋升为【${getArtifactTierMeta(fee.nextTier).name}】（保留最低 Lv.${nextLv}）！`);
       });
     });
 
@@ -3900,29 +3889,32 @@ export class GameUI {
       btn.addEventListener('click', () => {
         const uid = (btn as HTMLElement).dataset.fuseMatArt;
         if (!uid) return;
-        const target = getAllArtStacks().find((s) => s.uid === uid);
+        const all = getAllArtStacks();
+        const target = all.find((s) => s.uid === uid);
         if (!target || !ITEMS[target.itemId]?.artifact) return;
         const tier = getArtifactTier(target);
-        const cost = getArtifactDirectFuseCost(tier);
-        if (!cost) return;
-        if (
-          this.save.rubles < cost.rubles ||
-          this.countOwnedItemEverywhere('artifact_shard') < cost.shards ||
-          this.countOwnedItemEverywhere('artifact_part') < cost.parts ||
-          this.countOwnedItemEverywhere('precision_alloy') < cost.alloy
-        ) {
+        const fee = getArtifactSameTierFuseFee(tier);
+        if (!fee) return;
+        const partner = all.find(
+          (s) => s.uid !== uid && ITEMS[s.itemId]?.artifact && getArtifactTier(s) === tier
+        );
+        if (!partner) {
           this.sound.playError();
-          this.showBunker('⚠️ 材料升阶所需卢布或碎片/部件/合金不足！');
+          this.showBunker('⚠️ 缺少另一件同品阶神器用于材料升阶！');
           return;
         }
-        this.save.rubles -= cost.rubles;
-        if (cost.shards > 0) this.consumeOwnedItemEverywhere('artifact_shard', cost.shards);
-        if (cost.parts > 0) this.consumeOwnedItemEverywhere('artifact_part', cost.parts);
-        if (cost.alloy > 0) this.consumeOwnedItemEverywhere('precision_alloy', cost.alloy);
-        target.artifactTier = cost.nextTier;
+        if (this.save.rubles < fee.rubles || this.countOwnedItemEverywhere('precision_alloy') < fee.alloy) {
+          this.sound.playError();
+          this.showBunker('⚠️ 材料升阶所需卢布或军工合金不足！');
+          return;
+        }
+        this.save.rubles -= fee.rubles;
+        if (fee.alloy > 0) this.consumeOwnedItemEverywhere('precision_alloy', fee.alloy);
+        removeArtByUid(partner.uid);
+        target.artifactTier = fee.nextTier;
         persistSave(this.save);
         this.sound.playQuestComplete();
-        this.showBunker(`✨ 神器升阶成功！【${ITEMS[target.itemId]?.cnName}】已晋升为【${getArtifactTierMeta(cost.nextTier).name}】！`);
+        this.showBunker(`✨ 材料升阶成功！【${ITEMS[target.itemId]?.cnName}】已晋升为【${getArtifactTierMeta(fee.nextTier).name}】（保留 Lv.${getArtifactLevel(target)}）！`);
       });
     });
 
