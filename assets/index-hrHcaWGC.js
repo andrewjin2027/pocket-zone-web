@@ -567,7 +567,7 @@ var qi=Object.defineProperty;var Ui=(r,t,e)=>t in r?qi(r,t,{enumerable:!0,config
           </div>
 
           <div class="stats-strip">
-            <div class="stat-chip" style="color:var(--pz-amber);">${z("rubles",13)} ₽ ${this.save.rubles.toLocaleString()}</div>
+            <div class="stat-chip" style="color:var(--pz-amber);">${z("rubles",13)} ${this.save.rubles.toLocaleString()}</div>
             <div class="stat-chip" style="color:var(--pz-green);">${z("medal",13)} Lv.${this.save.level} (${this.save.xp}/${t})</div>
             <div class="stat-chip">${z("weight",13)} ${e}/${i} kg</div>
             <button class="pz-btn" id="btn-touch-mode">${o}</button>
