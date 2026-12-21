@@ -596,28 +596,35 @@ export class RaidAutoPilot {
         }
       }
       const isSwarmed =
-        (closeEnemies.length >= 3 && maxAngleSpread >= 1.92) || closeEnemies.length >= 5;
-      // Class-aware preferred kiting distance: Shotguns fight close & aggressive; Snipers stay far back!
+        wClass === 'shotgun'
+          ? (closeEnemies.length >= 4 && maxAngleSpread >= 2.27 && ctx.hp < ctx.maxHp * 0.72) ||
+            closeEnemies.length >= 6
+          : (closeEnemies.length >= 3 && maxAngleSpread >= 1.92) || closeEnemies.length >= 5;
+      // Class-aware preferred kiting distance: Shotguns hold point-blank & blast aggressively; Snipers stay far back!
       const closePressure =
         wClass === 'shotgun'
-          ? dist < (isSlug ? 105 : 78)
+          ? dist < (isSlug ? 85 : 54)
           : wClass === 'sniper'
             ? dist < 215
             : dist < (isRanged ? 145 : 175);
       const wantsCloser =
         wClass === 'shotgun'
-          ? dist > (isSlug ? 195 : 125)
+          ? dist > (isSlug ? 195 : 112)
           : wClass === 'sniper'
             ? false
             : dist > (wClass === 'pistol' || wClass === 'smg' ? 205 : 265);
 
-      if (isSwarmed || (closePressure && this.combatStuckTimer > 0.25) || (dist < (wClass === 'shotgun' ? 68 : 125) && !isRanged)) {
+      if (
+        isSwarmed ||
+        (closePressure && this.combatStuckTimer > 0.25) ||
+        (dist < (wClass === 'shotgun' ? (isSlug ? 68 : 48) : 125) && !isRanged)
+      ) {
         const esc = this.pickBestOpenEscapeVector(ctx, Math.atan2(-ny, -nx));
         out.moveX = esc.x;
         out.moveY = esc.y;
-        out.sprint = (isSwarmed || dist < (wClass === 'shotgun' ? 75 : 130)) && ctx.stamina > 18;
+        out.sprint = (isSwarmed || dist < (wClass === 'shotgun' ? 54 : 130)) && ctx.stamina > 18;
         if (isSwarmed) {
-          this.statusText = '🏃 遭尸群围攻，向开阔处拉开距离!';
+          this.statusText = '🏃 遭多向围攻，向开阔处突围!';
         }
       } else if (!shotClear && !acrossWater) {
         // Enemy is behind sandbag / furniture / doorway corner — strafe sideways to peek an angle!
