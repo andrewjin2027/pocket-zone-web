@@ -107,6 +107,7 @@ export interface BotContext {
   hasBagWeaponWithAmmo: boolean;
   medTotalCount: number;
   hpMedCount?: number;
+  armorDur?: number;
   isDowned?: boolean;
   flashbangCount: number;
   grenadeCount: number;
@@ -172,6 +173,7 @@ export class RaidAutoPilot {
   private fireTapToggle = false;
   private fireTapTimer = 0;
   private throwCooldown = 0;
+  private boltCooldown = 0;
   private swapCooldown = 0;
   private medRequestCooldown = 0;
   private lastEmergencyLogAt = -999;
@@ -219,6 +221,7 @@ export class RaidAutoPilot {
     this.fireTapToggle = false;
     this.fireTapTimer = 0;
     this.throwCooldown = 0;
+    this.boltCooldown = 0;
     this.swapCooldown = 0;
     this.medRequestCooldown = 0;
     this.lastEmergencyLogAt = -999;
@@ -288,6 +291,7 @@ export class RaidAutoPilot {
     this.escapeLockTimer = Math.max(0, this.escapeLockTimer - ctx.dt);
     this.fireTapTimer -= ctx.dt;
     this.throwCooldown = Math.max(0, this.throwCooldown - ctx.dt);
+    this.boltCooldown = Math.max(0, this.boltCooldown - ctx.dt);
     this.swapCooldown = Math.max(0, this.swapCooldown - ctx.dt);
     this.medRequestCooldown = Math.max(0, this.medRequestCooldown - ctx.dt);
 
@@ -1005,13 +1009,76 @@ export class RaidAutoPilot {
         goalY = targetContainer.y;
         goalKey = `cnt:${targetContainer.id}`;
         const dCont = Math.hypot(targetContainer.x - ctx.px, targetContainer.y - ctx.py);
-        if (dCont < 56 && ctx.hasLineOfSight(ctx.px, ctx.py, targetContainer.x, targetContainer.y)) {
-          aimAngle = Math.atan2(targetContainer.y - ctx.py, targetContainer.x - ctx.px);
-          out.interactJustPressed = true;
-          this.statusText = `🔍 开启搜刮 ${depthTag}：${targetContainer.nameCn}`;
-          return { input: out, aimAngle, statusText: this.statusText };
+
+        if (targetContainer.kind === 'artifact_pod') {
+          const activeAnomNearPod = ctx.map.anomalies.find(
+            (a) =>
+              a.disabledTimer <= 0 &&
+              Math.hypot(a.x - targetContainer!.x, a.y - targetContainer!.y) < 230
+          );
+          const boltWeakened = ctx.map.anomalies.some(
+            (a) =>
+              a.disabledTimer > 0 &&
+              Math.hypot(a.x - targetContainer!.x, a.y - targetContainer!.y) < 230
+          );
+          const needStamina = boltWeakened ? 26 : 36;
+          const armorReady = boltWeakened || (ctx.armorDur ?? 0) >= 12;
+
+          // Throw a free Stalker bolt [B] to freeze the nearby anomaly for 7s before harvesting!
+          if (activeAnomNearPod && !boltWeakened && this.boltCooldown <= 0) {
+            const da = Math.hypot(activeAnomNearPod.x - ctx.px, activeAnomNearPod.y - ctx.py);
+            if (da < 195 && ctx.hasLineOfSight(ctx.px, ctx.py, activeAnomNearPod.x, activeAnomNearPod.y)) {
+              const bAng = Math.atan2(activeAnomNearPod.y - ctx.py, activeAnomNearPod.x - ctx.px);
+              aimAngle = bAng;
+              let diff = bAng - ctx.aimAngle;
+              while (diff > Math.PI) diff -= Math.PI * 2;
+              while (diff < -Math.PI) diff += Math.PI * 2;
+              if (Math.abs(diff) < 0.25) {
+                out.boltJustPressed = true;
+                this.boltCooldown = 1.35;
+                this.logger.log(
+                  ctx.elapsed,
+                  'loot',
+                  `投掷螺母冻结异象以采摘神器: ${targetContainer.nameCn}`,
+                  { hp: ctx.hp, x: ctx.px, y: ctx.py }
+                );
+              }
+              this.statusText = `🔩 投掷螺母冻结异象 → ${targetContainer.nameCn}`;
+              this.logger.recordState(ctx.elapsed, this.statusText, ctx.dt, ctx.hp);
+              return { input: out, aimAngle, statusText: this.statusText };
+            }
+          }
+
+          if (dCont < 56 && ctx.hasLineOfSight(ctx.px, ctx.py, targetContainer.x, targetContainer.y)) {
+            aimAngle = Math.atan2(targetContainer.y - ctx.py, targetContainer.x - ctx.px);
+            if (!armorReady) {
+              // No armor and no frozen anomaly yet — hold briefly for bolt cooldown rather than taking backlash
+              this.statusText = `🔩 等待螺母冻结异象 → ${targetContainer.nameCn}`;
+              return { input: out, aimAngle, statusText: this.statusText };
+            }
+            if (ctx.stamina < needStamina) {
+              this.statusText = `⚡ 蓄力恢复体力(${Math.round(ctx.stamina)}/${needStamina})准备采摘神器`;
+              return { input: out, aimAngle, statusText: this.statusText };
+            }
+            out.interactJustPressed = true;
+            this.statusText = `✨ 采摘异象神器 ${depthTag}：${targetContainer.nameCn}`;
+            this.logger.log(ctx.elapsed, 'loot', `尝试采摘异象神器: ${targetContainer.nameCn}`, {
+              hp: ctx.hp,
+              x: ctx.px,
+              y: ctx.py
+            });
+            return { input: out, aimAngle, statusText: this.statusText };
+          }
+          this.statusText = `✨ 前往采摘异象神器 ${depthTag} → ${targetContainer.nameCn} (${Math.round(dCont / 18)}m)`;
+        } else {
+          if (dCont < 56 && ctx.hasLineOfSight(ctx.px, ctx.py, targetContainer.x, targetContainer.y)) {
+            aimAngle = Math.atan2(targetContainer.y - ctx.py, targetContainer.x - ctx.px);
+            out.interactJustPressed = true;
+            this.statusText = `🔍 开启搜刮 ${depthTag}：${targetContainer.nameCn}`;
+            return { input: out, aimAngle, statusText: this.statusText };
+          }
+          this.statusText = `🧭 深度探索 ${depthTag} → ${targetContainer.nameCn} (${Math.round(dCont / 18)}m)`;
         }
-        this.statusText = `🧭 深度探索 ${depthTag} → ${targetContainer.nameCn} (${Math.round(dCont / 18)}m)`;
       } else {
         const ext = this.pickBestExtraction(ctx);
         if (ext) {
@@ -1026,10 +1093,18 @@ export class RaidAutoPilot {
     // Opportunistic pass-by grab: never walk right past ANY unlooted outdoor/indoor crate within arm's reach!
     if (!shouldExtract && !out.interactJustPressed && !outOfAmmo && !lowHpEmergency && bpFillRatio < 0.96) {
       for (const c of ctx.map.containers) {
-        if (c.openedOnce || c.items.length === 0 || c.kind === 'artifact_pod') continue;
+        if (c.openedOnce || c.items.length === 0) continue;
         if (this.ignoredContainerIds.has(c.id)) continue;
         const d = Math.hypot(c.x - ctx.px, c.y - ctx.py);
         if (d < 56 && ctx.hasLineOfSight(ctx.px, ctx.py, c.x, c.y)) {
+          if (c.kind === 'artifact_pod') {
+            const boltWeakened = ctx.map.anomalies.some(
+              (a) => a.disabledTimer > 0 && Math.hypot(a.x - c.x, a.y - c.y) < 230
+            );
+            const needStam = boltWeakened ? 26 : 36;
+            if (ctx.hp < ctx.maxHp * 0.62 || ctx.stamina < needStam) continue;
+            if (!boltWeakened && (ctx.armorDur ?? 0) < 12) continue;
+          }
           const tx = Math.floor(c.x / TILE_SIZE);
           const ty = Math.floor(c.y / TILE_SIZE);
           const rid = ctx.map.roomIds[ty]?.[tx] ?? -1;
@@ -1108,9 +1183,13 @@ export class RaidAutoPilot {
     const sweepOffset = Math.sin(ctx.elapsed * 2.1) * 0.24;
     aimAngle = travelAng + sweepOffset;
 
-    // Sprint safely outdoors when stamina is healthy and NOT on barbed wire or rubble!
+    // Sprint safely outdoors when stamina is healthy, NOT on barbed wire/rubble, and NOT approaching an artifact pod!
     const footTile = ctx.map.tiles[Math.floor(ctx.py / TILE_SIZE)]?.[Math.floor(ctx.px / TILE_SIZE)];
+    const nearArtifactPod =
+      targetContainer?.kind === 'artifact_pod' &&
+      Math.hypot(targetContainer.x - ctx.px, targetContainer.y - ctx.py) < 175;
     const safeToSprint =
+      !nearArtifactPod &&
       ctx.stamina > 38 &&
       footTile !== 'barbed_wire' &&
       footTile !== 'rubble' &&
@@ -1327,7 +1406,10 @@ export class RaidAutoPilot {
 
     for (const c of ctx.map.containers) {
       if (c.openedOnce || c.items.length === 0) continue;
-      if (c.kind === 'artifact_pod') continue; // Skip high-backlash artifact pods unless manual
+      if (c.kind === 'artifact_pod') {
+        // Safely skip high-backlash artifact pods only when low HP; otherwise throw free bolts to weaken & harvest!
+        if (ctx.hp < ctx.maxHp * 0.62) continue;
+      }
       if (this.ignoredContainerIds.has(c.id)) continue;
       // Only skip wood crates when bag is nearly maxed out (keep sweeping roadside/outdoor crates!)
       if (bpFillRatio >= 0.94 && c.kind === 'wood_crate') continue;
@@ -1349,6 +1431,7 @@ export class RaidAutoPilot {
 
       if (c.nameCn.includes('首领')) priorityBonus -= 950;
       else if (c.kind === 'iron_safe') priorityBonus -= 850;
+      else if (c.kind === 'artifact_pod') priorityBonus -= 780;
       else if (c.kind === 'military_box') priorityBonus -= 340;
       else if (c.kind === 'corpse_bag') priorityBonus -= 260;
       else if (c.kind === 'med_cabinet') priorityBonus -= needsMed ? 310 : 140;
