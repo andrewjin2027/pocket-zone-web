@@ -582,7 +582,21 @@ export class RaidAutoPilot {
       const perpX = -ny * this.strafeDir;
       const perpY = nx * this.strafeDir;
       const acrossWater = threatAcrossWater(immediateThreat);
-      const isSwarmed = visibleEnemies.length >= 3 || (closeDanger !== null && visibleEnemies.length >= 2);
+      // True Multi-Directional Encirclement Check:
+      // NEVER panic-flee from 2 enemies standing in front! Only break away when attacked from 2+ flanks (angle spread >= 110°) with >= 3 close enemies, OR a 5+ mob rushing in!
+      const closeEnemies = visibleEnemies.filter((x) => x.d < 245);
+      let maxAngleSpread = 0;
+      for (let i = 0; i < closeEnemies.length; i++) {
+        const a1 = Math.atan2(closeEnemies[i].e.y - ctx.py, closeEnemies[i].e.x - ctx.px);
+        for (let j = i + 1; j < closeEnemies.length; j++) {
+          const a2 = Math.atan2(closeEnemies[j].e.y - ctx.py, closeEnemies[j].e.x - ctx.px);
+          let diff = Math.abs(a1 - a2);
+          if (diff > Math.PI) diff = Math.PI * 2 - diff;
+          if (diff > maxAngleSpread) maxAngleSpread = diff;
+        }
+      }
+      const isSwarmed =
+        (closeEnemies.length >= 3 && maxAngleSpread >= 1.92) || closeEnemies.length >= 5;
       // Class-aware preferred kiting distance: Shotguns fight close & aggressive; Snipers stay far back!
       const closePressure =
         wClass === 'shotgun'
