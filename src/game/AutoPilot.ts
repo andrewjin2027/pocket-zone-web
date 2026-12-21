@@ -8,6 +8,7 @@ import {
 import { countOccupiedGridCells } from '../core/SpatialGrid';
 import { getDistrictAtTile } from '../data/districts';
 import { ITEMS } from '../data/items';
+import { AutoPilotLogger, AutoPilotRaidReport } from './AutoPilotLogger';
 import { GeneratedRaidMap, doesTileBlockBullets, isTileWalkable } from './MapGenerator';
 import {
   EnemyKind,
@@ -128,6 +129,7 @@ export class RaidAutoPilot {
   private ignoredContainerIds = new Set<string>();
   private visitedRoomIds = new Set<number>();
   private visitedDistrictSlots = new Set<string>();
+  public readonly logger = new AutoPilotLogger();
   public statusText = '深度战术初始化中';
 
   public reset(): void {
@@ -164,7 +166,38 @@ export class RaidAutoPilot {
     this.ignoredContainerIds.clear();
     this.visitedRoomIds.clear();
     this.visitedDistrictSlots.clear();
+    this.logger.reset();
     this.statusText = '深度战术规划中';
+  }
+
+  public getExplorerCounts(): {
+    containersLooted: number;
+    corpsesLooted: number;
+    visitedRooms: number;
+    visitedDistricts: number;
+  } {
+    return {
+      containersLooted: this.lootedCount,
+      corpsesLooted: this.corpsesLootedCount,
+      visitedRooms: this.visitedRoomIds.size,
+      visitedDistricts: this.visitedDistrictSlots.size
+    };
+  }
+
+  public buildRaidReport(params: {
+    zoneId: string;
+    zoneName: string;
+    outcome: 'extracted' | 'kia' | 'mia';
+    outcomeReason: string;
+    durationSec: number;
+    killsZombies: number;
+    killsBandits: number;
+    killsBoss: number;
+  }): AutoPilotRaidReport {
+    return this.logger.buildReport({
+      ...params,
+      ...this.getExplorerCounts()
+    });
   }
 
   public step(ctx: BotContext, baseSnap: RaidInputSnapshot): BotDecision {
@@ -228,8 +261,12 @@ export class RaidAutoPilot {
         const best =
           priority.map((id) => ctx.pendingPerkChoices.find((p) => p.id === id)).find(Boolean) ??
           ctx.pendingPerkChoices[0];
-        if (best) ctx.choosePerk(best.id);
+        if (best) {
+          ctx.choosePerk(best.id);
+          this.logger.recordPerk(ctx.elapsed, best.cnName);
+        }
       }
+      this.logger.recordState(ctx.elapsed, this.statusText, ctx.dt, ctx.hp);
       return { input: out, aimAngle, statusText: this.statusText };
     }
     this.perkDelayTimer = 0;
@@ -282,6 +319,11 @@ export class RaidAutoPilot {
           if (cont.kind === 'corpse_bag' || cont.id.startsWith('boss_loot_')) {
             this.corpsesLootedCount++;
           }
+          this.logger.log(ctx.elapsed, 'loot', `开启容器: ${cont.nameCn} (${cont.items.length}件)`, {
+            hp: ctx.hp,
+            x: ctx.px,
+            y: ctx.py
+          });
         }
         this.safeStashCooldown = Math.max(0, this.safeStashCooldown - ctx.dt);
 
@@ -359,6 +401,11 @@ export class RaidAutoPilot {
       (ctx.bleeding || ctx.poisoned || ctx.radiation >= 54 || ctx.hp < ctx.maxHp * 0.62);
     if (needsMed) {
       out.smartMedJustPressed = true;
+      this.logger.recordMed(
+        ctx.elapsed,
+        `触发智能急救 (HP:${Math.round(ctx.hp)}/${Math.round(ctx.maxHp)}${ctx.bleeding ? ' 流血' : ''}${ctx.poisoned ? ' 中毒' : ''}${ctx.radiation >= 54 ? ' 高辐射' : ''})`,
+        ctx.hp
+      );
     }
 
     // 4. Weapon Maintenance: Unjam / Reload / Swap Secondary OR Backpack Weapon when empty!
@@ -368,9 +415,11 @@ export class RaidAutoPilot {
       if (ctx.hasBackupWeaponWithAmmo) {
         out.swapWeaponJustPressed = true;
         this.statusText = '🔁 当前武器无弹，切换副武器!';
+        this.logger.recordSwap(ctx.elapsed, '当前武器耗尽弹药，切换备用武器槽', ctx.hp);
       } else if (ctx.hasBagWeaponWithAmmo) {
         if (ctx.equipBackupWeaponFromBag()) {
           this.statusText = '🎒 主副无弹，已换装背包武器!';
+          this.logger.recordSwap(ctx.elapsed, '主副武器耗尽，自动换装背包武器', ctx.hp);
         }
       }
     } else if (ctx.reloadTimer <= 0) {
@@ -513,6 +562,12 @@ export class RaidAutoPilot {
         out.moveY = perpY * 0.9 + ny * 0.25;
         out.sprint = ctx.stamina > 14;
         this.statusText = '🔁 遭远程压制，切换中远距武器反击!';
+        this.logger.recordSwap(
+          ctx.elapsed,
+          `遭远程敌人(${immediateThreat.kind})距${Math.round(dist)}px压制，切至中远距武器`,
+          ctx.hp
+        );
+        this.logger.recordState(ctx.elapsed, this.statusText, ctx.dt, ctx.hp);
         this.applyMoveSmoothing(out, ctx.dt);
         return { input: out, aimAngle, statusText: this.statusText };
       }
@@ -545,6 +600,7 @@ export class RaidAutoPilot {
         if (this.combatStuckTimer > 0.9) {
           this.combatStuckTimer = 0;
           this.strafeDir *= -1;
+          this.logger.recordStuck(ctx.elapsed, `战斗横移卡位，反转方向 (vs ${immediateThreat.kind})`, ctx.px, ctx.py);
         }
       } else {
         this.lastCombatX = ctx.px;
@@ -750,6 +806,16 @@ export class RaidAutoPilot {
         out.moveX /= mLen;
         out.moveY /= mLen;
       }
+      const firedThisFrame = Boolean(out.firingHeld || out.fireJustPressed);
+      const movingAwayDot = out.moveX * -nx + out.moveY * -ny;
+      this.logger.recordCombatTick(
+        ctx.dt,
+        closeEnemies.length,
+        isRanged && dist <= 360,
+        firedThisFrame,
+        movingAwayDot > 0.5
+      );
+      this.logger.recordState(ctx.elapsed, this.statusText, ctx.dt, ctx.hp);
       this.applyMoveSmoothing(out, ctx.dt);
       return { input: out, aimAngle, statusText: this.statusText };
     }
@@ -999,6 +1065,7 @@ export class RaidAutoPilot {
       out.moveX /= norm;
       out.moveY /= norm;
     }
+    this.logger.recordState(ctx.elapsed, this.statusText, ctx.dt, ctx.hp);
     this.applyMoveSmoothing(out, ctx.dt);
 
     return { input: out, aimAngle, statusText: this.statusText };

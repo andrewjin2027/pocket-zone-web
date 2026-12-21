@@ -456,4 +456,5 @@ export interface RaidSummary {
   xpEarned: number;
   highlightItems: Array<{ itemId: string; count: number; inSafeBox: boolean }>;
   deathReason?: string;
+  autopilotReport?: import('../game/AutoPilotLogger').AutoPilotRaidReport;
 }

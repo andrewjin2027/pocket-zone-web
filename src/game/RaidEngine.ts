@@ -45,6 +45,7 @@ import { getDistrictAtTile } from '../data/districts';
 import { ITEMS, QUESTS, RARITY_META } from '../data/items';
 import { RAID_EVENT_MODIFIERS, ROGUELIKE_PERKS, rollRoguelikePerkChoices } from '../data/roguelike';
 import { RaidAutoPilot } from './AutoPilot';
+import { AutoPilotRaidReport, saveAutoPilotReport } from './AutoPilotLogger';
 import {
   GeneratedRaidMap,
   createLootWeaponWithRandomMods,
@@ -690,11 +691,18 @@ export class RaidEngine {
     this.autopilotActive = !this.autopilotActive;
     this.forceHudEmit = true;
     if (this.autopilotActive) {
-      this.autoPilot.reset();
+      if (!this.autoPilot.logger.activeInRaid) {
+        this.autoPilot.reset();
+      }
+      this.autoPilot.logger.activeInRaid = true;
+      this.autoPilot.logger.log(this.elapsed, 'state', '开启 AI 战术代打', { hp: this.hp, x: this.px, y: this.py });
       this.bagOpen = false;
       this.bigMapOpen = false;
       this.pushToast('🤖 已开启【60FPS AI战术代打】！按 [P] 或点右上角按钮随时接管！');
     } else {
+      if (this.autoPilot.logger.activeInRaid) {
+        this.autoPilot.logger.log(this.elapsed, 'state', '切回手动控制', { hp: this.hp, x: this.px, y: this.py });
+      }
       this.pushToast('🎮 已切回手动控制！');
     }
     this.sound.playUiClick();
@@ -1658,9 +1666,30 @@ export class RaidEngine {
     }
   }
 
+  private buildAndSaveAutoPilotReport(
+    zone: RaidZoneConfig,
+    outcome: 'extracted' | 'kia' | 'mia',
+    outcomeReason: string
+  ): AutoPilotRaidReport | undefined {
+    if (!this.autoPilot.logger.activeInRaid) return undefined;
+    const report = this.autoPilot.buildRaidReport({
+      zoneId: zone.id,
+      zoneName: zone.cnName,
+      outcome,
+      outcomeReason,
+      durationSec: this.elapsed,
+      killsZombies: this.killsZombies,
+      killsBandits: this.killsBandits,
+      killsBoss: this.killsBoss
+    });
+    saveAutoPilotReport(report);
+    return report;
+  }
+
   public abortRaidToBunker(): void {
     if (!this.zone) return;
     const zone = this.zone;
+    const autopilotReport = this.buildAndSaveAutoPilotReport(zone, 'mia', '中途放弃撤离');
     this.stop();
     const relief = applyRaidDeathPenalty(this.save);
     this.onRaidFinish({
@@ -1677,7 +1706,8 @@ export class RaidEngine {
       highlightItems: this.collectSafeBoxHighlights(),
       deathReason: relief
         ? '你在禁区迷失，随身装备遗失（安全箱已保留，酒保为你发放了保底手枪补给）'
-        : '中途放弃任务，仅安全箱内物资带回地堡'
+        : '中途放弃任务，仅安全箱内物资带回地堡',
+      autopilotReport
     });
   }
 
@@ -3201,6 +3231,9 @@ export class RaidEngine {
     }
 
     // Pocket Zone Weapon Wear & Low-Durability Jamming!
+    if (this.autopilotActive) {
+      this.autoPilot.logger.recordShot();
+    }
     const curDur = st.durability ?? 100;
     const wearPerShot =
       (eff.soundKind === 'heavy'
@@ -5505,6 +5538,15 @@ export class RaidEngine {
     } else {
       this.hp -= hpDmg;
     }
+    if (this.autoPilot.logger.activeInRaid) {
+      this.autoPilot.logger.recordDamage(
+        this.elapsed,
+        hpDmg,
+        sourceLabel,
+        this.isDowned ? Math.max(0, this.fakeHp) : Math.max(0, this.hp),
+        this.isDowned
+      );
+    }
     this.hurtFlashTimer = 0.22;
     this.camShake = Math.max(this.camShake, 7);
     this.sound.playPlayerHurt();
@@ -5543,6 +5585,9 @@ export class RaidEngine {
       this.pendingDeathReason = deathReason;
       this.spawnFloatingPopup(this.px, this.py - 36, '💔 濒死假血! 速按[3/5]急救!', '#ffaa38');
       this.pushToast('🚨 进入濒死状态！假血每秒流失 10%（10秒内归零即死亡），立刻使用医疗包恢复正常生命！');
+      if (this.autoPilot.logger.activeInRaid) {
+        this.autoPilot.logger.recordDowned(this.elapsed, deathReason, this.px, this.py);
+      }
       if (this.autopilotActive) {
         this.emergencyStashValuablesToSafeBox();
       }
@@ -5751,6 +5796,7 @@ export class RaidEngine {
     addPlayerXp(this.save, xpEarned);
     persistSave(this.save);
 
+    const autopilotReport = this.buildAndSaveAutoPilotReport(zone, 'extracted', ext.nameCn);
     this.sound.playQuestComplete();
     this.onRaidFinish({
       extracted: true,
@@ -5763,13 +5809,15 @@ export class RaidEngine {
       lootedValue: netLootedValue,
       safeBoxValue: this.computeSafeBoxValue(),
       xpEarned,
-      highlightItems: this.collectAllCarriedHighlights()
+      highlightItems: this.collectAllCarriedHighlights(),
+      autopilotReport
     });
   }
 
   private handlePlayerDeath(reason: string): void {
     if (!this.zone) return;
     const zone = this.zone;
+    const autopilotReport = this.buildAndSaveAutoPilotReport(zone, 'kia', reason);
     this.stop();
 
     const safeValue = this.computeSafeBoxValue();
@@ -5792,7 +5840,8 @@ export class RaidEngine {
       highlightItems: safeHighlights,
       deathReason: grantedRelief
         ? `${reason}（🔒 安全箱物资已成功带回，酒保为你补充了免费保底手枪套装）`
-        : `${reason}（随身装备遗失在禁区，🔒 安全箱内物资已 100% 保留！）`
+        : `${reason}（随身装备遗失在禁区，🔒 安全箱内物资已 100% 保留！）`,
+      autopilotReport
     });
   }
 

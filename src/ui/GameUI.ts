@@ -54,6 +54,12 @@ import {
   scoreAttachmentForGun
 } from '../core/WeaponSystems';
 import { ITEMS, QUESTS, RAID_ZONES, RARITY_META } from '../data/items';
+import {
+  AutoPilotRaidReport,
+  clearAutoPilotLogHistory,
+  formatAutoPilotReportText,
+  loadAutoPilotLogHistory
+} from '../game/AutoPilotLogger';
 import { RaidEngine, RaidHudState } from '../game/RaidEngine';
 import {
   ItemCategory,
@@ -374,6 +380,11 @@ export class GameUI {
             <div class="stat-chip">${pxIcon('weight', 13)} ${weight}/${maxWeight} kg</div>
             <button class="pz-btn" id="btn-touch-mode">${touchLabel}</button>
             <button class="pz-btn" id="btn-mute">${this.sound.isMuted() ? `${pxIcon('sound_off', 13)} 静音` : `${pxIcon('sound_on', 13)} 音效`}</button>
+            ${
+              loadAutoPilotLogHistory().length > 0
+                ? `<button class="pz-btn" id="btn-ap-logs" title="查看最近 5 局 AI 代打战报与分析日志">${pxIcon('ai_bot', 13)} AI战报 (${loadAutoPilotLogHistory().length})</button>`
+                : ''
+            }
           </div>
         </div>
 
@@ -3184,6 +3195,11 @@ export class GameUI {
       this.renderBunker();
     });
 
+    this.root.querySelector('#btn-ap-logs')?.addEventListener('click', () => {
+      this.sound.playUiClick();
+      this.openAutoPilotLogHistoryModal();
+    });
+
     this.root.querySelectorAll('[data-tab]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.bunkerTab = (btn as HTMLElement).dataset.tab as BunkerTab;
@@ -5004,6 +5020,199 @@ export class GameUI {
     }
   }
 
+  private renderAutoPilotReportCardHtml(r: AutoPilotRaidReport, expanded = false): string {
+    const fmtTime = (sec: number) => {
+      const m = Math.floor(sec / 60);
+      const s = Math.floor(sec % 60);
+      return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+    };
+    const topDmg = Object.entries(r.damageBySource)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 4);
+    const evRows = r.events
+      .map((ev) => {
+        const col =
+          ev.type === 'damage' || ev.type === 'downed' || ev.type === 'death'
+            ? '#ff747d'
+            : ev.type === 'swap' || ev.type === 'stuck'
+              ? '#ffd966'
+              : ev.type === 'extract' || ev.type === 'perk'
+                ? '#72e39a'
+                : '#b6c4cf';
+        const hpStr = ev.hp !== undefined ? ` <span style="color:#8ea1ad;">[HP:${ev.hp}]</span>` : '';
+        return `<div style="font-size:11px; font-family:var(--pz-mono); line-height:1.45; color:${col}; border-bottom:1px dashed rgba(255,255,255,0.06); padding:2px 0;">
+          <span style="color:#6e808c;">[${fmtTime(ev.t)}]</span> <span style="color:#8fa3b0;">${ev.type}</span>${hpStr} ${ev.msg}
+        </div>`;
+      })
+      .join('');
+
+    return `
+      <div class="ap-report-card" style="margin-top:14px; background:#0f1417; border:1px solid #2e404d; border-radius:2px; padding:12px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+          <div style="font-size:12px; font-weight:800; color:#7de2ff; display:flex; align-items:center; gap:5px;">
+            ${pxIcon('ai_bot', 13)} AI代打战报与分析日志
+            <span style="color:#7c8f9c; font-weight:600; font-family:var(--pz-mono);">· ${r.zoneName} · ${fmtTime(r.durationSec)}</span>
+          </div>
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            <button class="pz-btn" data-ap-copy style="padding:4px 9px; font-size:11px;">📋 复制战报</button>
+            <button class="pz-btn" data-ap-dl style="padding:4px 9px; font-size:11px;">💾 下载JSON</button>
+            <button class="pz-btn" data-ap-toggle style="padding:4px 9px; font-size:11px;">${expanded ? '🔼 收起明细' : `📜 展开明细 (${r.events.length})`}</button>
+          </div>
+        </div>
+
+        <div style="display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); gap:6px; margin-top:9px; font-size:11px; font-family:var(--pz-mono);">
+          <div style="background:#141b20; padding:5px 7px; border:1px solid #25313a;">开火 <strong style="color:#f5d57d;">${r.shotsFired}</strong></div>
+          <div style="background:#141b20; padding:5px 7px; border:1px solid #25313a;">承伤 <strong style="color:#ff747d;">${r.damageTakenTotal}</strong></div>
+          <div style="background:#141b20; padding:5px 7px; border:1px solid #25313a;">切枪 <strong style="color:#7de2ff;">${r.weaponSwaps}</strong> · 药 <strong>${r.medsUsed}</strong></div>
+          <div style="background:#141b20; padding:5px 7px; border:1px solid #25313a;">卡位 <strong style="color:${r.stuckEvents > 0 ? '#ffd966' : '#72e39a'};">${r.stuckEvents}</strong> · 濒死 <strong style="color:${r.downedCount > 0 ? '#ff747d' : '#72e39a'};">${r.downedCount}</strong></div>
+          <div style="background:#141b20; padding:5px 7px; border:1px solid #25313a; grid-column:span 2;">远程未开火 <strong style="color:${r.passiveNoFireSec >= 2 ? '#ff9854' : '#72e39a'};">${r.passiveNoFireSec.toFixed(1)}s</strong> · 压制后退未开火 <strong style="color:${r.backpedalUnderFireSec >= 1.5 ? '#ff747d' : '#72e39a'};">${r.backpedalUnderFireSec.toFixed(1)}s</strong></div>
+          <div style="background:#141b20; padding:5px 7px; border:1px solid #25313a; grid-column:span 2;">搜刮 <strong>${r.containersLooted}</strong>箱(包${r.corpsesLooted}) · <strong>${r.visitedDistricts}</strong>区/<strong>${r.visitedRooms}</strong>房</div>
+        </div>
+
+        ${
+          r.diagnostics.length > 0
+            ? `<div style="margin-top:8px; padding:7px 9px; background:rgba(255,176,56,0.09); border:1px solid rgba(255,176,56,0.32); font-size:11px; color:#ffd78a; line-height:1.5;">
+                ${r.diagnostics.map((d) => `<div>${d}</div>`).join('')}
+              </div>`
+            : `<div style="margin-top:8px; font-size:11px; color:#72e39a;">✅ 本局未检测到明显风控异常（无长时间未开火/反复卡位）。</div>`
+        }
+
+        ${
+          topDmg.length > 0
+            ? `<div style="margin-top:7px; display:flex; gap:6px; flex-wrap:wrap; font-size:11px; font-family:var(--pz-mono);">
+                <span style="color:#8ea1ad;">主要承伤：</span>
+                ${topDmg
+                  .map(([src, amt]) => {
+                    const pct = r.damageTakenTotal > 0 ? Math.round((amt / r.damageTakenTotal) * 100) : 0;
+                    return `<span style="background:#1c1618; border:1px solid #44272c; padding:1px 6px; color:#ff9aa1;">${src} -${amt} (${pct}%)</span>`;
+                  })
+                  .join('')}
+              </div>`
+            : ''
+        }
+
+        <div data-ap-events style="display:${expanded ? 'block' : 'none'}; margin-top:8px; max-height:240px; overflow-y:auto; background:#090c0e; border:1px solid #222d35; padding:7px 9px;">
+          ${evRows || '<div style="font-size:11px; color:#7c8f9c;">无事件记录</div>'}
+        </div>
+      </div>
+    `;
+  }
+
+  private bindAutoPilotReportActions(host: HTMLElement, r: AutoPilotRaidReport): void {
+    const copyBtn = host.querySelector('[data-ap-copy]') as HTMLButtonElement | null;
+    const dlBtn = host.querySelector('[data-ap-dl]') as HTMLButtonElement | null;
+    const toggleBtn = host.querySelector('[data-ap-toggle]') as HTMLButtonElement | null;
+    const evBox = host.querySelector('[data-ap-events]') as HTMLElement | null;
+
+    copyBtn?.addEventListener('click', async () => {
+      const text = formatAutoPilotReportText(r);
+      try {
+        await navigator.clipboard.writeText(text);
+        copyBtn.textContent = '✅ 已复制战报';
+      } catch {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+        copyBtn.textContent = '✅ 已复制战报';
+      }
+      this.sound.playUiClick();
+      setTimeout(() => {
+        if (copyBtn.isConnected) copyBtn.textContent = '📋 复制战报';
+      }, 1600);
+    });
+
+    dlBtn?.addEventListener('click', () => {
+      const blob = new Blob([JSON.stringify(r, null, 2)], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `pz-autopilot-${r.zoneId}-${Date.now()}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      this.sound.playUiClick();
+    });
+
+    toggleBtn?.addEventListener('click', () => {
+      if (!evBox) return;
+      const open = evBox.style.display === 'none';
+      evBox.style.display = open ? 'block' : 'none';
+      toggleBtn.textContent = open ? '🔼 收起明细' : `📜 展开明细 (${r.events.length})`;
+      this.sound.playUiClick();
+    });
+  }
+
+  private openAutoPilotLogHistoryModal(): void {
+    document.getElementById('ap-history-modal')?.remove();
+    const history = loadAutoPilotLogHistory();
+    let selectedIdx = 0;
+
+    const modal = document.createElement('div');
+    modal.id = 'ap-history-modal';
+    modal.className = 'raid-overlay-modal';
+    modal.style.cssText = 'position:fixed; inset:0; z-index:999; display:flex; align-items:center; justify-content:center; padding:16px;';
+
+    const draw = () => {
+      const cur = history[selectedIdx] ?? null;
+      modal.innerHTML = `
+        <div class="panel-card" style="width:min(820px, 96vw); max-height:90vh; overflow-y:auto; padding:16px; border-color:#3d5668;">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
+            <strong style="font-size:15px; color:#eef3f6; display:flex; align-items:center; gap:6px;">${pxIcon('ai_bot', 14)} 最近 AI 代打战报（最多保留 5 局）</strong>
+            <div style="display:flex; gap:6px;">
+              ${history.length > 0 ? `<button class="pz-btn" id="ap-clear-all" style="font-size:11px; color:#ff9aa1;">🗑 清空</button>` : ''}
+              <button class="pz-btn pz-btn-green" id="ap-close-modal" style="font-size:12px;">✕ 关闭</button>
+            </div>
+          </div>
+          ${
+            history.length === 0
+              ? `<div style="padding:24px; text-align:center; color:#8ea1ad; font-size:13px;">暂无 AI 代打战报。进图按 <strong>[P]</strong> 开启代打后，结算时会自动生成分析日志。</div>`
+              : `
+                <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:6px;">
+                  ${history
+                    .map((item, idx) => {
+                      const badge =
+                        item.outcome === 'extracted' ? '🟢' : item.outcome === 'kia' ? '🔴' : '🟡';
+                      return `<button class="pz-btn ${idx === selectedIdx ? 'pz-btn-amber' : ''}" data-ap-idx="${idx}" style="font-size:11px; padding:4px 8px;">${badge} ${item.zoneName} · ${item.createdAt.slice(11, 16)}</button>`;
+                    })
+                    .join('')}
+                </div>
+                ${cur ? this.renderAutoPilotReportCardHtml(cur, true) : ''}
+              `
+          }
+        </div>
+      `;
+
+      modal.querySelector('#ap-close-modal')?.addEventListener('click', () => {
+        this.sound.playUiClick();
+        modal.remove();
+      });
+      modal.addEventListener('click', (e) => {
+        if (e.target === modal) modal.remove();
+      });
+      modal.querySelector('#ap-clear-all')?.addEventListener('click', () => {
+        clearAutoPilotLogHistory();
+        modal.remove();
+        this.renderBunker();
+      });
+      modal.querySelectorAll('[data-ap-idx]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          selectedIdx = Number((btn as HTMLElement).dataset.apIdx ?? 0);
+          this.sound.playUiClick();
+          draw();
+        });
+      });
+      if (cur) {
+        const card = modal.querySelector('.ap-report-card') as HTMLElement | null;
+        if (card) this.bindAutoPilotReportActions(card, cur);
+      }
+    };
+
+    draw();
+    document.body.appendChild(modal);
+  }
+
   // ===================== RAID EXTRACTION / KIA SUMMARY SCREEN =====================
   private renderSummary(): void {
     const s = this.lastSummary;
@@ -5014,7 +5223,7 @@ export class GameUI {
 
     this.root.innerHTML = `
       <div class="bunker-screen" style="align-items:center; justify-content:center; padding:16px;">
-        <div class="panel-card" style="width:min(640px, 96vw); padding:20px; border-color:${s.extracted ? '#69c983' : 'var(--pz-red)'}; border-top:3px solid ${s.extracted ? '#69c983' : 'var(--pz-red)'};">
+        <div class="panel-card" style="width:min(760px, 96vw); max-height:94vh; overflow-y:auto; padding:20px; border-color:${s.extracted ? '#69c983' : 'var(--pz-red)'}; border-top:3px solid ${s.extracted ? '#69c983' : 'var(--pz-red)'};">
           <div style="text-align:center;">
             <div style="font-size:11px; font-weight:800; color:var(--pz-muted); font-family:var(--pz-mono); letter-spacing:0.8px;">${s.zone.ruName} · ${s.zone.cnName}</div>
             <h1 style="margin:6px 0; font-size:23px; color:${s.extracted ? '#69c983' : '#d95a63'}; letter-spacing:0.6px;">
@@ -5073,6 +5282,8 @@ export class GameUI {
               : ''
           }
 
+          ${s.autopilotReport ? this.renderAutoPilotReportCardHtml(s.autopilotReport, false) : ''}
+
           <div style="display:flex; justify-content:center; gap:10px; margin-top:18px; flex-wrap:wrap;">
             <button class="pz-btn pz-btn-green" id="btn-sum-bunker" style="padding:10px 22px; font-size:14px;">🏠 返回地堡整备入库</button>
             ${
@@ -5097,5 +5308,10 @@ export class GameUI {
     this.root.querySelector('#btn-sum-sell')?.addEventListener('click', () => {
       this.sellAllValuables();
     });
+
+    if (s.autopilotReport) {
+      const card = this.root.querySelector('.ap-report-card') as HTMLElement | null;
+      if (card) this.bindAutoPilotReportActions(card, s.autopilotReport);
+    }
   }
 }
