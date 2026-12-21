@@ -96,6 +96,7 @@ export function createDefaultSave(): PlayerSave {
     loadout: {
       primary: createItemStack('toz34', 1),
       secondary: createItemStack('pm_makarov', 1),
+      tertiary: null,
       armor: createItemStack('bandit_jacket', 1),
       backpack: createItemStack('sling_bag', 1),
       artifact1: null,
@@ -202,6 +203,7 @@ export function loadPlayerSave(): PlayerSave {
     };
     initWeaponDur(loaded.loadout.primary);
     initWeaponDur(loaded.loadout.secondary);
+    initWeaponDur(loaded.loadout.tertiary ?? null);
     for (const list of [loaded.stashItems, loaded.backpackItems, loaded.safeBoxItems, loaded.pocketSlots]) {
       for (const s of list) initWeaponDur(s);
     }
@@ -345,6 +347,7 @@ export function syncDiscoveredTrophies(save: PlayerSave): number {
   };
   check(save.loadout.primary);
   check(save.loadout.secondary);
+  check(save.loadout.tertiary);
   check(save.loadout.artifact1);
   check(save.loadout.artifact2);
   for (const list of [save.stashItems, save.safeBoxItems, save.backpackItems, save.pocketSlots]) {
@@ -633,6 +636,7 @@ export function getCurrentCarryWeightKg(save: PlayerSave): number {
   for (const eq of [
     save.loadout.primary,
     save.loadout.secondary,
+    save.loadout.tertiary ?? null,
     save.loadout.armor,
     save.loadout.backpack,
     save.loadout.artifact1,
@@ -868,6 +872,7 @@ export function consumeReserveAmmo(save: PlayerSave, caliber: AmmoCaliber, neede
 export function applyRaidDeathPenalty(save: PlayerSave): boolean {
   save.loadout.primary = null;
   save.loadout.secondary = null;
+  save.loadout.tertiary = null;
   save.loadout.armor = null;
   save.loadout.backpack = null;
   save.loadout.artifact1 = null;

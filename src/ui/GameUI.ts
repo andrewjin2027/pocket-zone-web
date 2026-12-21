@@ -63,7 +63,8 @@ import {
   PlayerSave,
   RaidSummary,
   RaidZoneConfig,
-  Rarity
+  Rarity,
+  WeaponSlotKey
 } from '../types/game';
 
 type BunkerTab = 'deploy' | 'gunsmith' | 'stash' | 'trader' | 'hideout';
@@ -306,7 +307,7 @@ export class GameUI {
       this.showBunker(`⚠️ 需要潜行者等级 Lv.${zone.unlockLevel} 才能解锁【${zone.cnName}】！`);
       return;
     }
-    if (!this.save.loadout.primary && !this.save.loadout.secondary) {
+    if (!this.save.loadout.primary && !this.save.loadout.secondary && !this.save.loadout.tertiary) {
       this.sound.playError();
       this.showBunker('⚠️ 你还没有装备任何武器！请先在【仓库】装备枪械或使用一键补给。');
       return;
@@ -1232,8 +1233,9 @@ export class GameUI {
           </div>
 
           <div class="equip-grid">
-            ${renderEquipSlot('primary', '主武器槽 (PRIMARY)', this.save.loadout.primary)}
-            ${renderEquipSlot('secondary', '副武器槽 (SECONDARY)', this.save.loadout.secondary)}
+            ${renderEquipSlot('primary', '主武器槽 [1]', this.save.loadout.primary)}
+            ${renderEquipSlot('secondary', '副武器槽 [2]', this.save.loadout.secondary)}
+            ${renderEquipSlot('tertiary', '备用武器槽 [3·Q切换]', this.save.loadout.tertiary ?? null)}
             ${renderEquipSlot('armor', '防弹衣 / 防护服', this.save.loadout.armor)}
             ${renderEquipSlot('backpack', '战术背囊', this.save.loadout.backpack)}
             ${renderEquipSlot('artifact1', '腰带神器槽 #1', this.save.loadout.artifact1)}
@@ -1392,6 +1394,9 @@ export class GameUI {
     }
     if (this.save.loadout.secondary && ITEMS[this.save.loadout.secondary.itemId]?.weapon) {
       res.push({ st: this.save.loadout.secondary, locationLabel: '🟢 已装备 · 副武器' });
+    }
+    if (this.save.loadout.tertiary && ITEMS[this.save.loadout.tertiary.itemId]?.weapon) {
+      res.push({ st: this.save.loadout.tertiary, locationLabel: '🟢 已装备 · 备用武器' });
     }
     for (const st of this.save.stashItems) {
       if (ITEMS[st.itemId]?.weapon) {
@@ -1798,7 +1803,9 @@ export class GameUI {
                 return `
                   <div style="display:flex; gap:7px; flex-wrap:wrap; margin-top:8px;">
                     ${
-                      this.save.loadout.primary?.uid !== gunStack.uid && this.save.loadout.secondary?.uid !== gunStack.uid
+                      this.save.loadout.primary?.uid !== gunStack.uid &&
+                      this.save.loadout.secondary?.uid !== gunStack.uid &&
+                      this.save.loadout.tertiary?.uid !== gunStack.uid
                         ? `<button class="pz-btn pz-btn-green" data-equip-from-bench="${gunStack.uid}">${pxIcon('gun', 12)} 立即装备</button>`
                         : `<span class="stat-chip" style="font-size:11px; color:var(--pz-green); border-color:var(--pz-green);">✓ 已装备出击</span>`
                     }
@@ -2083,7 +2090,9 @@ export class GameUI {
     if (!def?.weapon) return;
 
     const isEquipped =
-      this.save.loadout.primary?.uid === gunStack.uid || this.save.loadout.secondary?.uid === gunStack.uid;
+      this.save.loadout.primary?.uid === gunStack.uid ||
+      this.save.loadout.secondary?.uid === gunStack.uid ||
+      this.save.loadout.tertiary?.uid === gunStack.uid;
     if (owned.length <= 1) {
       this.sound.playError();
       this.showBunker('⚠️ 这是你最后一柄武器，无法分解！');
@@ -2123,6 +2132,8 @@ export class GameUI {
       this.save.loadout.primary = null;
     } else if (this.save.loadout.secondary?.uid === gunStack.uid) {
       this.save.loadout.secondary = null;
+    } else if (this.save.loadout.tertiary?.uid === gunStack.uid) {
+      this.save.loadout.tertiary = null;
     } else {
       for (const list of [this.save.stashItems, this.save.backpackItems]) {
         const idx = list.findIndex((s) => s.uid === gunStack.uid);
@@ -2978,12 +2989,13 @@ export class GameUI {
     let fullBlocked = 0;
     const activeCal1 = this.save.loadout.primary ? ITEMS[this.save.loadout.primary.itemId]?.weapon?.caliber : null;
     const activeCal2 = this.save.loadout.secondary ? ITEMS[this.save.loadout.secondary.itemId]?.weapon?.caliber : null;
+    const activeCal3 = this.save.loadout.tertiary ? ITEMS[this.save.loadout.tertiary.itemId]?.weapon?.caliber : null;
 
     for (let i = this.save.backpackItems.length - 1; i >= 0; i--) {
       const it = this.save.backpackItems[i];
       const def = ITEMS[it.itemId];
       // Keep active weapon's reserve ammo in backpack for convenience, move all loot & excess!
-      if (def?.category === 'ammo' && (def.caliber === activeCal1 || def.caliber === activeCal2)) {
+      if (def?.category === 'ammo' && (def.caliber === activeCal1 || def.caliber === activeCal2 || def.caliber === activeCal3)) {
         continue;
       }
       if (tryStoreInList(this.save.stashItems, stashCap, it)) {
@@ -3028,7 +3040,7 @@ export class GameUI {
     const bpD = getBackpackGridDims(this.save);
 
     // Ensure weapon mags are topped up (using modded extended/drum mag capacity!) & plenty of reserve ammo in backpack!
-    for (const wSlot of [this.save.loadout.primary, this.save.loadout.secondary]) {
+    for (const wSlot of [this.save.loadout.primary, this.save.loadout.secondary, this.save.loadout.tertiary]) {
       if (!wSlot) continue;
       const eff = computeWeaponStats(wSlot);
       if (!eff) continue;
@@ -3346,21 +3358,21 @@ export class GameUI {
             const st = list[idx];
             const def = ITEMS[st.itemId];
             if (!def?.weapon) return;
-            const slotKey: 'primary' | 'secondary' =
-              def.weapon.weaponClass === 'pistol' && (!this.save.loadout.secondary || this.save.loadout.primary)
+            const slotKey: WeaponSlotKey = !this.save.loadout.primary
+              ? 'primary'
+              : !this.save.loadout.secondary
                 ? 'secondary'
-                : !this.save.loadout.primary
-                  ? 'primary'
-                  : !this.save.loadout.secondary
-                    ? 'secondary'
-                    : 'primary';
+                : !this.save.loadout.tertiary
+                  ? 'tertiary'
+                  : 'primary';
             const old = this.save.loadout[slotKey];
             list.splice(idx, 1);
             this.save.loadout[slotKey] = st;
             if (old) this.save.stashItems.push(old);
             persistSave(this.save);
             this.sound.playPickup(false);
-            this.showBunker(`🔫 已将改装好的【${def.cnName}】装备至${slotKey === 'primary' ? '主武器槽' : '副武器槽'}！`);
+            const slotLabel = slotKey === 'primary' ? '主武器槽' : slotKey === 'secondary' ? '副武器槽' : '备用武器槽';
+            this.showBunker(`🔫 已将改装好的【${def.cnName}】装备至${slotLabel}！`);
             return;
           }
         }
@@ -3428,11 +3440,13 @@ export class GameUI {
         };
 
         if (def.category === 'weapon') {
-          if (def.weapon?.weaponClass === 'pistol' && (!this.save.loadout.secondary || this.save.loadout.primary)) {
-            swapSlot('secondary');
-          } else if (!this.save.loadout.primary) {
+          if (!this.save.loadout.primary) {
             swapSlot('primary');
           } else if (!this.save.loadout.secondary) {
+            swapSlot('secondary');
+          } else if (!this.save.loadout.tertiary) {
+            swapSlot('tertiary');
+          } else if (def.weapon?.weaponClass === 'pistol') {
             swapSlot('secondary');
           } else {
             swapSlot('primary');
@@ -4572,6 +4586,7 @@ export class GameUI {
 
           <div class="paperdoll-side-col">
             ${pdSlot('secondary', `${pxIcon('pistol', 10)} 副武器 [2]`, this.save.loadout.secondary)}
+            ${pdSlot('tertiary', `${pxIcon('gun', 10)} 备用武器 [Q]`, this.save.loadout.tertiary ?? null)}
             ${pdSlot('artifact2', `${pxIcon('dna', 10)} 神器槽 #2`, this.save.loadout.artifact2)}
           </div>
         </div>

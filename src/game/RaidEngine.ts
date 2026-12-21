@@ -69,6 +69,7 @@ import {
   RoguelikePerkDef,
   TileKind,
   WeaponClass,
+  WeaponSlotKey,
   WorldProp
 } from '../types/game';
 
@@ -208,7 +209,7 @@ export interface RaidHudState {
   maxWeightKg: number;
   raidTimeLeft: number;
   rubles: number;
-  activeSlot: 'primary' | 'secondary';
+  activeSlot: WeaponSlotKey;
   weaponName: string;
   weaponClass: WeaponClass | null;
   weaponDurability: number;
@@ -389,7 +390,7 @@ export class RaidEngine {
   private visionRayOutY = 0;
   private hudSyncAccum = 0;
   private forceHudEmit = true;
-  private activeWeaponSlot: 'primary' | 'secondary' = 'primary';
+  private activeWeaponSlot: WeaponSlotKey = 'primary';
   private fireCooldown = 0;
   private reloadTimer = 0;
   private reloadDuration = 1.5;
@@ -584,7 +585,11 @@ export class RaidEngine {
     this.ensureFogTexture();
     this.autoPilot.reset();
     this.autopilotActive = false;
-    this.activeWeaponSlot = this.save.loadout.primary ? 'primary' : 'secondary';
+    this.activeWeaponSlot = this.save.loadout.primary
+      ? 'primary'
+      : this.save.loadout.secondary
+        ? 'secondary'
+        : 'tertiary';
     this.fireCooldown = 0;
     this.reloadTimer = 0;
     this.weaponJammed = false;
@@ -695,11 +700,21 @@ export class RaidEngine {
     this.sound.playUiClick();
   }
 
-  public swapWeaponSlot(target?: 'primary' | 'secondary'): void {
-    const next =
-      target ?? (this.activeWeaponSlot === 'primary' ? 'secondary' : 'primary');
-    if (next === 'primary' && !this.save.loadout.primary && this.save.loadout.secondary) return;
-    if (next === 'secondary' && !this.save.loadout.secondary && this.save.loadout.primary) return;
+  public swapWeaponSlot(target?: WeaponSlotKey): void {
+    const order: WeaponSlotKey[] = ['primary', 'secondary', 'tertiary'];
+    const occupied = order.filter((k) => Boolean(this.save.loadout[k]));
+    if (occupied.length <= 1) {
+      if (occupied.length === 1) this.activeWeaponSlot = occupied[0];
+      return;
+    }
+    let next: WeaponSlotKey;
+    if (target && this.save.loadout[target]) {
+      next = target;
+    } else {
+      const curIdx = occupied.indexOf(this.activeWeaponSlot);
+      next = occupied[(curIdx + 1) % occupied.length];
+    }
+    if (next === this.activeWeaponSlot) return;
     this.activeWeaponSlot = next;
     this.reloadTimer = 0;
     this.weaponJammed = false;
@@ -748,8 +763,14 @@ export class RaidEngine {
     const pick = candidates[0];
     const pickedStack = pick.list.splice(pick.index, 1)[0];
     const pickedDef = ITEMS[pickedStack.itemId];
-    const slotKey: 'primary' | 'secondary' =
-      this.activeWeaponSlot === 'primary' || !this.save.loadout.primary ? 'primary' : 'secondary';
+    const slotKey: WeaponSlotKey =
+      !this.save.loadout.primary
+        ? 'primary'
+        : !this.save.loadout.secondary
+          ? 'secondary'
+          : !this.save.loadout.tertiary
+            ? 'tertiary'
+            : this.activeWeaponSlot;
     const displaced = this.save.loadout[slotKey];
 
     // Equip usable weapon cleanly (clear stale grid coords)
@@ -759,11 +780,13 @@ export class RaidEngine {
     this.save.loadout[slotKey] = pickedStack;
     this.activeWeaponSlot = slotKey;
 
-    // Safely store the dry displaced weapon in the other empty loadout slot, pocket, or backpack!
+    // Safely store the dry displaced weapon in another empty loadout slot, pocket, or backpack!
     if (displaced) {
-      const otherKey: 'primary' | 'secondary' = slotKey === 'primary' ? 'secondary' : 'primary';
-      if (!this.save.loadout[otherKey]) {
-        this.save.loadout[otherKey] = displaced;
+      const emptySlot = (['primary', 'secondary', 'tertiary'] as WeaponSlotKey[]).find(
+        (k) => k !== slotKey && !this.save.loadout[k]
+      );
+      if (emptySlot) {
+        this.save.loadout[emptySlot] = displaced;
       } else {
         const bpD = getBackpackGridDims(this.save);
         const putBack =
@@ -971,7 +994,7 @@ export class RaidEngine {
     if (!this.openContainer) return 0;
     const bpD = getBackpackGridDims(this.save);
     const activeCalibers = new Set<string>();
-    for (const eq of [this.save.loadout.primary, this.save.loadout.secondary]) {
+    for (const eq of [this.save.loadout.primary, this.save.loadout.secondary, this.save.loadout.tertiary]) {
       const cal = eq ? ITEMS[eq.itemId]?.weapon?.caliber : undefined;
       if (cal) activeCalibers.add(cal);
     }
@@ -1469,7 +1492,7 @@ export class RaidEngine {
   public equipItemInRaid(
     zone: 'container' | 'safebox' | 'backpack',
     uid: string,
-    preferWeaponSlot?: 'primary' | 'secondary'
+    preferWeaponSlot?: WeaponSlotKey
   ): boolean {
     const srcList =
       zone === 'container'
@@ -1493,12 +1516,12 @@ export class RaidEngine {
     if (def.category === 'weapon') {
       if (preferWeaponSlot) {
         slotKey = preferWeaponSlot;
-      } else if (def.weapon?.weaponClass === 'pistol' && (!this.save.loadout.secondary || this.save.loadout.primary)) {
-        slotKey = 'secondary';
       } else if (!this.save.loadout.primary) {
         slotKey = 'primary';
       } else if (!this.save.loadout.secondary) {
         slotKey = 'secondary';
+      } else if (!this.save.loadout.tertiary) {
+        slotKey = 'tertiary';
       } else {
         slotKey = this.activeWeaponSlot;
       }
@@ -1521,7 +1544,7 @@ export class RaidEngine {
     const equippedItem: ItemStack = { ...st, inspected: true, gridX: undefined, gridY: undefined, rotated: false };
     this.save.loadout[slotKey] = equippedItem;
 
-    if (slotKey === 'primary' || slotKey === 'secondary') {
+    if (slotKey === 'primary' || slotKey === 'secondary' || slotKey === 'tertiary') {
       this.activeWeaponSlot = slotKey;
       this.reloadTimer = 0;
       this.weaponJammed = false;
@@ -2040,20 +2063,19 @@ export class RaidEngine {
     if (this.autopilotActive) {
       const botGun = this.getActiveWeaponStack();
       const botEff = this.getCachedWeaponStats(botGun);
-      const activeKey: 'primary' | 'secondary' =
-        this.activeWeaponSlot === 'primary' && this.save.loadout.primary
+      const activeKey: WeaponSlotKey = this.save.loadout[this.activeWeaponSlot]
+        ? this.activeWeaponSlot
+        : this.save.loadout.primary
           ? 'primary'
           : this.save.loadout.secondary
             ? 'secondary'
-            : 'primary';
-      const otherKey: 'primary' | 'secondary' = activeKey === 'primary' ? 'secondary' : 'primary';
-      const otherSlot = this.save.loadout[otherKey];
-      const otherEff = otherSlot ? computeWeaponStats(otherSlot) : null;
-      const hasBackupWeaponWithAmmo = Boolean(
-        otherSlot &&
-          otherEff &&
-          ((otherSlot.mag ?? 0) > 0 || countReserveAmmo(this.save, otherEff.caliber) > 0)
-      );
+            : 'tertiary';
+      const hasBackupWeaponWithAmmo = (['primary', 'secondary', 'tertiary'] as WeaponSlotKey[]).some((k) => {
+        if (k === activeKey) return false;
+        const sl = this.save.loadout[k];
+        const slEff = sl ? computeWeaponStats(sl) : null;
+        return Boolean(sl && slEff && ((sl.mag ?? 0) > 0 || countReserveAmmo(this.save, slEff.caliber) > 0));
+      });
       const hasBagWeaponWithAmmo = this.findUsableBagWeapons().length > 0;
       const medTotalCount = this.getAllCarryMeds().reduce((s, i) => s + i.count, 0);
       const flashbangCount = [...this.save.pocketSlots, ...this.save.backpackItems]
@@ -2997,10 +3019,9 @@ export class RaidEngine {
   }
 
   private getActiveWeaponStack(): ItemStack | null {
-    const preferred =
-      this.activeWeaponSlot === 'primary' ? this.save.loadout.primary : this.save.loadout.secondary;
+    const preferred = this.save.loadout[this.activeWeaponSlot];
     if (preferred) return preferred;
-    return this.save.loadout.primary ?? this.save.loadout.secondary;
+    return this.save.loadout.primary ?? this.save.loadout.secondary ?? this.save.loadout.tertiary ?? null;
   }
 
   private startReload(): void {
@@ -5459,7 +5480,7 @@ export class RaidEngine {
     }
     // If no healing medkit remains (imminent death!), also rescue equipped guns, armor, and high-tier backpack itself!
     if (!hasHealMed) {
-      for (const key of ['primary', 'secondary', 'armor', 'backpack'] as const) {
+      for (const key of ['primary', 'secondary', 'tertiary', 'armor', 'backpack'] as const) {
         const eq = this.save.loadout[key];
         if (eq) {
           candidates.push({
@@ -5660,6 +5681,7 @@ export class RaidEngine {
     for (const eq of [
       this.save.loadout.primary,
       this.save.loadout.secondary,
+      this.save.loadout.tertiary ?? null,
       this.save.loadout.armor,
       this.save.loadout.backpack,
       this.save.loadout.artifact1,

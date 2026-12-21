@@ -172,9 +172,12 @@ export interface ItemStack {
   rotated?: boolean; // True when rotated 90 degrees (w <-> h)
 }
 
+export type WeaponSlotKey = 'primary' | 'secondary' | 'tertiary';
+
 export interface PlayerLoadout {
   primary: ItemStack | null;
   secondary: ItemStack | null;
+  tertiary?: ItemStack | null; // 3rd backup sling weapon slot!
   armor: ItemStack | null;
   backpack: ItemStack | null;
   artifact1: ItemStack | null;
