@@ -670,7 +670,88 @@ export class RaidEngine {
     this.reloadTimer = 0;
     this.weaponJammed = false;
     this.clearingJam = false;
+    this.forceHudEmit = true;
     this.sound.playUiClick();
+  }
+
+  private findUsableBagWeapons(): Array<{
+    list: ItemStack[];
+    index: number;
+    stack: ItemStack;
+    score: number;
+    source: 'backpack' | 'pockets';
+  }> {
+    const out: Array<{
+      list: ItemStack[];
+      index: number;
+      stack: ItemStack;
+      score: number;
+      source: 'backpack' | 'pockets';
+    }> = [];
+    const scan = (list: ItemStack[], source: 'backpack' | 'pockets') => {
+      for (let i = 0; i < list.length; i++) {
+        const st = list[i];
+        const def = ITEMS[st.itemId];
+        if (!def?.weapon) continue;
+        const eff = computeWeaponStats(st);
+        if (!eff) continue;
+        const mag = st.mag ?? 0;
+        const res = countReserveAmmo(this.save, eff.caliber);
+        if (mag <= 0 && res <= 0) continue;
+        const score = (mag > 0 ? 1000 : 0) + def.price * 0.02 + mag * 4 + Math.min(res, 120);
+        out.push({ list, index: i, stack: st, score, source });
+      }
+    };
+    scan(this.save.backpackItems, 'backpack');
+    scan(this.save.pocketSlots, 'pockets');
+    out.sort((a, b) => b.score - a.score);
+    return out;
+  }
+
+  public equipBackupWeaponFromBag(): boolean {
+    const candidates = this.findUsableBagWeapons();
+    if (candidates.length === 0) return false;
+    const pick = candidates[0];
+    const pickedStack = pick.list.splice(pick.index, 1)[0];
+    const pickedDef = ITEMS[pickedStack.itemId];
+    const slotKey: 'primary' | 'secondary' =
+      this.activeWeaponSlot === 'primary' || !this.save.loadout.primary ? 'primary' : 'secondary';
+    const displaced = this.save.loadout[slotKey];
+
+    // Equip usable weapon cleanly (clear stale grid coords)
+    pickedStack.gridX = undefined;
+    pickedStack.gridY = undefined;
+    pickedStack.rotated = false;
+    this.save.loadout[slotKey] = pickedStack;
+    this.activeWeaponSlot = slotKey;
+
+    // Safely store the dry displaced weapon in the other empty loadout slot, pocket, or backpack!
+    if (displaced) {
+      const otherKey: 'primary' | 'secondary' = slotKey === 'primary' ? 'secondary' : 'primary';
+      if (!this.save.loadout[otherKey]) {
+        this.save.loadout[otherKey] = displaced;
+      } else {
+        const bpD = getBackpackGridDims(this.save);
+        const putBack =
+          pick.source === 'pockets' && this.save.pocketSlots.length < 4
+            ? (this.save.pocketSlots.push(displaced), true)
+            : tryStoreInSpatialGrid(this.save.backpackItems, bpD.cols, bpD.rows, displaced);
+        if (!putBack) {
+          // Force repack so the dry weapon is NEVER lost on swap!
+          this.save.backpackItems.push(displaced);
+          autoPackSpatialGrid(this.save.backpackItems, bpD.cols, bpD.rows);
+        }
+      }
+    }
+
+    this.reloadTimer = 0;
+    this.weaponJammed = false;
+    this.clearingJam = false;
+    this.cachedWStatsKey = '';
+    this.forceHudEmit = true;
+    this.sound.playUiClick();
+    this.pushToast(`🎒 弹药耗尽，自动换装背包武器【${pickedDef?.cnName ?? '备用枪械'}】！`);
+    return true;
   }
 
   /**
@@ -1618,6 +1699,7 @@ export class RaidEngine {
             activeMag: 0,
             activeEff: null,
             hasBackupWeaponWithAmmo: false,
+            hasBagWeaponWithAmmo: false,
             medTotalCount: 0,
             flashbangCount: 0,
             grenadeCount: 0,
@@ -1633,7 +1715,8 @@ export class RaidEngine {
             lootAllContainer: () => {},
             autoPackBackpack: () => {},
             closeOverlays: () => this.closeOverlays(),
-            choosePerk: (id) => this.chooseRoguelikePerk(id)
+            choosePerk: (id) => this.chooseRoguelikePerk(id),
+            equipBackupWeaponFromBag: () => false
           },
           inp
         );
@@ -1647,14 +1730,21 @@ export class RaidEngine {
     if (this.autopilotActive) {
       const botGun = this.getActiveWeaponStack();
       const botEff = this.getCachedWeaponStats(botGun);
-      const otherSlot =
-        this.activeWeaponSlot === 'primary' ? this.save.loadout.secondary : this.save.loadout.primary;
+      const activeKey: 'primary' | 'secondary' =
+        this.activeWeaponSlot === 'primary' && this.save.loadout.primary
+          ? 'primary'
+          : this.save.loadout.secondary
+            ? 'secondary'
+            : 'primary';
+      const otherKey: 'primary' | 'secondary' = activeKey === 'primary' ? 'secondary' : 'primary';
+      const otherSlot = this.save.loadout[otherKey];
       const otherEff = otherSlot ? computeWeaponStats(otherSlot) : null;
       const hasBackupWeaponWithAmmo = Boolean(
         otherSlot &&
           otherEff &&
           ((otherSlot.mag ?? 0) > 0 || countReserveAmmo(this.save, otherEff.caliber) > 0)
       );
+      const hasBagWeaponWithAmmo = this.findUsableBagWeapons().length > 0;
       const medTotalCount = this.getAllCarryMeds().reduce((s, i) => s + i.count, 0);
       const flashbangCount = [...this.save.pocketSlots, ...this.save.backpackItems]
         .filter((i) => i.itemId === 'flashbang')
@@ -1685,6 +1775,7 @@ export class RaidEngine {
           activeMag: botGun?.mag ?? 0,
           activeEff: botEff,
           hasBackupWeaponWithAmmo,
+          hasBagWeaponWithAmmo,
           medTotalCount,
           flashbangCount,
           grenadeCount,
@@ -1717,7 +1808,8 @@ export class RaidEngine {
             this.optimizeSafeBoxAndBackpack(true);
           },
           closeOverlays: () => this.closeOverlays(),
-          choosePerk: (id) => this.chooseRoguelikePerk(id)
+          choosePerk: (id) => this.chooseRoguelikePerk(id),
+          equipBackupWeaponFromBag: () => this.equipBackupWeaponFromBag()
         },
         inp
       );

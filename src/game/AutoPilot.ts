@@ -54,6 +54,7 @@ export interface BotContext {
   activeMag: number;
   activeEff: EffectiveWeaponStats | null;
   hasBackupWeaponWithAmmo: boolean;
+  hasBagWeaponWithAmmo: boolean;
   medTotalCount: number;
   flashbangCount: number;
   grenadeCount: number;
@@ -70,6 +71,7 @@ export interface BotContext {
   autoPackBackpack: () => void;
   closeOverlays: () => void;
   choosePerk: (perkId: string) => void;
+  equipBackupWeaponFromBag: () => boolean;
 }
 
 export interface BotDecision {
@@ -318,16 +320,24 @@ export class RaidAutoPilot {
       out.smartMedJustPressed = true;
     }
 
-    // 4. Weapon Maintenance: Unjam / Reload / Swap if empty
+    // 4. Weapon Maintenance: Unjam / Reload / Swap Secondary OR Backpack Weapon when empty!
     const reserve = ctx.activeEff ? countReserveAmmo(ctx.save, ctx.activeEff.caliber) : 0;
-    if (ctx.reloadTimer <= 0) {
+    const activeCompletelyDry = !ctx.activeEff || (ctx.activeMag <= 0 && reserve <= 0);
+    if (activeCompletelyDry) {
+      if (ctx.hasBackupWeaponWithAmmo) {
+        out.swapWeaponJustPressed = true;
+        this.statusText = '🔁 当前武器无弹，切换副武器!';
+      } else if (ctx.hasBagWeaponWithAmmo) {
+        if (ctx.equipBackupWeaponFromBag()) {
+          this.statusText = '🎒 主副无弹，已换装背包武器!';
+        }
+      }
+    } else if (ctx.reloadTimer <= 0) {
       if (ctx.weaponJammed) {
         out.reloadJustPressed = true;
       } else if (ctx.activeEff && ctx.activeMag <= 0) {
         if (reserve > 0) {
           out.reloadJustPressed = true;
-        } else if (ctx.hasBackupWeaponWithAmmo) {
-          out.swapWeaponJustPressed = true;
         }
       } else if (
         ctx.activeEff &&
@@ -359,7 +369,10 @@ export class RaidAutoPilot {
 
     // Compute ammo & emergency retreat flags BEFORE combat so out-of-ammo ALWAYS retreats instead of staring!
     const outOfAmmo =
-      ctx.activeMag <= 0 && reserve <= 0 && !ctx.hasBackupWeaponWithAmmo;
+      ctx.activeMag <= 0 &&
+      reserve <= 0 &&
+      !ctx.hasBackupWeaponWithAmmo &&
+      !ctx.hasBagWeaponWithAmmo;
     const lowHpEmergency =
       this.lootedCount >= 4 && ctx.hp < ctx.maxHp * 0.36 && ctx.medTotalCount === 0;
     const threatAcrossWater = (e: BotEnemyView): boolean => {
@@ -571,7 +584,7 @@ export class RaidAutoPilot {
         goalY = targetContainer.y;
         goalKey = `cnt:${targetContainer.id}`;
         const dCont = Math.hypot(targetContainer.x - ctx.px, targetContainer.y - ctx.py);
-        if (dCont < 54 && ctx.hasLineOfSight(ctx.px, ctx.py, targetContainer.x, targetContainer.y)) {
+        if (dCont < 56 && ctx.hasLineOfSight(ctx.px, ctx.py, targetContainer.x, targetContainer.y)) {
           aimAngle = Math.atan2(targetContainer.y - ctx.py, targetContainer.x - ctx.px);
           out.interactJustPressed = true;
           this.statusText = `🔍 开启搜刮 ${depthTag}：${targetContainer.nameCn}`;
@@ -585,6 +598,26 @@ export class RaidAutoPilot {
           goalY = ext.y;
           goalKey = `ext:${ext.id}`;
           this.statusText = `🟢 全区清扫完毕 ${depthTag} → ${ext.nameCn}`;
+        }
+      }
+    }
+
+    // Opportunistic pass-by grab: never walk right past ANY unlooted outdoor/indoor crate within arm's reach!
+    if (!out.interactJustPressed && !outOfAmmo && !lowHpEmergency && bpFillRatio < 0.96) {
+      for (const c of ctx.map.containers) {
+        if (c.openedOnce || c.items.length === 0 || c.kind === 'artifact_pod') continue;
+        if (this.ignoredContainerIds.has(c.id)) continue;
+        const d = Math.hypot(c.x - ctx.px, c.y - ctx.py);
+        if (d < 56 && ctx.hasLineOfSight(ctx.px, ctx.py, c.x, c.y)) {
+          const tx = Math.floor(c.x / TILE_SIZE);
+          const ty = Math.floor(c.y / TILE_SIZE);
+          const rid = ctx.map.roomIds[ty]?.[tx] ?? -1;
+          const room = rid >= 0 ? ctx.map.rooms[rid] : undefined;
+          if (room?.lockedCardTier && !this.hasKeycardForTier(ctx.save, room.lockedCardTier)) continue;
+          aimAngle = Math.atan2(c.y - ctx.py, c.x - ctx.px);
+          out.interactJustPressed = true;
+          this.statusText = `🔍 顺手搜刮 ${depthTag}：${c.nameCn}`;
+          return { input: out, aimAngle, statusText: this.statusText };
         }
       }
     }
@@ -742,8 +775,8 @@ export class RaidAutoPilot {
       if (c.openedOnce || c.items.length === 0) continue;
       if (c.kind === 'artifact_pod') continue; // Skip high-backlash artifact pods unless manual
       if (this.ignoredContainerIds.has(c.id)) continue;
-      // Only skip wood crates when bag is >=86% full (keep looting enemy bags/military/safes!)
-      if (bpFillRatio >= 0.86 && c.kind === 'wood_crate') continue;
+      // Only skip wood crates when bag is nearly maxed out (keep sweeping roadside/outdoor crates!)
+      if (bpFillRatio >= 0.94 && c.kind === 'wood_crate') continue;
 
       const tx = Math.floor(c.x / TILE_SIZE);
       const ty = Math.floor(c.y / TILE_SIZE);
@@ -755,6 +788,11 @@ export class RaidAutoPilot {
       const distObj = getDistrictAtTile(ctx.map.districts, tx, ty);
 
       let priorityBonus = 0;
+      // Strong opportunistic proximity bonus so the bot NEVER walks past nearby outdoor crates!
+      if (d < 160) priorityBonus -= 1600;
+      else if (d < 300) priorityBonus -= 950;
+      else if (d < 460) priorityBonus -= 420;
+
       if (c.nameCn.includes('首领')) priorityBonus -= 950;
       else if (c.kind === 'iron_safe') priorityBonus -= 850;
       else if (c.kind === 'military_box') priorityBonus -= 340;
