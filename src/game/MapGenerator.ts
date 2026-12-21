@@ -1773,25 +1773,69 @@ export function generateRaidMap(zone: RaidZoneConfig, eventMod?: RaidEventModifi
     return { x: (S * 0.5) * TILE_SIZE, y: (S * 0.5) * TILE_SIZE };
   };
 
-  for (let i = 0; i < zone.zombieCount; i++) {
+  // Helper to cluster 2-3 nearby zombies/hounds into organic survival-horror packs!
+  const findPackOffset = (baseX: number, baseY: number): { x: number; y: number } | null => {
+    const btx = Math.floor(baseX / TILE_SIZE);
+    const bty = Math.floor(baseY / TILE_SIZE);
+    for (let tries = 0; tries < 10; tries++) {
+      const tx = btx + randInt(-2, 2);
+      const ty = bty + randInt(-2, 2);
+      if (tx < 4 || ty < 4 || tx >= S - 5 || ty >= S - 5) continue;
+      if (reachable[ty * S + tx] === 0) continue;
+      if (!isTileWalkable(tiles[ty][tx]) || tiles[ty][tx] === 'bridge') continue;
+      const rid = roomIds[ty][tx];
+      if (rid !== -1 && rooms[rid]?.lockedCardTier) continue;
+      const wx = (tx + 0.5) * TILE_SIZE;
+      const wy = (ty + 0.5) * TILE_SIZE;
+      if (Math.hypot(wx - playerStart.x, wy - playerStart.y) < 280) continue;
+      if (anomalies.some((a) => Math.hypot(wx - a.x, wy - a.y) < a.radius + 28)) continue;
+      return { x: wx, y: wy };
+    }
+    return null;
+  };
+
+  let spawnedZ = 0;
+  while (spawnedZ < zone.zombieCount) {
     const kind: EnemyKind =
-      zone.id !== 'cordon' && i % 4 === 0 ? 'armored_zombie' : 'zombie';
-    const pref = kind === 'armored_zombie' && hazardDistricts.length > 0 && i % 2 === 0 ? hazardDistricts : nonMilDistricts;
-    const pt = findEnemySpot(400, i % 3 === 0, pref);
-    enemySeeds.push({ kind, x: pt.x, y: pt.y, patrolCenterX: pt.x, patrolCenterY: pt.y });
+      zone.id !== 'cordon' && spawnedZ % 4 === 0 ? 'armored_zombie' : 'zombie';
+    const pref = kind === 'armored_zombie' && hazardDistricts.length > 0 && spawnedZ % 2 === 0 ? hazardDistricts : nonMilDistricts;
+    const leader = findEnemySpot(290, spawnedZ % 3 === 0, pref);
+    enemySeeds.push({ kind, x: leader.x, y: leader.y, patrolCenterX: leader.x, patrolCenterY: leader.y });
+    spawnedZ++;
+    // 55% chance to form a tense pack of 2-3 zombies around the leader!
+    if (kind === 'zombie' && spawnedZ < zone.zombieCount && Math.random() < 0.55) {
+      const extras = Math.min(zone.zombieCount - spawnedZ, Math.random() < 0.45 ? 2 : 1);
+      for (let k = 0; k < extras; k++) {
+        const mate = findPackOffset(leader.x, leader.y);
+        if (mate) {
+          enemySeeds.push({ kind: 'zombie', x: mate.x, y: mate.y, patrolCenterX: leader.x, patrolCenterY: leader.y });
+          spawnedZ++;
+        }
+      }
+    }
   }
 
   const totalHounds = zone.houndCount + (eventMod?.extraHounds ?? 0);
-  for (let i = 0; i < totalHounds; i++) {
-    const pt = findEnemySpot(440, false, nonMilDistricts);
-    enemySeeds.push({ kind: 'fast_hound', x: pt.x, y: pt.y, patrolCenterX: pt.x, patrolCenterY: pt.y });
+  let spawnedH = 0;
+  while (spawnedH < totalHounds) {
+    const leader = findEnemySpot(330, false, nonMilDistricts);
+    enemySeeds.push({ kind: 'fast_hound', x: leader.x, y: leader.y, patrolCenterX: leader.x, patrolCenterY: leader.y });
+    spawnedH++;
+    // Mutant hounds prowl in fast hunting pairs/trios!
+    if (spawnedH < totalHounds && Math.random() < 0.65) {
+      const mate = findPackOffset(leader.x, leader.y);
+      if (mate) {
+        enemySeeds.push({ kind: 'fast_hound', x: mate.x, y: mate.y, patrolCenterX: leader.x, patrolCenterY: leader.y });
+        spawnedH++;
+      }
+    }
   }
 
   const totalBandits = zone.banditCount + (eventMod?.extraBandits ?? 0);
   for (let i = 0; i < totalBandits; i++) {
     // 65% of armed bandits garrison Military Barracks & Core Vault districts!
     const pref = i % 3 !== 0 && militaryAndCore.length > 0 ? militaryAndCore : undefined;
-    const pt = findEnemySpot(500, i % 2 === 0, pref);
+    const pt = findEnemySpot(380, i % 2 === 0, pref);
     enemySeeds.push({ kind: 'bandit', x: pt.x, y: pt.y, patrolCenterX: pt.x, patrolCenterY: pt.y });
   }
 
