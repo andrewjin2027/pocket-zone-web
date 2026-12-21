@@ -2212,3 +2212,126 @@ body {
   border: 1px solid #4a5a66;
   color: #b7c8d4;
 }
+
+/* ===================== DUCKOV-STYLE BASE BUILDING FLOORPLAN ===================== */
+.base-floorplan-card {
+  margin-bottom: 12px;
+  border-color: rgba(105, 201, 131, 0.36);
+  background:
+    radial-gradient(circle at 20% 25%, rgba(105, 201, 131, 0.06), transparent 55%),
+    radial-gradient(circle at 80% 75%, rgba(103, 196, 209, 0.06), transparent 55%),
+    #0e1316;
+}
+
+.base-floorplan-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  padding: 10px;
+  background:
+    linear-gradient(rgba(103, 196, 209, 0.05) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(103, 196, 209, 0.05) 1px, transparent 1px),
+    #0a0e11;
+  background-size: 20px 20px;
+  border: 1px solid #2b3a44;
+  border-radius: 2px;
+}
+
+@media (max-width: 720px) {
+  .base-floorplan-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.base-room-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 10px;
+  background: #141c21;
+  border: 1px solid #354754;
+  border-radius: 2px;
+  color: #e6eff5;
+  cursor: pointer;
+  text-align: left;
+  transition: transform 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease;
+}
+
+.base-room-tile:hover {
+  transform: translateY(-2px);
+  border-color: #7de2ff;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+}
+
+.base-room-tile.built {
+  border-color: #4f9e69;
+  background: linear-gradient(160deg, rgba(79, 158, 105, 0.14), #121a1f 68%);
+}
+
+.base-room-tile.unbuilt {
+  border-style: dashed;
+  border-color: #54626e;
+  opacity: 0.85;
+}
+
+.base-room-tile.selected {
+  border-color: #ffd97a !important;
+  box-shadow: 0 0 0 1px rgba(255, 217, 122, 0.45), 0 0 14px rgba(255, 217, 122, 0.16);
+}
+
+.base-room-status {
+  font-size: 10px;
+  font-family: var(--pz-mono);
+  padding: 1px 5px;
+  border-radius: 2px;
+}
+
+.base-room-status.on {
+  background: rgba(105, 201, 131, 0.18);
+  color: #8bf0a8;
+  border: 1px solid rgba(105, 201, 131, 0.45);
+}
+
+.base-room-status.off {
+  background: rgba(160, 175, 188, 0.12);
+  color: #9bb0bc;
+  border: 1px solid #3f4e59;
+}
+
+.base-prod-banner {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border: 1px solid #e6b44c;
+  background: linear-gradient(90deg, rgba(230, 180, 76, 0.16), rgba(105, 201, 131, 0.10));
+  border-radius: 2px;
+}
+
+.help-tabs {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.help-section {
+  font-size: 12.5px;
+  color: #c9d7e0;
+  line-height: 1.7;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.help-item {
+  background: #10161a;
+  border: 1px solid #26343e;
+  border-left: 3px solid #67c4d1;
+  padding: 8px 11px;
+  border-radius: 2px;
+}

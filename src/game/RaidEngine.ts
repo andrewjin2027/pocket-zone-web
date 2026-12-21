@@ -2675,7 +2675,8 @@ export class RaidEngine {
         this.sprintExhausted = true;
       }
     } else {
-      this.stamina = Math.min(100, this.stamina + 18 * dt);
+      const genRegenMult = 1 + (this.save.hideout.generatorLv ?? 0) * 0.1;
+      this.stamina = Math.min(100, this.stamina + 18 * genRegenMult * dt);
     }
 
     // Active terrain hazards (Barbed Wire tearing, Toxic Sludge corrosion/poison, Rubble sprint noise)
@@ -3187,7 +3188,8 @@ export class RaidEngine {
     this.clearingJam = false;
     const fastHands = this.perkCount('perk_fast_hands');
     const gloveReloadMult = Math.max(0.65, 1 - (this.getActiveGlovesDef()?.reloadSpeedBonus ?? 0));
-    const adjReload = Math.max(0.45, eff.reloadTime * gloveReloadMult * Math.pow(0.86, fastHands));
+    const gymReloadMult = Math.max(0.85, 1 - (this.save.hideout.gymLv ?? 0) * 0.04);
+    const adjReload = Math.max(0.45, eff.reloadTime * gloveReloadMult * gymReloadMult * Math.pow(0.86, fastHands));
     this.reloadDuration = adjReload;
     this.reloadTimer = adjReload;
     this.sound.playReload(eff.soundKind);
@@ -3497,7 +3499,8 @@ export class RaidEngine {
       const anchorMult = this.continuousShots >= 4 ? 0.76 : 1.12;
       classMult = anchorMult + (this.playerIsSprinting ? 0.75 : this.playerIsMoving ? 0.38 : 0);
     }
-    return eff.spreadDeg * Math.pow(0.93, rapidStacks) * wearMult * classMult;
+    const gymSpreadMult = Math.max(0.82, 1 - (this.save.hideout.gymLv ?? 0) * 0.05);
+    return eff.spreadDeg * Math.pow(0.93, rapidStacks) * wearMult * classMult * gymSpreadMult;
   }
 
   private alertEnemiesBySound(sx: number, sy: number, radius: number): void {

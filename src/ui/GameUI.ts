@@ -14,6 +14,7 @@ import {
   countOccupiedGridCells,
   createItemStack,
   ensureGridLayout,
+  generatePostRaidBaseProduction,
   getArtifactLevel,
   getArtifactUpgradeCost,
   getBackpackGridDims,
@@ -21,6 +22,7 @@ import {
   getContainerGridDims,
   getCurrentCarryWeightKg,
   getEffectiveArtifactStats,
+  getHideoutUpgradeDiscountMult,
   getItemBaseGridSize,
   getItemGridSize,
   getMaxCarryWeightKg,
@@ -197,6 +199,7 @@ export class GameUI {
   private gunsmithSubTab: 'mod' | 'upgrade' | 'craft' = 'mod';
   private lastRenderedBunkerTab: BunkerTab | null = null;
   private lastRenderedGunsmithSubTab: 'mod' | 'upgrade' | 'craft' = 'mod';
+  private selectedBaseFacility: keyof PlayerSave['hideout'] = 'generatorLv';
   private bunkerNotice = 'Добро пожаловать, Сталкер! 整备好枪械、战术配件与安全箱，随时进入禁区搜刮大红！';
   private lastSummary: RaidSummary | null = null;
 
@@ -322,6 +325,8 @@ export class GameUI {
     this.detachPerkKeyHandler();
     this.mode = 'summary';
     this.lastSummary = summary;
+    const produced = generatePostRaidBaseProduction(this.save);
+    if (produced.length > 0) persistSave(this.save);
     this.canvas.classList.add('cursor-normal');
     this.renderSummary();
   }
@@ -399,6 +404,7 @@ export class GameUI {
             <div class="stat-chip">${pxIcon('weight', 13)} ${weight}/${maxWeight} kg</div>
             <button class="pz-btn" id="btn-touch-mode">${touchLabel}</button>
             <button class="pz-btn" id="btn-mute">${this.sound.isMuted() ? `${pxIcon('sound_off', 13)} 静音` : `${pxIcon('sound_on', 13)} 音效`}</button>
+            <button class="pz-btn" id="btn-help-manual" title="查看操作键位、地形、强化融合与基地建设指南">❓ 帮助</button>
             ${
               loadAutoPilotLogHistory().length > 0
                 ? `<button class="pz-btn" id="btn-ap-logs" title="查看最近 5 局 AI 代打战报与分析日志">${pxIcon('ai_bot', 13)} AI战报 (${loadAutoPilotLogHistory().length})</button>`
@@ -558,16 +564,12 @@ export class GameUI {
             </div>
           </div>
 
-          <div class="panel-card" style="font-size:12px; color:#b8c7bc; line-height:1.65;">
-            <strong style="color:#fff; font-size:13px;">📖 禁区「搜·打·撤」生存法则：</strong><br>
-            • <strong>🔍 读条搜刮大红</strong>：推门进入建筑搜刮<strong>铁皮保险箱、军火箱与强盗背包</strong>，放大镜鉴定出<span style="color:#ff5c66; font-weight:700;">【绝密大红 / 神器】</span>立刻塞入 <strong>🔒安全箱</strong>，就算撤离失败也稳赚不赔！<br>
-            • <strong>🔩 异象抗性与摸神器</strong>：禁区稀有移动异象（⚡电弧 / ☣️强酸 / 🌀引力）会造成辐射、中毒与流血！强采神器核需消耗 <strong>35 体力</strong>并依靠护甲的<strong>抗辐射/抗流血/抗中毒</strong>减伤扛住反噬（穿 <strong>SSP-99 防化服</strong> 或先按 <strong>B 扔螺母</strong>可大幅减伤）！<br>
-            • <strong>🛣️ 特殊战术地形</strong>：中/高阶大地图新增 6 种地貌——<strong>🛣️柏油公路</strong>(移速+10%省力)、<strong>🌿隐蔽灌木</strong>(草外互不可见/同在草丛互见/热成像透视)、<strong>🥾泥泞浅滩</strong>(双方减速)、<strong>🪨碎石瓦砾</strong>(冲刺惊怪/慢走无声)、<strong>⛓️铁丝网</strong>(重减速/冲刺刮伤流血)、<strong>☣️毒液泄区</strong>(腐蚀中毒/防化减免)、<strong>☢️核尘热斑</strong>(高辐射/抗辐减免)！<br>
-            • <strong>🟢 装甲车撤离</strong>：右上角雷达与左上角罗盘实时指引<strong>绿色撤离点</strong>，踏入绿圈坚守 5.5 秒即可携带满包战利品撤回地堡！<br>
-            • <strong>💳 刷卡高爆率密室</strong>：每张地图藏有带<strong>🟩绿 / 🟦蓝 / 🟥红电子锁</strong>的高爆率密封密室！门禁卡仅极小概率从敌人尸体掉落（不会每次进图都能进，摸到请立刻塞入🔒安全箱跨局携带，刷卡消耗 1 张）！<br>
-            • <strong>🚨 警报物资 & 雷达干扰 & 闪光弹</strong>：鉴定高危电子/大红物资或强撬保险箱可能触发<strong>三级警铃</strong>（招来附近敌人、精英增援甚至引来 Boss 围剿！）；右上角为<strong>圆形绿光扫描雷达</strong>（建筑轮廓 / ●丧尸 / ▲强盗 / ◆首领），靠近 Boss 会触发<strong>电磁花屏干扰</strong>；按 <strong>[X] 投掷闪光弹</strong>可致盲敌人，若爆炸时在自己视野内也会导致<strong>白屏致盲 → 双影重影</strong>，转身背对即可防闪！<br>
-            • <strong>💻 电脑键鼠</strong>：WASD 移动 / Shift 冲刺 / 鼠标瞄准射击 / <strong>F 或 E</strong> 开门搜刮 / R 换弹 / <strong>3 智能急救</strong>（或 4 止血 / 5 回血 / 6 抗辐） / G 手雷 / <strong>X 闪光弹</strong> / B 扔螺母 / M 战术大地图。<br>
-            • <strong>📱 手机触控</strong>：左摇杆走位（撞门自动推开），<strong>右摇杆拖动 360° 瞄准连射（轻点自动锁敌点射！）</strong>，右侧大按钮一键开箱舔包。
+          <div class="panel-card" style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; font-size:12px; color:#b8c7bc;">
+            <div>
+              <strong style="color:#eef3f6;">📖 速查：</strong>
+              <span class="px-keycap">WASD</span> 移动 · <span class="px-keycap">Shift</span> 冲刺 · <span class="px-keycap">F</span> 开箱/交互 · <span class="px-keycap">3</span> 智能急救 · <span class="px-keycap">P</span> AI代打 · <span class="px-keycap">M</span> 地图
+            </div>
+            <button class="pz-btn pz-btn-amber" id="btn-deploy-help" style="font-size:11px; padding:5px 11px;">❓ 打开完整帮助手册</button>
           </div>
 
           <div style="text-align:right;">
@@ -2001,11 +2003,16 @@ export class GameUI {
       })
       .join('');
 
+    const upgDiscMult = getHideoutUpgradeDiscountMult(this.save);
+    const upgDiscPct = Math.round((1 - upgDiscMult) * 100);
     const gunStatRowsHtml =
       gunStack && gunDef && curEff
         ? WEAPON_UPGRADE_STAT_LIST.map((meta) => {
             const lv = getWeaponStatLv(gunStack, meta.key);
-            const cost = getWeaponStatUpgradeCost(lv);
+            const rawCost = getWeaponStatUpgradeCost(lv);
+            const cost = rawCost
+              ? { ...rawCost, rubles: Math.round(rawCost.rubles * upgDiscMult) }
+              : null;
             const previewStack: ItemStack = {
               ...gunStack,
               gunUpgrades: { ...(gunStack.gunUpgrades ?? {}), [meta.key]: lv + 1 }
@@ -2166,7 +2173,7 @@ export class GameUI {
               <div>
                 <strong style="font-size:15px; color:#ffd97a;">🔧 枪械单项属性强化（每项最高 Lv.10）</strong>
                 <div style="font-size:11px; color:var(--pz-muted); margin-top:2px;">
-                  ${gunDef && gunStack ? `当前选中：<strong>${gunDef.cnName}</strong>（累计强化 +${getWeaponTotalUpgradeLv(gunStack)} / 80）` : '选择左侧武器'} · 拆卸/换装配件不会丢失武器强化等级！
+                  ${gunDef && gunStack ? `当前选中：<strong>${gunDef.cnName}</strong>（累计强化 +${getWeaponTotalUpgradeLv(gunStack)} / 80）` : '选择左侧武器'}${upgDiscPct > 0 ? ` · <span style="color:#69e38a;">军工工作台已减费 -${upgDiscPct}%</span>` : ''}
                 </div>
               </div>
             </div>
@@ -3043,53 +3050,168 @@ export class GameUI {
 
   private buildHideoutTabHtml(): string {
     const h = this.save.hideout;
-    const costTable = (lv: number, costs: number[]): number => costs[Math.max(0, Math.min(costs.length - 1, lv - 1))];
+    const costTable = (lv: number, costs: number[]): number => costs[Math.max(0, Math.min(costs.length - 1, lv))];
+    const partsOwned = this.countOwnedItemEverywhere('gun_parts');
+    const boltsOwned = this.countOwnedItemEverywhere('scrap_bolts');
+    const alloyForBase = this.countOwnedItemEverywhere('precision_alloy');
     const upgrades: Array<{
       key: keyof PlayerSave['hideout'];
       icon: string;
       name: string;
+      shortTag: string;
       lv: number;
       maxLv: number;
       cost: number;
+      parts?: number;
+      bolts?: number;
+      alloy?: number;
       benefit: string;
     }> = [
       {
+        key: 'generatorLv',
+        icon: '⚡',
+        name: '地堡柴油发电机',
+        shortTag: '动力核心',
+        lv: h.generatorLv ?? 0,
+        maxLv: 3,
+        cost: costTable(h.generatorLv ?? 0, [12000, 38000, 95000]),
+        parts: (h.generatorLv ?? 0) + 2,
+        bolts: (h.generatorLv ?? 0) + 2,
+        alloy: (h.generatorLv ?? 0) >= 1 ? h.generatorLv : 0,
+        benefit: '每级体力恢复 +10%，并提升工作台/农场战后额外产出概率（Lv.2 起概率产出神器碎片）'
+      },
+      {
+        key: 'workbenchLv',
+        icon: '🔧',
+        name: '军工机械工作台',
+        shortTag: '军工产线',
+        lv: h.workbenchLv ?? 0,
+        maxLv: 3,
+        cost: costTable(h.workbenchLv ?? 0, [15000, 45000, 110000]),
+        parts: (h.workbenchLv ?? 0) + 2,
+        bolts: (h.workbenchLv ?? 0) + 1,
+        alloy: (h.workbenchLv ?? 0) >= 1 ? h.workbenchLv : 0,
+        benefit: '枪械/配件强化卢布消耗 -8%/级；每局结束后自动产出精密部件、螺母、合金及穿甲弹'
+      },
+      {
+        key: 'farmLv',
+        icon: '🌱',
+        name: '地下无土水培农场',
+        shortTag: '医疗种植',
+        lv: h.farmLv ?? 0,
+        maxLv: 3,
+        cost: costTable(h.farmLv ?? 0, [14000, 42000, 100000]),
+        parts: (h.farmLv ?? 0) + 1,
+        bolts: (h.farmLv ?? 0) + 2,
+        alloy: (h.farmLv ?? 0) >= 2 ? 1 : 0,
+        benefit: '永久提升最大生命 +10/级；每局结束后自动产出 AI-2/军用急救包、绷带与抗辐药'
+      },
+      {
+        key: 'gymLv',
+        icon: '🎯',
+        name: '战术室内靶场与体能区',
+        shortTag: '训练强化',
+        lv: h.gymLv ?? 0,
+        maxLv: 3,
+        cost: costTable(h.gymLv ?? 0, [18000, 52000, 125000]),
+        parts: (h.gymLv ?? 0) + 1,
+        bolts: (h.gymLv ?? 0) + 2,
+        alloy: (h.gymLv ?? 0) >= 1 ? h.gymLv : 0,
+        benefit: '永久提升负重 +4kg/级、武器散布 -5%/级、换弹速度 +4%/级'
+      },
+      {
         key: 'safeBoxLv',
         icon: '🔒',
-        name: '钛合金保险安全箱扩容',
+        name: '钛合金保险安全箱',
+        shortTag: '防爆金库',
         lv: h.safeBoxLv,
         maxLv: 6,
-        cost: costTable(h.safeBoxLv, [35000, 90000, 200000, 420000, 780000]),
-        benefit: '2D网格扩容：2×2(4格) → 3×2(6格) → 3×3(9格) → 4×3(12格) → 4×4(16格) → 5×4(20格终极！)，阵亡 100% 带回！'
+        cost: costTable(h.safeBoxLv - 1, [35000, 90000, 200000, 420000, 780000]),
+        benefit: '网格扩容：2×2 → 3×2 → 3×3 → 4×3 → 4×4 → 5×4（20格终极），阵亡 100% 保留'
       },
       {
         key: 'scannerLv',
         icon: '📡',
-        name: '盖革神器与大红保险箱探测器',
+        name: '盖革与保险箱雷达站',
+        shortTag: '情报中心',
         lv: h.scannerLv,
         maxLv: 4,
-        cost: costTable(h.scannerLv, [30000, 85000, 240000]),
-        benefit: 'Lv.2 脚下蓝点指引神器核；Lv.3 脚下金点指引附近保险箱；Lv.4 在 PDA 雷达直接标出全图保险箱！'
+        cost: costTable(h.scannerLv - 1, [30000, 85000, 240000]),
+        benefit: 'Lv.2 指引神器核 · Lv.3 指引保险箱 · Lv.4 雷达直接标注全图保险箱'
       },
       {
         key: 'medbayLv',
         icon: '🏥',
         name: '地堡战地医疗床',
+        shortTag: '医疗中心',
         lv: h.medbayLv,
         maxLv: 5,
-        cost: costTable(h.medbayLv, [25000, 65000, 150000, 320000]),
-        benefit: '永久提升潜行者最大生命上限：100 → 110 → 120 → 132 → 145 HP'
+        cost: costTable(h.medbayLv - 1, [25000, 65000, 150000, 320000]),
+        benefit: '基础最大生命：100 → 110 → 120 → 132 → 145 HP'
       },
       {
         key: 'stashLv',
         icon: '📦',
-        name: '防爆军火仓库扩建',
+        name: '防爆军火仓库',
+        shortTag: '仓储物流',
         lv: h.stashLv,
         maxLv: 5,
-        cost: costTable(h.stashLv, [22000, 55000, 130000, 280000]),
-        benefit: '大仓库容量扩建：36格 → 50格 → 66格 → 84格 → 108格'
+        cost: costTable(h.stashLv - 1, [22000, 55000, 130000, 280000]),
+        benefit: '大仓库容量：36 → 50 → 66 → 84 → 108 格'
       }
     ];
+    const pendingLoot = this.save.pendingBaseLoot ?? [];
+    const pendingSummary = pendingLoot
+      .map((it) => `${ITEMS[it.itemId]?.cnName ?? it.itemId}×${it.count}`)
+      .slice(0, 6)
+      .join('、');
+    const baseProdBannerHtml =
+      pendingLoot.length > 0
+        ? `
+          <div class="base-prod-banner">
+            <div>
+              <strong style="color:#ffd97a; font-size:13px;">🎁 基地战后产出待领取（${pendingLoot.length} 份）</strong>
+              <div style="font-size:11px; color:#c8d6df; margin-top:2px;">${pendingSummary}${pendingLoot.length > 6 ? ' 等...' : ''}</div>
+            </div>
+            <button class="pz-btn pz-btn-amber" id="btn-claim-base-loot" style="padding:6px 14px; font-size:12px;">📥 一键领入大仓库</button>
+          </div>
+        `
+        : '';
+    const baseFloorplanHtml = `
+      <div class="panel-card base-floorplan-card">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
+          <div>
+            <strong style="font-size:15px; color:#69e38a;">🏗️ 地堡基地平面图 · 设施建设 (БАЗА)</strong>
+            <div style="font-size:11px; color:var(--pz-muted); margin-top:2px;">
+              点击房间切换焦点建造/升级 · 发电机/工作台/水培农场将在<strong>每局结束后自动生产物资</strong>！
+            </div>
+          </div>
+          <div style="display:flex; gap:5px; flex-wrap:wrap;">
+            <span class="mat-chip">${pxItemIcon(ITEMS.gun_parts, 12)} 部件 <strong>${partsOwned}</strong></span>
+            <span class="mat-chip">${pxItemIcon(ITEMS.scrap_bolts, 12)} 螺母 <strong>${boltsOwned}</strong></span>
+            <span class="mat-chip">${pxItemIcon(ITEMS.precision_alloy, 12)} 合金 <strong>${alloyForBase}</strong></span>
+          </div>
+        </div>
+        <div class="base-floorplan-grid">
+          ${upgrades
+            .map((u) => {
+              const built = u.lv > 0;
+              const selected = this.selectedBaseFacility === u.key;
+              return `
+                <button class="base-room-tile ${built ? 'built' : 'unbuilt'} ${selected ? 'selected' : ''}" data-select-base="${u.key}">
+                  <div style="display:flex; justify-content:space-between; align-items:center; width:100%;">
+                    <span style="font-size:18px;">${u.icon}</span>
+                    <span class="base-room-status ${built ? 'on' : 'off'}">${built ? `Lv.${u.lv}/${u.maxLv}` : '待建造'}</span>
+                  </div>
+                  <div style="font-size:12px; font-weight:800; color:#eef5f0;">${u.name.replace('地堡', '').replace('地下无土', '').replace('战术室内', '')}</div>
+                  <div style="font-size:10px; color:#8ba1ad;">${u.shortTag}</div>
+                </button>
+              `;
+            })
+            .join('')}
+        </div>
+      </div>
+    `;
 
     const trophySet = new Set(this.save.discoveredTrophies ?? []);
     const totalTrophyVal = TROPHY_ITEM_IDS.reduce((sum, id) => {
@@ -3252,38 +3374,43 @@ export class GameUI {
     `;
 
     return `
-      <div class="panel-card trophy-cabinet-card" style="margin-bottom:12px;">
-        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
-          <div>
-            <strong style="font-size:15px; color:#ff7b82;">🏆 绝密大红收藏展示柜 (МУЗЕЙ ТРОФЕЕВ) · ${trophySet.size}/${TROPHY_ITEM_IDS.length}</strong>
-            <div style="font-size:11px; color:var(--pz-muted); margin-top:2px;">
-              曾经带回或持有过的大红/顶级藏品将永久点亮展柜（卖掉也不熄灭！）· 每解锁 1 件永久 <strong style="color:#69e38a;">+1kg 负重上限</strong>（当前加成 +${trophySet.size}kg）
-            </div>
-          </div>
-          <span class="stat-chip" style="color:var(--pz-amber); font-size:12px;">展柜总藏品估值 ₽${totalTrophyVal.toLocaleString()}</span>
-        </div>
-        <div class="trophy-grid">${trophyCardsHtml}</div>
-      </div>
-
-      ${artifactUpgradeHtml}
+      ${baseProdBannerHtml}
+      ${baseFloorplanHtml}
 
       <div class="inv-two-col">
         <div class="panel-card">
-          <strong style="font-size:15px; color:var(--pz-amber); display:block; margin-bottom:10px;">🛠️ 地堡藏身处设施升级 (УБЕЖИЩЕ)</strong>
+          <strong style="font-size:15px; color:var(--pz-amber); display:block; margin-bottom:10px;">🛠️ 地堡藏身处设施建造与升级 (УБЕЖИЩЕ)</strong>
           <div style="display:flex; flex-direction:column; gap:10px;">
             ${upgrades
               .map((u) => {
                 const maxed = u.lv >= u.maxLv;
-                const canBuy = !maxed && this.save.rubles >= u.cost;
+                const needParts = u.parts ?? 0;
+                const needBolts = u.bolts ?? 0;
+                const needAlloy = u.alloy ?? 0;
+                const canBuy =
+                  !maxed &&
+                  this.save.rubles >= u.cost &&
+                  partsOwned >= needParts &&
+                  boltsOwned >= needBolts &&
+                  alloyForBase >= needAlloy;
+                const sel = this.selectedBaseFacility === u.key;
+                const matText = [
+                  `₽${u.cost.toLocaleString()}`,
+                  needParts > 0 ? `部${needParts}` : '',
+                  needBolts > 0 ? `螺${needBolts}` : '',
+                  needAlloy > 0 ? `合${needAlloy}` : ''
+                ]
+                  .filter(Boolean)
+                  .join('·');
                 return `
-                  <div class="slot-box" style="padding:12px;">
-                    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
-                      <strong style="font-size:14px;">${u.icon} ${u.name} <span style="color:var(--pz-green);">Lv.${u.lv}/${u.maxLv}</span></strong>
-                      <button class="pz-btn ${canBuy ? 'pz-btn-amber' : ''}" data-up-hideout="${u.key}:${u.cost}:${u.maxLv}" ${!canBuy ? 'disabled' : ''}>
-                        ${maxed ? '✓ 已满级' : `升级 (₽${u.cost.toLocaleString()})`}
+                  <div class="slot-box" style="padding:11px; ${sel ? 'border-color:#ffd97a; box-shadow:0 0 10px rgba(255,217,122,0.12);' : ''}">
+                    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+                      <strong style="font-size:13px;">${u.icon} ${u.name} <span style="color:${u.lv > 0 ? 'var(--pz-green)' : '#8fa3b0'};">${u.lv > 0 ? `Lv.${u.lv}/${u.maxLv}` : '未建造'}</span></strong>
+                      <button class="pz-btn ${canBuy ? 'pz-btn-amber' : ''}" data-up-hideout="${u.key}:${u.cost}:${u.maxLv}:${needParts}:${needBolts}:${needAlloy}" ${!canBuy ? 'disabled' : ''} style="font-size:11px; padding:4px 9px;">
+                        ${maxed ? '✓ 已满级' : `${u.lv === 0 ? '建造' : '升级'} (${matText})`}
                       </button>
                     </div>
-                    <div style="font-size:12px; color:#b8c7bc; margin-top:6px;">${u.benefit}</div>
+                    <div style="font-size:11px; color:#b8c7bc; margin-top:5px;">${u.benefit}</div>
                   </div>
                 `;
               })
@@ -3327,6 +3454,21 @@ export class GameUI {
             }).join('')}
           </div>
         </div>
+      </div>
+
+      ${artifactUpgradeHtml}
+
+      <div class="panel-card trophy-cabinet-card" style="margin-top:12px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+          <div>
+            <strong style="font-size:15px; color:#ff7b82;">🏆 绝密大红收藏展示柜 (МУЗЕЙ ТРОФЕЕВ) · ${trophySet.size}/${TROPHY_ITEM_IDS.length}</strong>
+            <div style="font-size:11px; color:var(--pz-muted); margin-top:2px;">
+              曾经带回或持有过的大红/顶级藏品永久点亮 · 每解锁 1 件永久 <strong style="color:#69e38a;">+1kg 负重上限</strong>（+${trophySet.size}kg）
+            </div>
+          </div>
+          <span class="stat-chip" style="color:var(--pz-amber); font-size:12px;">展柜总藏品估值 ₽${totalTrophyVal.toLocaleString()}</span>
+        </div>
+        <div class="trophy-grid">${trophyCardsHtml}</div>
       </div>
     `;
   }
@@ -3544,6 +3686,51 @@ export class GameUI {
       this.renderBunker();
     });
 
+    this.root.querySelector('#btn-help-manual')?.addEventListener('click', () => {
+      this.sound.playUiClick();
+      this.openHelpManualModal();
+    });
+
+    this.root.querySelector('#btn-deploy-help')?.addEventListener('click', () => {
+      this.sound.playUiClick();
+      this.openHelpManualModal();
+    });
+
+    this.root.querySelector('#btn-claim-base-loot')?.addEventListener('click', () => {
+      const pending = this.save.pendingBaseLoot ?? [];
+      if (pending.length === 0) return;
+      const cap = getStashCapacity(this.save) + 12;
+      const bpD = getBackpackGridDims(this.save);
+      let claimed = 0;
+      const left: ItemStack[] = [];
+      for (const st of pending) {
+        if (
+          tryStoreInList(this.save.stashItems, cap, st) ||
+          tryStoreInSpatialGrid(this.save.backpackItems, bpD.cols, bpD.rows, st)
+        ) {
+          claimed++;
+        } else {
+          left.push(st);
+        }
+      }
+      this.save.pendingBaseLoot = left;
+      persistSave(this.save);
+      this.sound.playPickup(false);
+      this.showBunker(
+        left.length === 0
+          ? `🎁 已领取全部 ${claimed} 份基地战后产出并存入仓库！`
+          : `🎁 已领取 ${claimed} 份，剩余 ${left.length} 份因仓库空间不足暂留基地。`
+      );
+    });
+
+    this.root.querySelectorAll('[data-select-base]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.selectedBaseFacility = (btn as HTMLElement).dataset.selectBase as keyof PlayerSave['hideout'];
+        this.sound.playUiClick();
+        this.renderBunker();
+      });
+    });
+
     this.root.querySelector('#btn-ap-logs')?.addEventListener('click', () => {
       this.sound.playUiClick();
       this.openAutoPilotLogHistoryModal();
@@ -3651,7 +3838,10 @@ export class GameUI {
         if (!entry || !key) return;
         const st = entry.st;
         const curLv = getWeaponStatLv(st, key);
-        const cost = getWeaponStatUpgradeCost(curLv);
+        const rawCost = getWeaponStatUpgradeCost(curLv);
+        const cost = rawCost
+          ? { ...rawCost, rubles: Math.round(rawCost.rubles * getHideoutUpgradeDiscountMult(this.save)) }
+          : null;
         if (!cost) return;
         if (
           this.save.rubles < cost.rubles ||
@@ -4276,22 +4466,38 @@ export class GameUI {
     bindSellFrom('data-sell-bag', this.save.backpackItems);
     bindSellFrom('data-sell-safe', this.save.safeBoxItems);
 
-    // Hideout Upgrades (up to Lv.5 / Scanner Lv.4)
+    // Hideout Upgrades (Duckov-style base building!)
     this.root.querySelectorAll('[data-up-hideout]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const [key, costStr, maxStr] = ((btn as HTMLElement).dataset.upHideout ?? '').split(':') as [
+        const [key, costStr, maxStr, partsStr, boltsStr, alloyStr] = ((btn as HTMLElement).dataset.upHideout ?? '').split(':') as [
           keyof PlayerSave['hideout'],
+          string,
+          string,
+          string,
           string,
           string
         ];
-        const cost = Number(costStr);
+        const cost = Number(costStr) || 0;
         const maxLv = Number(maxStr) || 5;
-        if (this.save.hideout[key] < maxLv && this.save.rubles >= cost) {
+        const needParts = Number(partsStr) || 0;
+        const needBolts = Number(boltsStr) || 0;
+        const needAlloy = Number(alloyStr) || 0;
+        const curLv = this.save.hideout[key] ?? 0;
+        if (
+          curLv < maxLv &&
+          this.save.rubles >= cost &&
+          this.countOwnedItemEverywhere('gun_parts') >= needParts &&
+          this.countOwnedItemEverywhere('scrap_bolts') >= needBolts &&
+          this.countOwnedItemEverywhere('precision_alloy') >= needAlloy
+        ) {
           this.save.rubles -= cost;
-          this.save.hideout[key] += 1;
+          if (needParts > 0) this.consumeOwnedItemEverywhere('gun_parts', needParts);
+          if (needBolts > 0) this.consumeOwnedItemEverywhere('scrap_bolts', needBolts);
+          if (needAlloy > 0) this.consumeOwnedItemEverywhere('precision_alloy', needAlloy);
+          this.save.hideout[key] = curLv + 1;
           persistSave(this.save);
           this.sound.playQuestComplete();
-          this.showBunker(`🛠️ 藏身处设施升级成功（当前 Lv.${this.save.hideout[key]}/${maxLv}）！`);
+          this.showBunker(`🛠️ 基地设施已${curLv === 0 ? '建成' : '升级'}至 Lv.${curLv + 1}/${maxLv}！永久加成已生效！`);
         }
       });
     });
@@ -5793,6 +5999,113 @@ export class GameUI {
       toggleBtn.textContent = open ? '🔼 收起明细' : `📜 展开明细 (${r.events.length})`;
       this.sound.playUiClick();
     });
+  }
+
+  private openHelpManualModal(): void {
+    document.getElementById('help-manual-modal')?.remove();
+    let activeTab: 'controls' | 'raid' | 'upgrade' | 'base' = 'controls';
+    const modal = document.createElement('div');
+    modal.id = 'help-manual-modal';
+    modal.className = 'raid-overlay-modal';
+    modal.style.cssText = 'position:fixed; inset:0; z-index:999; display:flex; align-items:center; justify-content:center; padding:16px;';
+
+    const draw = () => {
+      const bodyHtml =
+        activeTab === 'controls'
+          ? `
+            <div class="help-section">
+              <div class="help-item"><strong>💻 电脑键鼠操作</strong><br>
+                <code>WASD</code> 移动 · <code>Shift</code> 冲刺 · <code>鼠标左键</code> 瞄准射击 · <code>F / E</code> 开门搜刮/一键全拿 · <code>R</code> 换弹排障 · <code>T</code> 切换弹种（常规/穿甲）· <code>Q / 1 / 2</code> 切换主/副/备用武器 · <code>3 / H</code> 智能急救（<code>4</code> 止血 / <code>5</code> 回血 / <code>6</code> 抗辐解毒）· <code>G</code> 手雷 · <code>X</code> 闪光弹 · <code>B</code> 扔螺母冻异象 · <code>M</code> 大地图 · <code>Tab</code> 背包 · <code>P</code> 开关 AI 代打
+              </div>
+              <div class="help-item"><strong>📱 手机触控操作</strong><br>
+                左摇杆走位（撞门自动推开）；右摇杆拖动 360° 瞄准连射（轻点自动锁敌点射）；右侧按钮一键开箱舔包。
+              </div>
+              <div class="help-item"><strong>🤖 AI 代打脚本模式</strong><br>
+                支持三种模式：<strong>正常模式</strong>（自动搜刮战斗选天赋）、<strong>开始撤离模式</strong>（跳过搜箱沿途自卫直奔撤离点）、<strong>正常(手选天赋)</strong>（遇到天赋 3 选 1 暂停等你选择）。
+              </div>
+            </div>
+          `
+          : activeTab === 'raid'
+            ? `
+              <div class="help-section">
+                <div class="help-item"><strong>🔍 搜刮与保险箱</strong><br>
+                  搜刮保险箱/军火箱/敌人背包，鉴定出红/金/门卡/神器立刻拖入 <strong>🔒 安全箱</strong>，阵亡 100% 保留。
+                </div>
+                <div class="help-item"><strong>🔩 异象与采摘神器</strong><br>
+                  电弧/强酸/引力异象会造成辐射、中毒、流血。采摘神器核需消耗体力并依赖护甲抗性，先按 <strong>[B] 扔免费螺母</strong>冻结异象 7 秒可大幅降低反噬。
+                </div>
+                <div class="help-item"><strong>🛣️ 特殊地形 & 刷卡密室</strong><br>
+                  公路(+10%移速) / 灌木(草外互不可见/热成像透视) / 泥泞(减速) / 碎石(冲刺惊怪) / 铁丝网(重减速刮伤) / 毒液(中毒) / 核尘(辐射)。绿/蓝/红门禁卡极低概率掉落，刷卡开启高爆率密室。
+                </div>
+                <div class="help-item"><strong>🚨 警报物资、雷达干扰与濒死假血</strong><br>
+                  高危物资可能触发三级警铃招来增援/Boss；靠近 Boss 会花屏干扰雷达；闪光弹需转身背闪。血量归零后进入 <strong>10 秒濒死假血</strong>（每秒扣 10%），使用急救包可抢救恢复。
+                </div>
+              </div>
+            `
+            : activeTab === 'upgrade'
+              ? `
+                <div class="help-section">
+                  <div class="help-item"><strong>🔧 枪械单项属性强化 (Lv.0→10)</strong><br>
+                    改枪工作台 → <strong>强化升级</strong>，可独立强化威力/射速/射程/精准/换弹/弹匣/降噪/机动 8 项属性（单属性最高 10 级），拆装配件不丢强化。
+                  </div>
+                  <div class="help-item"><strong>🧩 改装配件强化 (+0→+10)</strong><br>
+                    每级提升配件所有正面属性 <strong>+8%</strong>（穿甲配件 +7 起额外 +1 穿甲）。支持强化已装与库存配件，拆装与一键最优适配均完整保留 +Lv。
+                  </div>
+                  <div class="help-item"><strong>✨ 神器 Lv.10 升级与九阶融合</strong><br>
+                    九阶品质：<code>碎片 → 部件 → 残破 → 普通 → 精致 → 稀有 → 史诗 → 传说 → 创世</code>。<br>
+                    • <strong>同阶融合</strong>：吞噬另一件同品阶神器 → 100% 升阶，<strong>保留两者最低 Lv</strong>。<br>
+                    • <strong>材料升阶</strong>：消耗同阶神器 + 军工合金 + 卢布 → 100% 升阶，<strong>保留主神器 Lv</strong>。
+                  </div>
+                </div>
+              `
+              : `
+                <div class="help-section">
+                  <div class="help-item"><strong>⚡ 发电机 / 🔧 军工工作台 / 🌱 水培农场 / 🎯 战术靶场</strong><br>
+                    • <strong>发电机</strong>：体力恢复 +10%/级，并提高工作台与农场战后额外产出率（Lv.2 起概率产出神器碎片）。<br>
+                    • <strong>军工工作台</strong>：强化卢布消耗 -8%/级；每局结束后自动产部件、螺母、合金与穿甲弹。<br>
+                    • <strong>水培农场</strong>：最大生命 +10/级；每局结束后自动产急救包、绷带与抗辐药。<br>
+                    • <strong>战术靶场</strong>：负重 +4kg/级、散布 -5%/级、换弹 +4%/级。
+                  </div>
+                  <div class="help-item"><strong>🔒 安全箱 / 📡 雷达站 / 🏥 医疗床 / 📦 军火库</strong><br>
+                    提供安全箱网格扩容（最高 5×4）、神器/保险箱雷达指引、基础最大生命与大仓库容量扩建。
+                  </div>
+                </div>
+              `;
+
+      modal.innerHTML = `
+        <div class="panel-card" style="width:min(760px, 95vw); max-height:88vh; overflow-y:auto; padding:18px; border-color:#4b6778;">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px;">
+            <strong style="font-size:16px; color:#eef5fa;">❓ 口袋禁区 · 生存与系统帮助手册</strong>
+            <button class="pz-btn pz-btn-green" id="btn-close-help" style="font-size:12px;">✕ 关闭</button>
+          </div>
+          <div class="help-tabs">
+            <button class="filter-pill ${activeTab === 'controls' ? 'active' : ''}" data-help-tab="controls">🎮 操作与AI模式</button>
+            <button class="filter-pill ${activeTab === 'raid' ? 'active' : ''}" data-help-tab="raid">🗺️ 搜打撤与地形</button>
+            <button class="filter-pill ${activeTab === 'upgrade' ? 'active' : ''}" data-help-tab="upgrade">⚡ 强化与神器融合</button>
+            <button class="filter-pill ${activeTab === 'base' ? 'active' : ''}" data-help-tab="base">🏗️ 基地建设</button>
+          </div>
+          ${bodyHtml}
+        </div>
+      `;
+
+      modal.querySelector('#btn-close-help')?.addEventListener('click', () => {
+        this.sound.playUiClick();
+        modal.remove();
+      });
+      modal.addEventListener('click', (e) => {
+        if (e.target === modal) modal.remove();
+      });
+      modal.querySelectorAll('[data-help-tab]').forEach((b) => {
+        b.addEventListener('click', () => {
+          activeTab = (b as HTMLElement).dataset.helpTab as typeof activeTab;
+          this.sound.playUiClick();
+          draw();
+        });
+      });
+    };
+
+    draw();
+    document.body.appendChild(modal);
   }
 
   private openAutoPilotLogHistoryModal(): void {

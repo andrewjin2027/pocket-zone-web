@@ -249,10 +249,14 @@ export interface PlayerLoadout {
 }
 
 export interface HideoutState {
-  medbayLv: number; // 1..3 (faster heal / max HP bonus: +0, +15, +30)
-  safeBoxLv: number; // 1..3 (safe container capacity: 2 -> 4 -> 6 slots!)
-  stashLv: number; // 1..3 (stash capacity: 42 -> 66 -> 96 slots)
-  scannerLv: number; // 1..3 (artifact & high-value loot radar hints)
+  medbayLv: number; // 1..5 (战地医疗站：最大生命上限)
+  safeBoxLv: number; // 1..6 (钛合金保险箱：2D网格扩容)
+  stashLv: number; // 1..5 (防爆军火库：仓库容量扩容)
+  scannerLv: number; // 1..4 (雷达扫描站：神器/保险箱指引)
+  generatorLv?: number; // 0..3 (发电机：体力恢复+10%/级，基地产出加速)
+  workbenchLv?: number; // 0..3 (军工工作台：强化费用-8%/级，战后产出部件/合金/穿甲弹)
+  farmLv?: number; // 0..3 (水培农场：最大生命+10/级，战后产出医疗补给)
+  gymLv?: number; // 0..3 (战术靶场：负重+4kg/级，换弹+4%/级，散布-5%/级)
 }
 
 export interface QuestDef {
@@ -288,6 +292,7 @@ export interface PlayerSave {
   completedQuests: string[];
   unlockedBlueprints?: string[];
   discoveredTrophies?: string[];
+  pendingBaseLoot?: ItemStack[]; // Post-raid auto-produced supplies waiting to be claimed at Base!
   touchMode: 'auto' | 'on' | 'off';
 }
 

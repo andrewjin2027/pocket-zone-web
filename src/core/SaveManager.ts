@@ -144,8 +144,13 @@ export function createDefaultSave(): PlayerSave {
       medbayLv: 1,
       safeBoxLv: 1,
       stashLv: 1,
-      scannerLv: 1
+      scannerLv: 1,
+      generatorLv: 0,
+      workbenchLv: 0,
+      farmLv: 0,
+      gymLv: 0
     },
+    pendingBaseLoot: [],
     questProgress: {},
     completedQuests: [],
     unlockedBlueprints: [...STARTER_BLUEPRINTS],
@@ -268,7 +273,61 @@ export function addPlayerXp(save: PlayerSave, amount: number): boolean {
 export function getMaxPlayerHp(save: PlayerSave): number {
   const table = [100, 110, 120, 132, 145];
   const idx = Math.max(0, Math.min(table.length - 1, save.hideout.medbayLv - 1));
-  return table[idx];
+  const farmBonus = (save.hideout.farmLv ?? 0) * 10;
+  return table[idx] + farmBonus;
+}
+
+export function getHideoutUpgradeDiscountMult(save: PlayerSave): number {
+  const wb = Math.max(0, Math.min(3, save.hideout.workbenchLv ?? 0));
+  return Math.max(0.72, +(1 - wb * 0.08).toFixed(2));
+}
+
+export function generatePostRaidBaseProduction(save: PlayerSave): ItemStack[] {
+  const genLv = Math.max(0, save.hideout.generatorLv ?? 0);
+  const wbLv = Math.max(0, save.hideout.workbenchLv ?? 0);
+  const farmLv = Math.max(0, save.hideout.farmLv ?? 0);
+  if (wbLv <= 0 && farmLv <= 0 && genLv <= 0) return [];
+
+  if (!save.pendingBaseLoot) save.pendingBaseLoot = [];
+  const generated: ItemStack[] = [];
+  const extraYieldChance = genLv * 0.28;
+  const pushItem = (itemId: string, count: number) => {
+    if (!ITEMS[itemId] || count <= 0) return;
+    generated.push(createItemStack(itemId, count));
+    if (save.pendingBaseLoot!.length < 18) {
+      save.pendingBaseLoot!.push(createItemStack(itemId, count));
+    }
+  };
+
+  if (wbLv >= 1) {
+    pushItem('gun_parts', wbLv >= 3 ? 2 : 1);
+    if (wbLv >= 2 || Math.random() < extraYieldChance) {
+      pushItem('scrap_bolts', wbLv >= 3 ? 2 : 1);
+    }
+    if (wbLv >= 3 || (wbLv >= 2 && Math.random() < 0.45 + extraYieldChance * 0.4)) {
+      pushItem('precision_alloy', 1);
+    }
+    if (wbLv >= 2 && Math.random() < 0.4 + extraYieldChance * 0.5) {
+      const apPool = ['ammo_545_bs', 'ammo_762x39_bp', 'ammo_12g_ap20', 'ammo_9x18_ap'];
+      pushItem(apPool[Math.floor(Math.random() * apPool.length)], wbLv >= 3 ? 12 : 8);
+    }
+  }
+
+  if (farmLv >= 1) {
+    pushItem(farmLv >= 2 ? 'army_medkit' : 'ai2_medkit', 1);
+    if (farmLv >= 2 || Math.random() < extraYieldChance) {
+      pushItem('bandage', farmLv >= 3 ? 2 : 1);
+    }
+    if (farmLv >= 3 || (farmLv >= 2 && Math.random() < 0.4 + extraYieldChance * 0.5)) {
+      pushItem('antirad_pills', 1);
+    }
+  }
+
+  if (genLv >= 2 && Math.random() < 0.45) {
+    pushItem('artifact_shard', 1);
+  }
+
+  return generated;
 }
 
 export function getSafeBoxCapacity(save: PlayerSave): number {
@@ -389,7 +448,8 @@ export function getMaxCarryWeightKg(save: PlayerSave): number {
   const artBonus = getCombinedArtifactBonuses(save).bonusWeightKg;
   const bootBonus = save.loadout.boots ? (ITEMS[save.loadout.boots.itemId]?.boots?.bonusWeightKg ?? 0) : 0;
   const trophyBonus = save.discoveredTrophies?.length ?? 0; // +1kg max carry weight per unlocked Mythic Trophy!
-  return baseW + armorBonus + artBonus + bootBonus + trophyBonus;
+  const gymBonus = (save.hideout.gymLv ?? 0) * 4; // +4kg per Tactical Shooting Range / Gym level!
+  return baseW + armorBonus + artBonus + bootBonus + trophyBonus + gymBonus;
 }
 
 export function getStackWeightKg(st: ItemStack | null): number {
