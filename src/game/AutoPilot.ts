@@ -169,6 +169,8 @@ export class RaidAutoPilot {
   private lastOpenContId: string | null = null;
   private lootReviewTimer = 0;
   private safeStashCooldown = 0;
+  private triedSafeUids = new Set<string>();
+  private fullContainerHits = 0;
   private lootedAndReadyToClose = false;
   private fireTapToggle = false;
   private fireTapTimer = 0;
@@ -217,6 +219,8 @@ export class RaidAutoPilot {
     this.lastOpenContId = null;
     this.lootReviewTimer = 0;
     this.safeStashCooldown = 0;
+    this.triedSafeUids.clear();
+    this.fullContainerHits = 0;
     this.lootedAndReadyToClose = false;
     this.fireTapToggle = false;
     this.fireTapTimer = 0;
@@ -385,6 +389,7 @@ export class RaidAutoPilot {
           this.lastOpenContId = cont.id;
           this.lootReviewTimer = 0;
           this.safeStashCooldown = 0.45;
+          this.triedSafeUids.clear();
           this.lootedAndReadyToClose = false;
           this.lootedCount++;
           if (cont.kind === 'corpse_bag' || cont.id.startsWith('boss_loot_')) {
@@ -398,10 +403,10 @@ export class RaidAutoPilot {
         }
         this.safeStashCooldown = Math.max(0, this.safeStashCooldown - ctx.dt);
 
-        // Move revealed Mythic/Legendary/Keycard/Artifact items into Safe Box one at a time so viewer sees it!
-        if (this.safeStashCooldown <= 0) {
+        // Move revealed Mythic/Legendary/Keycard/Artifact items into Safe Box ONCE each (never loop forever if Safe Box is full!)
+        if (this.safeStashCooldown <= 0 && !this.lootedAndReadyToClose) {
           const rareItem = cont.items.find((st) => {
-            if (!st.inspected) return false;
+            if (!st.inspected || this.triedSafeUids.has(st.uid)) return false;
             const def = ITEMS[st.itemId];
             return Boolean(
               def &&
@@ -412,11 +417,22 @@ export class RaidAutoPilot {
             );
           });
           if (rareItem) {
+            this.triedSafeUids.add(rareItem.uid);
             const def = ITEMS[rareItem.itemId];
+            const prevCount = cont.items.length;
             this.statusText = `🔒 存入安全箱：${def?.cnName ?? '珍稀物资'}`;
             ctx.lootSafeItem(rareItem.uid);
-            this.safeStashCooldown = 0.45;
-            return { input: out, aimAngle, statusText: this.statusText };
+            if (cont.items.length < prevCount) {
+              this.safeStashCooldown = 0.4;
+              return { input: out, aimAngle, statusText: this.statusText };
+            }
+            // Safe Box is full / shape doesn't fit — fall through cleanly instead of freezing!
+            this.logger.log(
+              ctx.elapsed,
+              'loot',
+              `安全箱空间不足，跳过直存: ${def?.cnName ?? rareItem.itemId}`,
+              { hp: ctx.hp }
+            );
           }
         }
 
@@ -450,8 +466,16 @@ export class RaidAutoPilot {
             ctx.autoPackBackpack();
             if (!ctx.openContainer || ctx.openContainer.items.length === 0) {
               this.ignoredContainerIds.add(cont.id);
+              this.fullContainerHits = 0;
             } else {
+              this.fullContainerHits++;
               this.lootedAndReadyToClose = true;
+              this.logger.log(
+                ctx.elapsed,
+                'loot',
+                `容器未完全装下 (${cont.nameCn} 剩${ctx.openContainer.items.length}件, 连续受限:${this.fullContainerHits})`,
+                { hp: ctx.hp }
+              );
             }
           }
         } else {
@@ -951,7 +975,10 @@ export class RaidAutoPilot {
       this.packedAtFill = false;
     }
 
-    const bagTrulyFull = bpFillRatio >= 0.96 && ctx.save.pocketSlots.length >= 4;
+    const bagTrulyFull =
+      (bpFillRatio >= 0.96 && ctx.save.pocketSlots.length >= 4) ||
+      (bpFillRatio >= 0.84 && this.fullContainerHits >= 2) ||
+      this.fullContainerHits >= 4;
 
     let extractReason = '';
     if (this.mode === 'extract') extractReason = '指令撤离';
