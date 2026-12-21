@@ -124,6 +124,7 @@ interface Bullet {
   knockbackPx?: number;
   suppressSec?: number;
   isSteadyShot?: boolean;
+  critChanceBonus?: number;
   tracerLen?: number;
   tracerWidth?: number;
   silenced?: boolean;
@@ -2719,13 +2720,13 @@ export class RaidEngine {
     // Pocket Zone Weapon Wear & Low-Durability Jamming!
     const curDur = st.durability ?? 100;
     const wearPerShot =
-      eff.soundKind === 'heavy'
+      (eff.soundKind === 'heavy'
         ? 0.28
         : eff.soundKind === 'shotgun'
           ? 0.26
           : eff.automatic
             ? 0.14
-            : 0.2;
+            : 0.2) * (eff.wearMult ?? 1);
     st.durability = Math.max(0, +(curDur - wearPerShot).toFixed(2));
     if (curDur < 35) {
       const jamProb = Math.min(0.18, (35 - curDur) * 0.0045);
@@ -2893,6 +2894,7 @@ export class RaidEngine {
         knockbackPx: cls === 'shotgun' ? 8.5 : cls === 'sniper' ? 10 : cls === 'lmg' ? 2.5 : 0,
         suppressSec: cls === 'lmg' ? 0.55 : 0,
         isSteadyShot,
+        critChanceBonus: eff.critChanceBonus,
         tracerLen,
         tracerWidth,
         silenced: eff.silenced
@@ -4110,8 +4112,8 @@ export class RaidEngine {
               classMult *= 0.75;
             }
 
-            // 3. Roguelike Crit (Hollow Point), Frost Slow, LMG Suppression & Explosive Tip AoE!
-            const critChance = this.perkCount('perk_hollow_point') * 0.07;
+            // 3. Roguelike + Weapon Affix Crit (Hollow Point), Frost Slow, LMG Suppression & Explosive Tip AoE!
+            const critChance = this.perkCount('perk_hollow_point') * 0.07 + (b.critChanceBonus ?? 0);
             const isCrit = isSteadyCrit || (critChance > 0 && Math.random() < critChance);
             const finalDmg = Math.max(
               2,
@@ -4360,7 +4362,10 @@ export class RaidEngine {
       const epicPool = ['military_radio', 'intel_usb', 'mod_supp_alpha', 'mod_mag_drum'];
       const bossDrops: ItemStack[] = [
         createItemStack(epicPool[Math.floor(Math.random() * epicPool.length)], 1, false),
-        createItemStack('army_medkit', 2, false)
+        createItemStack('army_medkit', 2, false),
+        createItemStack('gun_parts', 3, false),
+        createItemStack('precision_alloy', 2, false),
+        createItemStack('blueprint_frag', Math.random() < 0.55 ? 2 : 1, false)
       ];
       if (droppedKeycardId) {
         bossDrops.unshift(createItemStack(droppedKeycardId, 1, false));
@@ -4408,8 +4413,11 @@ export class RaidEngine {
         const pickedGun = gunPool[Math.floor(Math.random() * gunPool.length)];
         const modChance = this.zone.id === 'cordon' ? 0.08 : this.zone.id === 'lab_x4' || this.zone.id === 'cnpp' ? 0.3 : 0.18;
         items.unshift(createLootWeaponWithRandomMods(pickedGun, modChance, false, 24, 54));
-      } else if (Math.random() < 0.4) {
-        items.push(createItemStack('scrap_bolts', 1, false));
+      } else if (Math.random() < 0.55) {
+        items.push(createItemStack('gun_parts', Math.random() < 0.35 ? 2 : 1, false));
+        if (Math.random() < (this.zone.id === 'cordon' ? 0.06 : 0.14)) {
+          items.push(createItemStack('blueprint_frag', 1, false));
+        }
       }
       this.map.containers.push({
         id: `bandit_bag_${e.id}`,

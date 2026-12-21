@@ -14,7 +14,8 @@ import {
   moveItemInSpatialGrid,
   rotateItemInSpatialGrid
 } from './SpatialGrid';
-import { AmmoCaliber, ArtifactStats, ItemDef, ItemStack, ModSlot, PlayerSave, WeaponClass } from '../types/game';
+import { AmmoCaliber, ArtifactStats, ItemDef, ItemStack, ModSlot, PlayerSave, WeaponAffix, WeaponClass } from '../types/game';
+import { STARTER_BLUEPRINTS } from './WeaponSystems';
 
 export {
   autoPackSpatialGrid,
@@ -34,6 +35,7 @@ export {
 
 const STORAGE_KEY = 'pocket_zone_extraction_save_v1';
 const GUNSMITH_GIFT_KEY = 'pocket_zone_gunsmith_gift_v2';
+const CRAFTING_GIFT_KEY = 'pocket_zone_crafting_gift_v1';
 
 let uidSeq = 1;
 export function makeUid(): string {
@@ -113,6 +115,8 @@ export function createDefaultSave(): PlayerSave {
     stashItems: [
       createItemStack('mod_choke_12g', 1),
       createItemStack('mod_optic_kobra', 1),
+      createItemStack('gun_parts', 4),
+      createItemStack('scrap_bolts', 2),
       createItemStack('ammo_12g', 16),
       createItemStack('ammo_9x18', 36),
       createItemStack('ai2_medkit', 1),
@@ -127,6 +131,7 @@ export function createDefaultSave(): PlayerSave {
     },
     questProgress: {},
     completedQuests: [],
+    unlockedBlueprints: [...STARTER_BLUEPRINTS],
     touchMode: 'auto'
   };
   const bpD = getBackpackGridDims(fresh);
@@ -139,6 +144,7 @@ export function loadPlayerSave(): PlayerSave {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) {
       localStorage.setItem(GUNSMITH_GIFT_KEY, '1');
+      localStorage.setItem(CRAFTING_GIFT_KEY, '1');
       const fresh = createDefaultSave();
       persistSave(fresh);
       return fresh;
@@ -153,7 +159,10 @@ export function loadPlayerSave(): PlayerSave {
       pocketSlots: Array.isArray(parsed.pocketSlots) ? parsed.pocketSlots : def.pocketSlots,
       backpackItems: Array.isArray(parsed.backpackItems) ? parsed.backpackItems : def.backpackItems,
       safeBoxItems: Array.isArray(parsed.safeBoxItems) ? parsed.safeBoxItems : def.safeBoxItems,
-      stashItems: Array.isArray(parsed.stashItems) ? parsed.stashItems : def.stashItems
+      stashItems: Array.isArray(parsed.stashItems) ? parsed.stashItems : def.stashItems,
+      unlockedBlueprints: Array.isArray(parsed.unlockedBlueprints) && parsed.unlockedBlueprints.length > 0
+        ? Array.from(new Set([...STARTER_BLUEPRINTS, ...parsed.unlockedBlueprints]))
+        : [...STARTER_BLUEPRINTS]
     };
 
     // One-time Gunsmith update gift for existing players so they immediately have mods & new rifle to test!
@@ -166,6 +175,17 @@ export function loadPlayerSave(): PlayerSave {
         createItemStack('mod_laser_perst', 1),
         createItemStack('mod_choke_12g', 1),
         createItemStack('ammo_762x39', 60)
+      );
+      persistSave(loaded);
+    }
+
+    // One-time Crafting & Blueprint starter pack for existing players!
+    if (!localStorage.getItem(CRAFTING_GIFT_KEY)) {
+      localStorage.setItem(CRAFTING_GIFT_KEY, '1');
+      loaded.stashItems.unshift(
+        createItemStack('gun_parts', 6),
+        createItemStack('precision_alloy', 2),
+        createItemStack('blueprint_frag', 2)
       );
       persistSave(loaded);
     }
@@ -305,7 +325,13 @@ export function getStackValueRubles(st: ItemStack | null): number {
   } else if (def.weapon) {
     const cond = getWeaponCondition(st);
     const ratio = 0.28 + 0.72 * (cond / 100);
-    val = Math.round(def.price * ratio);
+    let affixValMult = 1;
+    if (st.affixes) {
+      for (const ax of st.affixes) {
+        if (ax.valueMult) affixValMult *= ax.valueMult;
+      }
+    }
+    val = Math.round(def.price * ratio * affixValMult);
   }
   if (st.mods) {
     for (const modId of Object.values(st.mods)) {
@@ -389,12 +415,16 @@ export interface EffectiveWeaponStats {
   visionFovDeg: number; // Full forward vision cone angle in degrees (wider for pistol/SMG, tighter for sniper/4x!)
   visionHalfFovRad: number;
   camLeadPx: number; // Forward aim look-ahead camera shift (higher for sniper/long scopes!)
+  critChanceBonus: number; // From weapon affixes
+  wearMult: number; // From weapon affixes (<1 = slower wear)
+  affixes: WeaponAffix[];
   installedMods: ItemDef[];
 }
 
 export function computeWeaponStats(stackOrId: ItemStack | string): EffectiveWeaponStats | null {
   const itemId = typeof stackOrId === 'string' ? stackOrId : stackOrId.itemId;
   const mods = typeof stackOrId === 'string' ? undefined : stackOrId.mods;
+  const affixes = typeof stackOrId === 'string' ? undefined : stackOrId.affixes;
   const w = ITEMS[itemId]?.weapon;
   if (!w) return null;
 
@@ -408,6 +438,8 @@ export function computeWeaponStats(stackOrId: ItemStack | string): EffectiveWeap
   let magBonus = 0;
   let moveBonus = 0;
   let penBonus = 0;
+  let critChanceBonus = 0;
+  let wearMult = 1;
   let silenced = w.silenced;
   let hasLaser = false;
   let hasOpticVisual = w.spriteStyle === 'sniper' || w.spriteStyle === 'vss';
@@ -440,6 +472,22 @@ export function computeWeaponStats(stackOrId: ItemStack | string): EffectiveWeap
       if (att.grantsThermal) hasThermal = true;
       if (att.visionBonusPx) visionBonusPx += att.visionBonusPx;
       if (att.visionFovDeltaDeg) visionFovDeltaDeg += att.visionFovDeltaDeg;
+    }
+  }
+
+  if (affixes && affixes.length > 0) {
+    for (const ax of affixes) {
+      if (ax.damageMult) dmgMult *= ax.damageMult;
+      if (ax.fireRateMult) fireRateMult *= ax.fireRateMult;
+      if (ax.rangeMult) rangeMult *= ax.rangeMult;
+      if (ax.spreadMult) spreadMult *= ax.spreadMult;
+      if (ax.noiseMult) noiseMult *= ax.noiseMult;
+      if (ax.reloadMult) reloadMult *= ax.reloadMult;
+      if (ax.magSizeMult) magMult *= ax.magSizeMult;
+      if (ax.armorPenBonus) penBonus += ax.armorPenBonus;
+      if (ax.moveSpeedBonus) moveBonus += ax.moveSpeedBonus;
+      if (ax.critChanceBonus) critChanceBonus += ax.critChanceBonus;
+      if (ax.wearMult) wearMult *= ax.wearMult;
     }
   }
 
@@ -505,6 +553,9 @@ export function computeWeaponStats(stackOrId: ItemStack | string): EffectiveWeap
     visionFovDeg,
     visionHalfFovRad,
     camLeadPx,
+    critChanceBonus,
+    wearMult,
+    affixes: affixes ?? [],
     installedMods
   };
 }

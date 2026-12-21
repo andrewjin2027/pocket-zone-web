@@ -1,5 +1,6 @@
 import { TILE_SIZE } from '../assets/PixelSprites';
 import { canAttachMod, computeWeaponStats, createItemStack } from '../core/SaveManager';
+import { rollWeaponAffixes } from '../core/WeaponSystems';
 import {
   DistrictRole,
   MapDistrictRect,
@@ -82,8 +83,10 @@ export function createLootWeaponWithRandomMods(
   maxDur = 72
 ): ItemStack {
   const st = createItemStack(weaponId, 1, inspected);
-  // Pocket Zone authentic scavenged condition: worn durability & partially loaded magazine!
+  // Pocket Zone authentic scavenged condition: worn durability, random affixes & partially loaded magazine!
   st.durability = randInt(minDur, maxDur);
+  const rolled = rollWeaponAffixes(weaponId, minDur >= 56 ? 'boss' : 'loot');
+  if (rolled.length > 0) st.affixes = rolled;
   if (Math.random() < modChance) {
     const allMods = Object.values(ITEMS).filter(
       (it) => it.category === 'attachment' && it.rarity !== 'mythic' && canAttachMod(weaponId, it.id).ok
@@ -205,7 +208,9 @@ export function rollContainerLoot(kind: ContainerKind, mult: number, zoneId: Zon
         { item: 'gpu_card', weight: 2.2 * mult },
         { item: 'ledx_scanner', weight: 1.5 * mult },
         { item: 'nuclear_blackbox', weight: 0.85 * mult },
-        { item: 'mod_optic_thermal', weight: 0.65 * mult }
+        { item: 'mod_optic_thermal', weight: 0.65 * mult },
+        { item: 'precision_alloy', weight: 3.4 * Math.sqrt(mult) },
+        { item: 'blueprint_frag', weight: 2.8 * Math.sqrt(mult) }
       ];
       // Zone-gated rare safe weapons (only in mid/deep zones!)
       if (midZone) {
@@ -254,6 +259,9 @@ export function rollContainerLoot(kind: ContainerKind, mult: number, zoneId: Zon
         { item: 'frag_grenade', weight: 18 },
         { item: 'flashbang', weight: 18 },
         { item: 'scrap_bolts', weight: 24 },
+        { item: 'gun_parts', weight: 20 },
+        { item: 'precision_alloy', weight: midZone ? 7.5 * Math.sqrt(mult) : 2.5 },
+        { item: 'blueprint_frag', weight: deepZone ? 3.5 * Math.sqrt(mult) : 1.5 },
         // Weapon Attachments (gunsmithing parts!)
         { item: 'mod_choke_12g', weight: 7 },
         { item: 'mod_comp_dtk', weight: 6 },
@@ -308,6 +316,7 @@ export function rollContainerLoot(kind: ContainerKind, mult: number, zoneId: Zon
   for (let i = 0; i < count; i++) {
     const id = pickWeighted([
       { item: 'scrap_bolts', weight: 30 },
+      { item: 'gun_parts', weight: 10 },
       { item: 'tushonka', weight: 20 },
       { item: 'bandage', weight: 20 },
       { item: 'antirad_vodka', weight: 16 },

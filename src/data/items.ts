@@ -1903,6 +1903,50 @@ export const ITEMS: Record<string, ItemDef> = {
     description: '【终极绝密凭证·大红】仅极小概率由高阶禁区敌人与首领掉落！刷开实验室/石棺红色终极金库（双保险箱+顶级大红高爆率），务必存入安全箱！',
     keycardTier: 'red',
     alarmLevel: 'security'
+  },
+
+  // ================= CRAFTING & SALVAGE MATERIALS (不会被一键变卖误售) =================
+  gun_parts: {
+    id: 'gun_parts',
+    cnName: '精密枪械部件',
+    ruName: 'Оружейные детали',
+    category: 'material',
+    rarity: 'uncommon',
+    price: 950,
+    weightKg: 0.25,
+    maxStack: 20,
+    searchSec: 0.35,
+    icon: '⚙️',
+    shortTag: '锻造材料',
+    description: '分解枪械或搜刮军火箱获得的弹簧、击针与导气活塞，用于改枪台图纸锻造。'
+  },
+  precision_alloy: {
+    id: 'precision_alloy',
+    cnName: '军工合金钢材',
+    ruName: 'Спецсплав',
+    category: 'material',
+    rarity: 'rare',
+    price: 2600,
+    weightKg: 0.45,
+    maxStack: 20,
+    searchSec: 0.5,
+    icon: '🔩',
+    shortTag: '高阶锻造材料',
+    description: '分解精良/史诗以上武器或搜刮保险箱获得的特种冷锻合金，用于锻造高阶名枪。'
+  },
+  blueprint_frag: {
+    id: 'blueprint_frag',
+    cnName: '武器蓝图残页',
+    ruName: 'Фрагмент чертежа',
+    category: 'material',
+    rarity: 'epic',
+    price: 4200,
+    weightKg: 0.05,
+    maxStack: 15,
+    searchSec: 0.65,
+    icon: '📜',
+    shortTag: '解锁枪械图纸',
+    description: '记录苏军/禁区特制枪械工艺的图纸残卷！在改枪工作台消耗 2–5 张即可永久解锁新武器锻造图纸。'
   }
 };
 

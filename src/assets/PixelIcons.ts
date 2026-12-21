@@ -857,6 +857,39 @@ function artifactSvgBody(def: ItemDef): string {
   `;
 }
 
+function materialSvgBody(id: string): string {
+  if (id === 'gun_parts') {
+    return `
+      <rect x="6" y="1" width="4" height="2" fill="#8fa3b0"/>
+      <rect x="6" y="13" width="4" height="2" fill="#8fa3b0"/>
+      <rect x="1" y="6" width="2" height="4" fill="#8fa3b0"/>
+      <rect x="13" y="6" width="2" height="4" fill="#8fa3b0"/>
+      <rect x="3" y="3" width="10" height="10" fill="#6b7f8c"/>
+      <rect x="4" y="4" width="8" height="8" fill="#a8bcc9"/>
+      <rect x="6" y="6" width="4" height="4" fill="#1e262c"/>
+    `;
+  }
+  if (id === 'precision_alloy') {
+    return `
+      <rect x="2" y="5" width="12" height="7" fill="#3b5e78"/>
+      <rect x="3" y="3" width="10" height="4" fill="#77b3e0"/>
+      <rect x="4" y="4" width="6" height="2" fill="#c2e4ff"/>
+      <rect x="3" y="9" width="10" height="2" fill="#2b4559"/>
+    `;
+  }
+  if (id === 'blueprint_frag') {
+    return `
+      <rect x="2" y="2" width="12" height="12" fill="#2a588a"/>
+      <rect x="3" y="3" width="10" height="10" fill="#3b78b8"/>
+      <rect x="4" y="5" width="8" height="1" fill="#d9f0ff"/>
+      <rect x="4" y="7" width="6" height="1" fill="#d9f0ff"/>
+      <rect x="4" y="9" width="5" height="3" fill="#8fd3ff" opacity="0.65"/>
+      <rect x="10" y="9" width="2" height="2" fill="#ffd970"/>
+    `;
+  }
+  return PIXEL_PATHS.wrench;
+}
+
 /**
  * Render a razor-sharp pixel-art SVG icon for ANY item in Pocket Zone: Extraction.
  * When `wideWeapon` is true, horizontal weapon silhouettes render at full wide aspect ratio
@@ -884,6 +917,7 @@ export function pxItemIcon(def: ItemDef, size = 16, wideWeapon = false, rotated 
   else if (def.category === 'artifact') body = artifactSvgBody(def);
   else if (def.category === 'valuable') body = valuableSvgBody(def.id);
   else if (def.category === 'keycard') body = keycardSvgBody(def);
+  else if (def.category === 'material') body = materialSvgBody(def.id);
 
   return `<svg class="px-icon" width="${size}" height="${size}" viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true">${body}</svg>`;
 }

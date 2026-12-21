@@ -2009,3 +2009,130 @@ body {
   position: relative;
   z-index: 1;
 }
+
+/* Stash Sort Bar */
+.stash-sort-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+/* Weapon Random Affixes */
+.affix-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.affix-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 10px;
+  font-weight: 800;
+  padding: 1px 6px;
+  border-radius: 3px;
+  border: 1px solid #54ab66;
+  font-family: var(--pz-mono);
+  white-space: nowrap;
+}
+
+/* Gunsmith Sub-Nav & Material Strip */
+.gunsmith-subnav {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding: 8px 12px;
+  background: var(--pz-panel);
+  border: 1px solid var(--pz-border);
+  border-radius: 6px;
+}
+
+.mat-strip {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.mat-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  font-size: 11px;
+  color: #c8d6de;
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid #3c4a54;
+  border-radius: 4px;
+  font-family: var(--pz-mono);
+}
+
+/* Blueprint Crafting Grid */
+.bp-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(265px, 1fr));
+  gap: 10px;
+}
+
+.bp-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px;
+  border: 1px solid #3c464f;
+  border-radius: 6px;
+}
+
+.bp-status {
+  font-size: 10px;
+  font-weight: 800;
+  padding: 2px 6px;
+  border-radius: 3px;
+  white-space: nowrap;
+  font-family: var(--pz-mono);
+}
+
+.bp-status.unlocked {
+  color: #8bf0a2;
+  background: rgba(70, 180, 95, 0.18);
+  border: 1px solid #489c5b;
+}
+
+.bp-status.locked {
+  color: #bfe0ff;
+  background: rgba(55, 115, 175, 0.22);
+  border: 1px solid #467eb5;
+}
+
+.recipe-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.recipe-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 10px;
+  padding: 2px 6px;
+  border-radius: 3px;
+  font-family: var(--pz-mono);
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid #45525c;
+}
+
+.recipe-chip.ok {
+  color: #9ee8a6;
+  border-color: #4b9459;
+}
+
+.recipe-chip.miss {
+  color: #ff9c9c;
+  border-color: #9c4a4a;
+}

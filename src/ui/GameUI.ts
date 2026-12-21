@@ -38,6 +38,15 @@ import {
   tryStoreInSpatialGrid
 } from '../core/SaveManager';
 import { ZONE_DISTRICT_BLUEPRINTS } from '../data/districts';
+import {
+  STARTER_BLUEPRINTS,
+  WEAPON_BLUEPRINTS,
+  getAffixStyle,
+  getModSlotsOrder,
+  getWeaponSalvageYield,
+  rollWeaponAffixes,
+  scoreAttachmentForGun
+} from '../core/WeaponSystems';
 import { ITEMS, QUESTS, RAID_ZONES, RARITY_META } from '../data/items';
 import { RaidEngine, RaidHudState } from '../game/RaidEngine';
 import {
@@ -53,8 +62,8 @@ import {
 
 type BunkerTab = 'deploy' | 'gunsmith' | 'stash' | 'trader' | 'hideout';
 type ShopFilter = 'all' | 'weapon' | 'mod' | 'gear' | 'ammo' | 'med';
-type StashFilter = 'all' | 'valuable' | 'keycard' | 'artifact' | 'weapon' | 'attachment' | 'gear' | 'med' | 'ammo';
-type StashSortMode = 'grouped' | 'value_desc' | 'rarity_desc';
+type StashFilter = 'all' | 'valuable' | 'keycard' | 'artifact' | 'weapon' | 'attachment' | 'material' | 'gear' | 'med' | 'ammo';
+type StashSortMode = 'grouped' | 'rarity_desc' | 'value_desc' | 'weight_asc';
 
 const RARITY_RANK: Record<Rarity, number> = {
   mythic: 6,
@@ -108,6 +117,13 @@ const STASH_GROUPS: Array<{
     match: (c) => c === 'attachment'
   },
   {
+    key: 'material',
+    title: '⚙️ 锻造素材与蓝图残页（不会被一键变卖误售）',
+    shortLabel: '⚙️ 锻造/蓝图',
+    accent: '#77b3e0',
+    match: (c) => c === 'material'
+  },
+  {
     key: 'gear',
     title: '🦺 护甲、防护服与战术背囊',
     shortLabel: '🦺 护甲/背囊',
@@ -145,6 +161,7 @@ export class GameUI {
   private stashSort: StashSortMode = 'grouped';
   private sellFilter: StashFilter = 'all';
   private selectedGunUid: string | null = null;
+  private gunsmithSubTab: 'mod' | 'craft' = 'mod';
   private bunkerNotice = 'Добро пожаловать, Сталкер! 整备好枪械、战术配件与安全箱，随时进入禁区搜刮大红！';
   private lastSummary: RaidSummary | null = null;
 
@@ -521,6 +538,11 @@ export class GameUI {
           <div>伤${eff.pellets > 1 ? `${eff.damage}×${eff.pellets}` : eff.damage} · ${eff.rpm}RPM · ${eff.rangeMeters}m</div>
           <div>${eff.silenced ? `<span style="color:#67c4d1;">消${eff.noiseMeters}m</span>` : `噪${eff.noiseMeters}m`} · 穿Lv.${eff.armorPen} · 精${eff.accuracyPct}%</div>
         </div>
+        ${
+          eff.affixes.length > 0
+            ? `<div class="affix-strip">${this.renderAffixBadgesHtml(eff.affixes)}</div>`
+            : ''
+        }
         ${
           eff.installedMods.length > 0
             ? `<div class="mod-badge-strip">${eff.installedMods
@@ -1144,6 +1166,11 @@ export class GameUI {
                     </div>`
                   : ''
               }
+              ${
+                eff && eff.affixes.length > 0
+                  ? `<div class="affix-strip" style="margin-bottom:4px;">${this.renderAffixBadgesHtml(eff.affixes)}</div>`
+                  : ''
+              }
               <div style="display:flex; justify-content:space-between; align-items:center; font-size:11px; gap:4px;">
                 <span>${def.armor && st.durability !== undefined ? `耐久 ${st.durability}/${def.armor.maxDurability}` : eff ? `弹匣 ${st.mag ?? eff.magSize}/${eff.magSize}` : def.shortTag}</span>
                 <div style="display:flex; gap:4px;">
@@ -1207,11 +1234,16 @@ export class GameUI {
             </div>
             <div style="display:flex; gap:6px; flex-wrap:wrap;">
               <button class="pz-btn" id="btn-stash-organize" title="合并零散同类弹药药品并按类别稀有度排序">🧹 整理合并</button>
-              <button class="pz-btn" id="btn-stash-sort">
-                ${this.stashSort === 'grouped' ? '📑 视图: 分类分组' : this.stashSort === 'value_desc' ? '💰 排序: 价值最高' : '🌟 排序: 稀有度'}
-              </button>
               <button class="pz-btn pz-btn-amber" id="btn-stash-sell-junk">💰 一键变卖杂物</button>
             </div>
+          </div>
+
+          <div class="stash-sort-bar">
+            <span style="font-size:11px; color:var(--pz-muted); font-weight:700;">排列顺序：</span>
+            <button class="filter-pill ${this.stashSort === 'grouped' ? 'active' : ''}" data-stash-sort="grouped">📑 分类分组</button>
+            <button class="filter-pill ${this.stashSort === 'rarity_desc' ? 'active' : ''}" data-stash-sort="rarity_desc">🌟 稀有度↓</button>
+            <button class="filter-pill ${this.stashSort === 'value_desc' ? 'active' : ''}" data-stash-sort="value_desc">💰 价值↓</button>
+            <button class="filter-pill ${this.stashSort === 'weight_asc' ? 'active' : ''}" data-stash-sort="weight_asc">⚖️ 重量↑</button>
           </div>
 
           <div class="stash-filter-bar">
@@ -1241,7 +1273,16 @@ export class GameUI {
     `;
   }
 
-  private sortStacks(list: ItemStack[], mode: 'value_desc' | 'rarity_desc'): ItemStack[] {
+  private renderAffixBadgesHtml(affixes: NonNullable<ItemStack['affixes']>): string {
+    return affixes
+      .map((ax) => {
+        const st = getAffixStyle(ax.tier);
+        return `<span class="affix-pill" style="color:${st.color}; background:${st.bg}; border-color:${st.border};" title="${ax.label}：${ax.statTag}">✦${ax.label} ${ax.statTag}</span>`;
+      })
+      .join('');
+  }
+
+  private sortStacks(list: ItemStack[], mode: 'value_desc' | 'rarity_desc' | 'weight_asc'): ItemStack[] {
     return [...list].sort((a, b) => {
       const da = ITEMS[a.itemId];
       const db = ITEMS[b.itemId];
@@ -1249,6 +1290,9 @@ export class GameUI {
       if (mode === 'rarity_desc') {
         const rDiff = RARITY_RANK[db.rarity] - RARITY_RANK[da.rarity];
         if (rDiff !== 0) return rDiff;
+      } else if (mode === 'weight_asc') {
+        const wDiff = getStackWeightKg(a) - getStackWeightKg(b);
+        if (Math.abs(wDiff) > 0.001) return wDiff;
       }
       const vDiff = getStackValueRubles(b) - getStackValueRubles(a);
       if (vDiff !== 0) return vDiff;
@@ -1263,7 +1307,9 @@ export class GameUI {
         ? '穿戴装备'
         : cat === 'attachment'
           ? '去改枪台安装'
-          : '带入背包';
+          : cat === 'material'
+            ? '去图纸锻造'
+            : '带入背包';
     const extraBtn =
       cat === 'weapon'
         ? `<button class="pz-btn" data-open-gunsmith="${s.uid}" style="margin-top:4px; width:100%; padding:2px 4px; font-size:10px; border-color:var(--pz-amber); color:#ffe6a3;">🔧 改枪台改装</button>`
@@ -1294,13 +1340,46 @@ export class GameUI {
   }
 
   private buildGunsmithTabHtml(): string {
+    const unlockedSet = new Set(this.save.unlockedBlueprints ?? STARTER_BLUEPRINTS);
+    const partsCnt = this.countOwnedItemEverywhere('gun_parts');
+    const alloyCnt = this.countOwnedItemEverywhere('precision_alloy');
+    const boltsCnt = this.countOwnedItemEverywhere('scrap_bolts');
+    const fragCnt = this.countOwnedItemEverywhere('blueprint_frag');
+
+    const topBarHtml = `
+      <div class="gunsmith-subnav">
+        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+          <button class="filter-pill ${this.gunsmithSubTab === 'mod' ? 'active' : ''}" data-gs-tab="mod">
+            ${pxIcon('wrench', 12)} 改装与分解
+          </button>
+          <button class="filter-pill ${this.gunsmithSubTab === 'craft' ? 'active' : ''}" data-gs-tab="craft">
+            ${pxIcon('dna', 12)} 图纸锻造 <span class="filter-count">${unlockedSet.size}/${WEAPON_BLUEPRINTS.length}</span>
+          </button>
+        </div>
+        <div class="mat-strip">
+          <span class="mat-chip">${pxItemIcon(ITEMS.gun_parts, 13)} 部件 <strong>${partsCnt}</strong></span>
+          <span class="mat-chip">${pxItemIcon(ITEMS.precision_alloy, 13)} 合金 <strong>${alloyCnt}</strong></span>
+          <span class="mat-chip">${pxItemIcon(ITEMS.scrap_bolts, 13)} 螺母 <strong>${boltsCnt}</strong></span>
+          <span class="mat-chip" style="border-color:#4d8cc4; color:#bfe0ff;">${pxItemIcon(ITEMS.blueprint_frag, 13)} 蓝图残页 <strong>${fragCnt}</strong></span>
+        </div>
+      </div>
+    `;
+
+    if (this.gunsmithSubTab === 'craft') {
+      return `${topBarHtml}${this.buildBlueprintCraftHtml(unlockedSet, partsCnt, alloyCnt, boltsCnt, fragCnt)}`;
+    }
+
     const ownedGuns = this.collectAllOwnedWeapons();
     if (ownedGuns.length === 0) {
       return `
+        ${topBarHtml}
         <div class="panel-card" style="max-width:680px; margin:20px auto; text-align:center; padding:28px;">
           <div style="font-size:18px; font-weight:900; color:var(--pz-amber); margin-bottom:8px;">🔧 地堡改枪工作台 (ОРУЖЕЙНАЯ)</div>
-          <div style="font-size:13px; color:#b8c7bc; margin-bottom:16px;">你当前没有任何武器可供改装，先去黑市酒保处采购一把心仪的枪械吧！</div>
-          <button class="pz-btn pz-btn-amber" data-goto-shop-cat="weapon">🛒 前往黑市采购武器</button>
+          <div style="font-size:13px; color:#b8c7bc; margin-bottom:16px;">你当前没有任何武器可供改装，去图纸锻造台手搓一把或去黑市酒保处采购吧！</div>
+          <div style="display:flex; gap:8px; justify-content:center;">
+            <button class="pz-btn pz-btn-green" data-gs-tab="craft">📐 前往图纸锻造</button>
+            <button class="pz-btn pz-btn-amber" data-goto-shop-cat="weapon">🛒 前往黑市采购武器</button>
+          </div>
         </div>
       `;
     }
@@ -1496,6 +1575,7 @@ export class GameUI {
       .join('');
 
     return `
+      ${topBarHtml}
       <div class="gunsmith-layout">
         <div class="panel-card">
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
@@ -1530,6 +1610,11 @@ export class GameUI {
                       <span class="wc-trait-pill">${clsMeta.traitTag}</span>
                     </div>
                     ${
+                      eff.affixes.length > 0
+                        ? `<div class="affix-strip" style="margin-top:3px;">${this.renderAffixBadgesHtml(eff.affixes)}</div>`
+                        : ''
+                    }
+                    ${
                       eff.installedMods.length > 0
                         ? `<div class="mod-badge-strip">${eff.installedMods
                             .map((m) => `<span class="mod-chip">${m.shortTag}</span>`)
@@ -1554,6 +1639,11 @@ export class GameUI {
                 ${pxIcon(WEAPON_CLASS_META[modStats.weaponClass].icon, 20)} ${gunDef.cnName}
                 <span class="wc-trait-pill">${WEAPON_CLASS_META[modStats.weaponClass].traitTag}</span>
               </div>
+              ${
+                modStats.affixes.length > 0
+                  ? `<div class="affix-strip" style="margin-top:5px;">${this.renderAffixBadgesHtml(modStats.affixes)}</div>`
+                  : `<div style="font-size:10px; color:#77888f; margin-top:4px;">✦ 普通出厂枪管（禁区搜刮 / 首领掉落 / 图纸锻造可获得 1–3 条随机增强词条）</div>`
+              }
               <div style="font-size:12px; color:#c6d3c9; margin-top:4px; line-height:1.45;">
                 ${gunDef.description}
               </div>
@@ -1588,14 +1678,39 @@ export class GameUI {
                   </div>
                 `;
               })()}
-              <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;">
-                ${
-                  this.save.loadout.primary?.uid !== gunStack.uid && this.save.loadout.secondary?.uid !== gunStack.uid
-                    ? `<button class="pz-btn pz-btn-green" data-equip-from-bench="${gunStack.uid}">${pxIcon('gun', 12)} 立即装备上身</button>`
-                    : `<span class="stat-chip" style="font-size:11px; color:var(--pz-green); border-color:var(--pz-green);">✓ 当前已装备出击</span>`
-                }
-                <button class="pz-btn pz-btn-amber" data-goto-shop-cat="mod">${pxIcon('shop', 12)} 采购更多改装配件</button>
-              </div>
+              ${(() => {
+                const salv = getWeaponSalvageYield(gunStack);
+                const yieldParts = [
+                  salv.gunParts > 0 ? `${salv.gunParts}部件` : '',
+                  salv.precisionAlloy > 0 ? `${salv.precisionAlloy}合金` : '',
+                  salv.scrapBolts > 0 ? `${salv.scrapBolts}螺母` : '',
+                  salv.blueprintFrag > 0 ? `${salv.blueprintFrag}残页` : ''
+                ]
+                  .filter(Boolean)
+                  .join('+');
+                const hasInstalled = Boolean(gunStack.mods && Object.keys(gunStack.mods).length > 0);
+                return `
+                  <div style="display:flex; gap:7px; flex-wrap:wrap; margin-top:8px;">
+                    ${
+                      this.save.loadout.primary?.uid !== gunStack.uid && this.save.loadout.secondary?.uid !== gunStack.uid
+                        ? `<button class="pz-btn pz-btn-green" data-equip-from-bench="${gunStack.uid}">${pxIcon('gun', 12)} 立即装备</button>`
+                        : `<span class="stat-chip" style="font-size:11px; color:var(--pz-green); border-color:var(--pz-green);">✓ 已装备出击</span>`
+                    }
+                    <button class="pz-btn pz-btn-amber" id="btn-gun-autofit" title="自动从仓库/背包/安全箱挑选评分最高的兼容配件并安装，旧配件自动退回仓库">
+                      ${pxIcon('bolt', 12)} 一键最优适配
+                    </button>
+                    ${
+                      hasInstalled
+                        ? `<button class="pz-btn" id="btn-gun-detach-all">↩ 一键卸下配件</button>`
+                        : ''
+                    }
+                    <button class="pz-btn pz-btn-red" id="btn-gun-salvage" title="拆解该枪械获取锻造素材，已安装配件自动退回仓库">
+                      🔨 分解 (${yieldParts})
+                    </button>
+                    <button class="pz-btn" data-goto-shop-cat="mod">${pxIcon('shop', 12)} 采购配件</button>
+                  </div>
+                `;
+              })()}
             </div>
 
             <div class="gun-preview-box">
@@ -1665,6 +1780,329 @@ export class GameUI {
       }
     );
     g.restore();
+  }
+
+  private buildBlueprintCraftHtml(
+    unlockedSet: Set<string>,
+    partsCnt: number,
+    alloyCnt: number,
+    boltsCnt: number,
+    fragCnt: number
+  ): string {
+    const ownedMap: Record<string, number> = {
+      gun_parts: partsCnt,
+      precision_alloy: alloyCnt,
+      scrap_bolts: boltsCnt
+    };
+    const mythicLuckPct = Math.round(Math.max(0, (this.save.hideout.scannerLv - 1) * 4));
+    const cardsHtml = WEAPON_BLUEPRINTS.map((bp) => {
+      const def = ITEMS[bp.weaponId];
+      if (!def?.weapon) return '';
+      const rm = RARITY_META[def.rarity];
+      const base = computeWeaponStats(bp.weaponId)!;
+      const clsMeta = WEAPON_CLASS_META[base.weaponClass];
+      const unlocked = unlockedSet.has(bp.weaponId);
+      const canUnlock = !unlocked && fragCnt >= bp.unlockFrags;
+      const matsOk = bp.materials.every((m) => (ownedMap[m.itemId] ?? 0) >= m.count);
+      const canCraft = unlocked && matsOk && this.save.rubles >= bp.rubles;
+
+      const matChips = bp.materials
+        .map((m) => {
+          const have = ownedMap[m.itemId] ?? 0;
+          const ok = have >= m.count;
+          const mDef = ITEMS[m.itemId]!;
+          return `<span class="recipe-chip ${ok ? 'ok' : 'miss'}">${pxItemIcon(mDef, 12)} ${mDef.cnName.slice(0, 4)} ${have}/${m.count}</span>`;
+        })
+        .join('');
+
+      return `
+        <div class="bp-card" style="border-color:${unlocked ? rm.border : '#3c464f'}; background:${unlocked ? rm.bg : 'rgba(20,25,30,0.7)'};">
+          <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
+            <div style="display:flex; align-items:center; gap:7px; min-width:0;">
+              ${pxItemIcon(def, 20)}
+              <div style="min-width:0;">
+                <div style="font-size:13px; font-weight:900; color:${unlocked ? rm.color : '#8d9ba6'}; display:flex; align-items:center; gap:5px;">
+                  <span class="wc-badge" style="color:${clsMeta.color};">${clsMeta.code}</span>
+                  <span>${def.cnName}</span>
+                </div>
+                <div style="font-size:10px; color:#8fa0ab; font-family:var(--pz-mono); margin-top:2px;">
+                  伤${base.burstDamage} · ${base.rpm}RPM · ${base.rangeMeters}m · 穿Lv.${base.armorPen}
+                </div>
+              </div>
+            </div>
+            <span class="bp-status ${unlocked ? 'unlocked' : 'locked'}">${unlocked ? '✓ 已解锁' : `🔒 ${bp.unlockFrags}残页`}</span>
+          </div>
+
+          <div style="font-size:11px; color:#b8c7d0; line-height:1.4;">${bp.note}</div>
+
+          <div class="recipe-row">
+            ${matChips}
+            <span class="recipe-chip ${this.save.rubles >= bp.rubles ? 'ok' : 'miss'}">${pxIcon('rubles', 11)} ${bp.rubles.toLocaleString()}</span>
+          </div>
+
+          ${
+            unlocked
+              ? `<button class="pz-btn ${canCraft ? 'pz-btn-green' : ''}" data-craft-bp="${bp.weaponId}" ${canCraft ? '' : 'disabled'} style="width:100%; justify-content:center; padding:6px 10px;">
+                  🔨 锻造【${def.cnName}】(必出1–3随机词条)
+                </button>`
+              : `<button class="pz-btn ${canUnlock ? 'pz-btn-amber' : ''}" data-unlock-bp="${bp.weaponId}" ${canUnlock ? '' : 'disabled'} style="width:100%; justify-content:center; padding:6px 10px;">
+                  📜 消耗 ${bp.unlockFrags} 张蓝图残页解锁图纸
+                </button>`
+          }
+        </div>
+      `;
+    }).join('');
+
+    return `
+      <div class="panel-card">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+          <div>
+            <strong style="font-size:15px; color:var(--pz-amber);">📐 图纸锻造工作台 (ЧЕРТЕЖИ)</strong>
+            <div style="font-size:11px; color:var(--pz-muted); margin-top:2px;">
+              手搓全新 100% 耐久枪械，必出 1–3 条随机增强词条！藏身处扫描仪 Lv.${this.save.hideout.scannerLv}（神话/三词条幸运 +${mythicLuckPct}%）
+            </div>
+          </div>
+          <span style="font-size:11px; color:#9ec8e8;">分解冗余武器 / 搜刮军火箱与保险箱可获取材料与蓝图残页</span>
+        </div>
+        <div class="bp-grid">${cardsHtml}</div>
+      </div>
+    `;
+  }
+
+  private autoFitBestModsToSelectedGun(): void {
+    const owned = this.collectAllOwnedWeapons();
+    const gunEntry = owned.find((g) => g.st.uid === this.selectedGunUid);
+    if (!gunEntry) return;
+    const gunStack = gunEntry.st;
+    const wRaw = ITEMS[gunStack.itemId]?.weapon;
+    if (!wRaw) return;
+
+    const installedNames: string[] = [];
+    for (const slot of getModSlotsOrder()) {
+      if (!wRaw.allowedSlots.includes(slot)) continue;
+
+      const curModId = gunStack.mods?.[slot];
+      const curScore = curModId ? scoreAttachmentForGun(gunStack.itemId, curModId) : -1;
+
+      let bestList: ItemStack[] | null = null;
+      let bestIdx = -1;
+      let bestScore = curScore;
+
+      for (const list of [this.save.stashItems, this.save.backpackItems, this.save.safeBoxItems]) {
+        for (let i = 0; i < list.length; i++) {
+          const st = list[i];
+          const def = ITEMS[st.itemId];
+          if (!def?.attachment || def.attachment.slot !== slot) continue;
+          if (!canAttachMod(gunStack.itemId, st.itemId).ok) continue;
+          const sc = scoreAttachmentForGun(gunStack.itemId, st.itemId);
+          if (sc > bestScore) {
+            bestScore = sc;
+            bestList = list;
+            bestIdx = i;
+          }
+        }
+      }
+
+      if (!bestList || bestIdx === -1) continue;
+
+      const chosen = bestList[bestIdx];
+      const chosenDef = ITEMS[chosen.itemId]!;
+      // Return previous mod safely
+      if (curModId) {
+        const bpD = getBackpackGridDims(this.save);
+        const prev = createItemStack(curModId, 1);
+        if (!tryStoreInList(this.save.stashItems, getStashCapacity(this.save) + 12, prev)) {
+          tryStoreInSpatialGrid(this.save.backpackItems, bpD.cols, bpD.rows, prev);
+        }
+      }
+      chosen.count -= 1;
+      if (chosen.count <= 0) bestList.splice(bestIdx, 1);
+      if (!gunStack.mods) gunStack.mods = {};
+      gunStack.mods[slot] = chosenDef.id;
+      installedNames.push(chosenDef.cnName);
+    }
+
+    if (installedNames.length === 0) {
+      this.sound.playUiClick();
+      this.showBunker('✓ 当前武器已装有仓库/背包中评分最高的兼容配件，无需更换！');
+      return;
+    }
+
+    const eff = computeWeaponStats(gunStack)!;
+    if ((gunStack.mag ?? 0) > eff.magSize) gunStack.mag = eff.magSize;
+    persistSave(this.save);
+    this.sound.playReload(eff.soundKind);
+    this.showBunker(`⚡ 一键最优适配完成！已为【${ITEMS[gunStack.itemId]?.cnName}】换装：${installedNames.join('、')}！`);
+  }
+
+  private detachAllModsFromSelectedGun(): void {
+    const owned = this.collectAllOwnedWeapons();
+    const gunEntry = owned.find((g) => g.st.uid === this.selectedGunUid);
+    if (!gunEntry || !gunEntry.st.mods) return;
+    const gunStack = gunEntry.st;
+    const slots = Object.keys(gunStack.mods!) as ModSlot[];
+    if (slots.length === 0) return;
+
+    const returnedNames: string[] = [];
+    const bpD = getBackpackGridDims(this.save);
+    for (const slot of slots) {
+      const modId = gunStack.mods![slot];
+      if (!modId) continue;
+      const ret = createItemStack(modId, 1);
+      if (
+        !tryStoreInList(this.save.stashItems, getStashCapacity(this.save) + 12, ret) &&
+        !tryStoreInSpatialGrid(this.save.backpackItems, bpD.cols, bpD.rows, ret)
+      ) {
+        this.sound.playError();
+        this.showBunker('⚠️ 仓库与背包空间不足，请先腾出空位！');
+        return;
+      }
+      delete gunStack.mods![slot];
+      returnedNames.push(ITEMS[modId]?.cnName ?? modId);
+    }
+    delete gunStack.mods;
+    const eff = computeWeaponStats(gunStack)!;
+    if ((gunStack.mag ?? 0) > eff.magSize) gunStack.mag = eff.magSize;
+    persistSave(this.save);
+    this.sound.playUiClick();
+    this.showBunker(`↩ 已卸下 ${returnedNames.length} 件配件并存回仓库：${returnedNames.join('、')}。`);
+  }
+
+  private salvageSelectedGun(): void {
+    const owned = this.collectAllOwnedWeapons();
+    const gunEntry = owned.find((g) => g.st.uid === this.selectedGunUid);
+    if (!gunEntry) return;
+    const gunStack = gunEntry.st;
+    const def = ITEMS[gunStack.itemId];
+    if (!def?.weapon) return;
+
+    const isEquipped =
+      this.save.loadout.primary?.uid === gunStack.uid || this.save.loadout.secondary?.uid === gunStack.uid;
+    if (owned.length <= 1) {
+      this.sound.playError();
+      this.showBunker('⚠️ 这是你最后一柄武器，无法分解！');
+      return;
+    }
+
+    const salv = getWeaponSalvageYield(gunStack);
+    const yieldText = [
+      salv.gunParts > 0 ? `部件×${salv.gunParts}` : '',
+      salv.precisionAlloy > 0 ? `合金×${salv.precisionAlloy}` : '',
+      salv.scrapBolts > 0 ? `螺母×${salv.scrapBolts}` : '',
+      salv.blueprintFrag > 0 ? `蓝图残页×${salv.blueprintFrag}` : ''
+    ]
+      .filter(Boolean)
+      .join('、');
+    if (
+      (isEquipped || RARITY_RANK[def.rarity] >= 4 || (gunStack.affixes?.length ?? 0) >= 2) &&
+      !window.confirm(`确定分解【${def.cnName}】${isEquipped ? '（当前已装备！）' : ''}？\n可得：${yieldText}${salv.returnedModNames.length > 0 ? `\n已安装配件将自动退回仓库：${salv.returnedModNames.join('、')}` : ''}`)
+    ) {
+      return;
+    }
+
+    // Safely return any installed mods first
+    const bpD = getBackpackGridDims(this.save);
+    if (gunStack.mods) {
+      for (const modId of Object.values(gunStack.mods)) {
+        if (!modId) continue;
+        const ret = createItemStack(modId, 1);
+        if (!tryStoreInList(this.save.stashItems, getStashCapacity(this.save) + 12, ret)) {
+          tryStoreInSpatialGrid(this.save.backpackItems, bpD.cols, bpD.rows, ret);
+        }
+      }
+    }
+
+    // Remove the weapon from its owner slot/list
+    if (this.save.loadout.primary?.uid === gunStack.uid) {
+      this.save.loadout.primary = null;
+    } else if (this.save.loadout.secondary?.uid === gunStack.uid) {
+      this.save.loadout.secondary = null;
+    } else {
+      for (const list of [this.save.stashItems, this.save.backpackItems]) {
+        const idx = list.findIndex((s) => s.uid === gunStack.uid);
+        if (idx !== -1) {
+          list.splice(idx, 1);
+          break;
+        }
+      }
+    }
+
+    // Grant salvage materials to stash (stacking cleanly even if full)
+    const addMat = (itemId: string, count: number) => {
+      if (count <= 0) return;
+      tryStoreInList(this.save.stashItems, getStashCapacity(this.save) + 16, createItemStack(itemId, count));
+    };
+    addMat('gun_parts', salv.gunParts);
+    addMat('precision_alloy', salv.precisionAlloy);
+    addMat('scrap_bolts', salv.scrapBolts);
+    addMat('blueprint_frag', salv.blueprintFrag);
+
+    this.selectedGunUid = null;
+    persistSave(this.save);
+    this.sound.playReload('shotgun');
+    this.showBunker(
+      `🔨 已分解【${def.cnName}】！获得：${yieldText}${salv.returnedModNames.length > 0 ? `（配件已退回仓库：${salv.returnedModNames.join('、')}）` : ''}`
+    );
+  }
+
+  private unlockBlueprint(weaponId: string): void {
+    const bp = WEAPON_BLUEPRINTS.find((b) => b.weaponId === weaponId);
+    const def = ITEMS[weaponId];
+    if (!bp || !def) return;
+    if (!this.save.unlockedBlueprints) this.save.unlockedBlueprints = [...STARTER_BLUEPRINTS];
+    if (this.save.unlockedBlueprints.includes(weaponId)) return;
+    if (this.countOwnedItemEverywhere('blueprint_frag') < bp.unlockFrags) {
+      this.sound.playError();
+      this.showBunker(`⚠️ 蓝图残页不足（需要 ${bp.unlockFrags} 张）！`);
+      return;
+    }
+    this.consumeOwnedItemEverywhere('blueprint_frag', bp.unlockFrags);
+    this.save.unlockedBlueprints.push(weaponId);
+    persistSave(this.save);
+    this.sound.playLootReveal('epic');
+    this.showBunker(`📜 已永久解锁武器图纸：【${def.cnName}】！现在可以随时锻造啦！`);
+  }
+
+  private craftWeaponFromBlueprint(weaponId: string): void {
+    const bp = WEAPON_BLUEPRINTS.find((b) => b.weaponId === weaponId);
+    const def = ITEMS[weaponId];
+    if (!bp || !def?.weapon) return;
+    const unlockedSet = new Set(this.save.unlockedBlueprints ?? STARTER_BLUEPRINTS);
+    if (!unlockedSet.has(weaponId)) return;
+    if (this.save.rubles < bp.rubles) {
+      this.sound.playError();
+      this.showBunker('⚠️ 卢布不足，无法锻造！');
+      return;
+    }
+    for (const m of bp.materials) {
+      if (this.countOwnedItemEverywhere(m.itemId) < m.count) {
+        this.sound.playError();
+        this.showBunker(`⚠️ 材料不足：缺少【${ITEMS[m.itemId]?.cnName ?? m.itemId}】！`);
+        return;
+      }
+    }
+
+    this.save.rubles -= bp.rubles;
+    for (const m of bp.materials) {
+      this.consumeOwnedItemEverywhere(m.itemId, m.count);
+    }
+
+    const crafted = createItemStack(weaponId, 1, true);
+    crafted.durability = 100;
+    const luck = Math.max(0, (this.save.hideout.scannerLv - 1) * 0.04);
+    crafted.affixes = rollWeaponAffixes(weaponId, 'craft', luck);
+
+    if (!tryStoreInList(this.save.stashItems, getStashCapacity(this.save) + 6, crafted)) {
+      const bpD = getBackpackGridDims(this.save);
+      tryStoreInSpatialGrid(this.save.backpackItems, bpD.cols, bpD.rows, crafted);
+    }
+
+    this.selectedGunUid = crafted.uid;
+    this.gunsmithSubTab = 'mod';
+    persistSave(this.save);
+    const affixSummary = crafted.affixes.map((a) => `✦${a.label}(${a.statTag})`).join(' ');
+    this.sound.playQuestComplete();
+    this.showBunker(`🔨 锻造成功！【${def.cnName}】100%耐久！随机词条：${affixSummary}`);
   }
 
   private attachModToSelectedGun(modStackUid: string, slot: ModSlot): void {
@@ -1785,7 +2223,14 @@ export class GameUI {
       if (filtered.length === 0) {
         return `<div style="font-size:13px; color:#748578; padding:16px; text-align:center;">该分类【${grp.title}】下暂无物品。</div>`;
       }
-      const sorted = this.sortStacks(filtered, this.stashSort === 'value_desc' ? 'value_desc' : 'rarity_desc');
+      const sorted = this.sortStacks(
+        filtered,
+        this.stashSort === 'value_desc'
+          ? 'value_desc'
+          : this.stashSort === 'weight_asc'
+            ? 'weight_asc'
+            : 'rarity_desc'
+      );
       const subVal = sorted.reduce((sum, x) => sum + getStackValueRubles(x), 0);
       return `
         <div class="stash-section-block">
@@ -2392,15 +2837,15 @@ export class GameUI {
     this.root.querySelector('#btn-stash-sell-junk')?.addEventListener('click', () => this.sellAllValuables());
     this.root.querySelector('#btn-trader-sell-valuables')?.addEventListener('click', () => this.sellAllValuables());
     this.root.querySelector('#btn-stash-organize')?.addEventListener('click', () => this.organizeAndMergeStash());
-    this.root.querySelector('#btn-stash-sort')?.addEventListener('click', () => {
-      this.stashSort =
-        this.stashSort === 'grouped'
-          ? 'value_desc'
-          : this.stashSort === 'value_desc'
-            ? 'rarity_desc'
-            : 'grouped';
-      this.sound.playUiClick();
-      this.renderBunker();
+    this.root.querySelectorAll('[data-stash-sort]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const mode = (btn as HTMLElement).dataset.stashSort as StashSortMode;
+        if (mode) {
+          this.stashSort = mode;
+          this.sound.playUiClick();
+          this.renderBunker();
+        }
+      });
     });
 
     this.root.querySelectorAll('[data-stash-filter]').forEach((btn) => {
@@ -2440,6 +2885,35 @@ export class GameUI {
     });
 
     // Gunsmith Workbench interactions
+    this.root.querySelectorAll('[data-gs-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const tab = (btn as HTMLElement).dataset.gsTab as 'mod' | 'craft';
+        if (tab) {
+          this.gunsmithSubTab = tab;
+          this.sound.playUiClick();
+          this.renderBunker();
+        }
+      });
+    });
+
+    this.root.querySelector('#btn-gun-autofit')?.addEventListener('click', () => this.autoFitBestModsToSelectedGun());
+    this.root.querySelector('#btn-gun-detach-all')?.addEventListener('click', () => this.detachAllModsFromSelectedGun());
+    this.root.querySelector('#btn-gun-salvage')?.addEventListener('click', () => this.salvageSelectedGun());
+
+    this.root.querySelectorAll('[data-unlock-bp]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = (btn as HTMLElement).dataset.unlockBp;
+        if (id) this.unlockBlueprint(id);
+      });
+    });
+
+    this.root.querySelectorAll('[data-craft-bp]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = (btn as HTMLElement).dataset.craftBp;
+        if (id) this.craftWeaponFromBlueprint(id);
+      });
+    });
+
     this.root.querySelectorAll('[data-select-gun]').forEach((el) => {
       el.addEventListener('click', () => {
         this.selectedGunUid = (el as HTMLElement).dataset.selectGun ?? null;
@@ -2600,8 +3074,15 @@ export class GameUI {
           }
         } else if (def.category === 'attachment') {
           this.bunkerTab = 'gunsmith';
+          this.gunsmithSubTab = 'mod';
           this.sound.playUiClick();
           this.showBunker(`🔧 已进入改枪工作台 — 选择一把兼容武器即可安装【${def.cnName}】！`);
+          return;
+        } else if (def.category === 'material') {
+          this.bunkerTab = 'gunsmith';
+          this.gunsmithSubTab = 'craft';
+          this.sound.playUiClick();
+          this.showBunker(`📐 已进入图纸锻造台 — 可使用【${def.cnName}】解锁或锻造枪械！`);
           return;
         } else if (def.category === 'armor') {
           swapSlot('armor');

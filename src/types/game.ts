@@ -12,7 +12,8 @@ export type ItemCategory =
   | 'med'
   | 'valuable'
   | 'keycard'
-  | 'throwable';
+  | 'throwable'
+  | 'material';
 
 export type AmmoCaliber = '9x18' | '12g' | '545' | '762x39' | '9x39' | '762x54';
 
@@ -124,13 +125,33 @@ export interface ItemDef {
   keycardTier?: KeycardTier; // Electronic security keycard unlocking matching sealed high-loot vault rooms!
 }
 
+export interface WeaponAffix {
+  id: string;
+  label: string;
+  statTag: string;
+  tier: 'good' | 'rare' | 'mythic';
+  damageMult?: number;
+  fireRateMult?: number; // <1 faster
+  reloadMult?: number; // <1 faster
+  spreadMult?: number; // <1 tighter
+  rangeMult?: number;
+  noiseMult?: number; // <1 quieter
+  magSizeMult?: number;
+  armorPenBonus?: number;
+  moveSpeedBonus?: number;
+  critChanceBonus?: number; // +0.08 = +8% crit chance
+  wearMult?: number; // <1 slower durability wear
+  valueMult?: number; // e.g. 1.15 = +15% value
+}
+
 export interface ItemStack {
   uid: string;
   itemId: string;
   count: number;
-  durability?: number; // For armor
+  durability?: number; // For armor & weapon condition (0..100)
   mag?: number; // Loaded ammo inside weapon
   mods?: Partial<Record<ModSlot, string>>; // Installed attachment itemIds!
+  affixes?: WeaponAffix[]; // Random rolled weapon affixes (loot/craft/boss)
   inspected?: boolean; // False when unrevealed inside raid loot containers!
   alarmTriggered?: boolean; // True once this stack's security alarm has already fired!
   gridX?: number; // 2D spatial grid column
@@ -185,6 +206,7 @@ export interface PlayerSave {
   hideout: HideoutState;
   questProgress: Record<string, number>;
   completedQuests: string[];
+  unlockedBlueprints?: string[];
   touchMode: 'auto' | 'on' | 'off';
 }
 
