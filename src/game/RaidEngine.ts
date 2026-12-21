@@ -3281,15 +3281,15 @@ export class RaidEngine {
     const curDur = st.durability ?? 100;
     const wearPerShot =
       (eff.soundKind === 'heavy'
-        ? 0.28
+        ? 0.11
         : eff.soundKind === 'shotgun'
-          ? 0.26
+          ? 0.1
           : eff.automatic
-            ? 0.14
-            : 0.2) * (eff.wearMult ?? 1) * (this.getActiveGlovesDef()?.wearMult ?? 1);
+            ? 0.055
+            : 0.08) * (eff.wearMult ?? 1) * (this.getActiveGlovesDef()?.wearMult ?? 1);
     st.durability = Math.max(0, +(curDur - wearPerShot).toFixed(2));
-    if (curDur < 35) {
-      const jamProb = Math.min(0.18, (35 - curDur) * 0.0045);
+    if (curDur < 25) {
+      const jamProb = Math.min(0.14, (25 - curDur) * 0.0045);
       if (Math.random() < jamProb) {
         this.weaponJammed = true;
         this.fireCooldown = 0.3;
@@ -3650,7 +3650,9 @@ export class RaidEngine {
 
     // Apply residual armor wear & hazard feedback
     if (this.save.loadout.armor && (this.save.loadout.armor.durability ?? 0) > 0) {
-      const wear = Math.max(3, Math.round((boltWeakened ? 6 : 14) * (1 - totalResist * 0.65)));
+      const aDurLv = this.save.loadout.armor.durLv ?? 0;
+      const aDurWearMult = Math.max(0.5, 1 - aDurLv * 0.05);
+      const wear = Math.max(2, Math.round((boltWeakened ? 5 : 11) * (1 - totalResist * 0.65) * aDurWearMult));
       this.save.loadout.armor.durability = Math.max(0, (this.save.loadout.armor.durability ?? 0) - wear);
     }
 
@@ -5540,17 +5542,19 @@ export class RaidEngine {
       const armorTier = this.getPlayerArmorTier(armorDef.damageReduction);
       const tierDiff = armorTier - incomingPen;
       let effectiveArmorRed = armorDef.damageReduction;
-      let wearMult = 0.34;
+      let wearMult = 0.24;
       if (tierDiff > 0) {
         // Ballistic tier advantage: heavy armor strongly shrugs off low-tier claws & bullets + takes much less wear!
         effectiveArmorRed += tierDiff * 0.12;
         flatBlock = Math.round(tierDiff * 2.5);
-        wearMult = Math.max(0.1, 0.3 - tierDiff * 0.06);
+        wearMult = Math.max(0.08, 0.22 - tierDiff * 0.05);
       } else if (tierDiff < 0) {
         // High-pen rounds partially defeat light armor
         effectiveArmorRed = Math.max(0.06, effectiveArmorRed + tierDiff * 0.1);
-        wearMult = 0.42 + Math.abs(tierDiff) * 0.06;
+        wearMult = 0.30 + Math.abs(tierDiff) * 0.05;
       }
+      const aDurLv = armorStack.durLv ?? 0;
+      wearMult *= Math.max(0.5, 1 - aDurLv * 0.05);
       reduction += effectiveArmorRed;
       const prevDur = armorStack.durability ?? armorDef.maxDurability;
       const nextDur = Math.max(0, prevDur - Math.max(1, Math.ceil(rawDmg * wearMult)));
@@ -5563,8 +5567,10 @@ export class RaidEngine {
     const helmetDef = this.getActiveHelmetDef();
     if (helmetStack && helmetDef) {
       reduction += helmetDef.damageReduction;
+      const hDurLv = helmetStack.durLv ?? 0;
+      const hWearMult = 0.10 * Math.max(0.5, 1 - hDurLv * 0.05);
       const prevH = helmetStack.durability ?? helmetDef.maxDurability;
-      const nextH = Math.max(0, prevH - Math.max(1, Math.ceil(rawDmg * 0.14)));
+      const nextH = Math.max(0, prevH - Math.max(1, Math.ceil(rawDmg * hWearMult)));
       helmetStack.durability = nextH;
       if (prevH > 0 && nextH === 0) {
         this.pushToast(`⚠️ 警告：【${ITEMS[helmetStack.itemId]?.cnName ?? '头盔'}】耐久归零，电子眼/红外/防弹功能已离线！`);

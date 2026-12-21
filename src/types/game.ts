@@ -32,7 +32,8 @@ export type WeaponUpgradeStatKey =
   | 'reload'
   | 'mag'
   | 'noise'
-  | 'mobility';
+  | 'mobility'
+  | 'durability';
 
 export type ArtifactQualityTier = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
 
@@ -216,7 +217,8 @@ export interface ItemStack {
   uid: string;
   itemId: string;
   count: number;
-  durability?: number; // For armor & weapon condition (0..100)
+  durability?: number; // For armor & weapon condition (0..effectiveMax)
+  durLv?: number; // Armor / helmet durability reinforcement level (0..10)!
   artifactLv?: number; // Artifact resonance upgrade level (1..10)
   artifactTier?: ArtifactQualityTier; // 0=神器碎片 .. 3=普通 .. 8=创世神器
   mag?: number; // Loaded ammo inside weapon

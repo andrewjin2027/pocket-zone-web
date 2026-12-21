@@ -19,6 +19,7 @@ import {
   MAX_ARTIFACT_LV,
   getArtifactTier,
   getArtifactTierMeta,
+  getGearDurLv,
   getWeaponStatLv,
   getWeaponTotalUpgradeLv,
   scaleAttachmentStatsByLv
@@ -78,6 +79,15 @@ export function getWeaponCondition(st: ItemStack | null): number {
   if (!st || !ITEMS[st.itemId]?.weapon) return 100;
   if (st.durability === undefined) return 100;
   return Math.max(0, Math.min(100, Math.round(st.durability)));
+}
+
+export function getEffectiveGearMaxDurability(st: ItemStack | null | undefined): number {
+  if (!st) return 0;
+  const def = ITEMS[st.itemId];
+  const base = def?.armor?.maxDurability ?? def?.helmet?.maxDurability ?? 0;
+  if (base <= 0) return 0;
+  const lv = getGearDurLv(st);
+  return Math.round(base * (1 + lv * 0.12));
 }
 
 export function getWeaponConditionMeta(cond: number): { label: string; color: string } {
@@ -668,6 +678,7 @@ export function computeWeaponStats(stackOrId: ItemStack | string): EffectiveWeap
     const uMag = getWeaponStatLv(gunStackRef, 'mag');
     const uNoi = getWeaponStatLv(gunStackRef, 'noise');
     const uMob = getWeaponStatLv(gunStackRef, 'mobility');
+    const uDur = getWeaponStatLv(gunStackRef, 'durability');
     if (uDmg > 0) dmgMult *= 1 + uDmg * 0.04;
     if (uRof > 0) fireRateMult /= 1 + uRof * 0.03;
     if (uRng > 0) rangeMult *= 1 + uRng * 0.04;
@@ -679,6 +690,7 @@ export function computeWeaponStats(stackOrId: ItemStack | string): EffectiveWeap
     }
     if (uNoi > 0) noiseMult *= Math.max(0.45, 1 - uNoi * 0.045);
     if (uMob > 0) moveBonus += uMob * 0.012;
+    if (uDur > 0) wearMult *= Math.max(0.30, 1 - uDur * 0.07);
   }
 
   const damage = Math.round(w.damage * dmgMult);

@@ -24,7 +24,8 @@ export const WEAPON_UPGRADE_STAT_LIST: WeaponUpgradeStatMeta[] = [
   { key: 'reload', label: '换弹速度', shortTag: '换弹', color: '#7de2ff', effectPerLv: '耗时-4%/级' },
   { key: 'mag', label: '弹匣容量', shortTag: '弹匣', color: '#a882e8', effectPerLv: '+4%/级' },
   { key: 'noise', label: '消音 / 降噪', shortTag: '降噪', color: '#67c4d1', effectPerLv: '噪音-4.5%/级' },
-  { key: 'mobility', label: '机动 / 人体工学', shortTag: '机动', color: '#7cc994', effectPerLv: '移速+1.2%/级' }
+  { key: 'mobility', label: '机动 / 人体工学', shortTag: '机动', color: '#7cc994', effectPerLv: '移速+1.2%/级' },
+  { key: 'durability', label: '耐用 / 抗磨损', shortTag: '耐用', color: '#f0b86e', effectPerLv: '磨损-7%/级' }
 ];
 
 export function getWeaponStatLv(st: ItemStack | null | undefined, key: WeaponUpgradeStatKey): number {
@@ -151,6 +152,30 @@ export function formatAttachmentSummary(att: AttachmentStats): string {
   if (att.grantsThermal) parts.push('热成像');
   if (att.grantsLaser) parts.push('激光');
   return parts.join(' · ') || '基础改装';
+}
+
+// ===================== 2.5 ARMOR / HELMET DURABILITY REINFORCEMENT (Lv.0..10) =====================
+export const MAX_GEAR_DUR_LV = 10;
+
+export function getGearDurLv(st: ItemStack | null | undefined): number {
+  if (!st) return 0;
+  return Math.max(0, Math.min(MAX_GEAR_DUR_LV, Math.floor(st.durLv ?? 0)));
+}
+
+export function getGearDurUpgradeCost(currentLv: number): {
+  rubles: number;
+  parts: number;
+  bolts: number;
+  alloy: number;
+  nextLv: number;
+} | null {
+  const lv = Math.max(0, Math.floor(currentLv));
+  if (lv >= MAX_GEAR_DUR_LV) return null;
+  const rubles = [1500, 2800, 4600, 7200, 10800, 16000, 23000, 33000, 47000, 66000][lv] ?? 66000;
+  const parts = lv < 4 ? 1 : lv < 8 ? 2 : 3;
+  const bolts = lv < 3 ? 1 : lv < 6 ? 2 : 3;
+  const alloy = lv < 4 ? 0 : lv < 7 ? 1 : lv < 9 ? 2 : 3;
+  return { rubles, parts, bolts, alloy, nextLv: lv + 1 };
 }
 
 // ===================== 3. ARTIFACT 9-TIER FUSION QUALITY & Lv.1..10 =====================

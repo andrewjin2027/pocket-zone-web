@@ -22,6 +22,7 @@ import {
   getContainerGridDims,
   getCurrentCarryWeightKg,
   getEffectiveArtifactStats,
+  getEffectiveGearMaxDurability,
   getHideoutUpgradeDiscountMult,
   getItemBaseGridSize,
   getItemGridSize,
@@ -49,6 +50,7 @@ import { ZONE_DISTRICT_BLUEPRINTS } from '../data/districts';
 import {
   ARTIFACT_QUALITY_TIERS,
   MAX_ATTACH_LV,
+  MAX_GEAR_DUR_LV,
   MAX_GUN_STAT_LV,
   WEAPON_UPGRADE_STAT_LIST,
   formatAttachmentSummary,
@@ -58,6 +60,8 @@ import {
   getArtifactTierMeta,
   getAttachLv,
   getAttachUpgradeCost,
+  getGearDurLv,
+  getGearDurUpgradeCost,
   getWeaponStatLv,
   getWeaponStatUpgradeCost,
   getWeaponTotalUpgradeLv,
@@ -2036,6 +2040,8 @@ export class GameUI {
                   return `${eff.noiseMeters}m`;
                 case 'mobility':
                   return `${Math.round(eff.moveSpeedMult * 100)}%`;
+                case 'durability':
+                  return `${Math.round((eff.wearMult ?? 1) * 100)}%磨损`;
               }
             };
             const canAfford = Boolean(
@@ -2161,6 +2167,75 @@ export class GameUI {
       })
       .join('');
 
+    const gearDurEntries: Array<{ st: ItemStack; loc: string }> = [];
+    if (this.save.loadout.armor) gearDurEntries.push({ st: this.save.loadout.armor, loc: '🟢 已穿戴·护甲' });
+    if (this.save.loadout.helmet) gearDurEntries.push({ st: this.save.loadout.helmet, loc: '🟢 已佩戴·头盔' });
+    for (const [arr, loc] of [
+      [this.save.stashItems, '仓库'],
+      [this.save.backpackItems, '背包'],
+      [this.save.safeBoxItems, '安全箱']
+    ] as Array<[ItemStack[], string]>) {
+      for (const st of arr) {
+        const d = ITEMS[st.itemId];
+        if (d?.armor || d?.helmet) gearDurEntries.push({ st, loc });
+      }
+    }
+    const gearDurCardsHtml = gearDurEntries
+      .map(({ st, loc }) => {
+        const d = ITEMS[st.itemId]!;
+        const rm = RARITY_META[d.rarity];
+        const lv = getGearDurLv(st);
+        const maxDur = getEffectiveGearMaxDurability(st);
+        const curDur = Math.min(maxDur, Math.round(st.durability ?? maxDur));
+        const nextMax = Math.round((d.armor?.maxDurability ?? d.helmet?.maxDurability ?? 100) * (1 + (lv + 1) * 0.12));
+        const rawCost = getGearDurUpgradeCost(lv);
+        const cost = rawCost ? { ...rawCost, rubles: Math.round(rawCost.rubles * upgDiscMult) } : null;
+        const canUp = Boolean(
+          cost &&
+            this.save.rubles >= cost.rubles &&
+            partsCnt >= cost.parts &&
+            boltsCnt >= cost.bolts &&
+            alloyCnt >= cost.alloy
+        );
+        const missing = Math.max(0, maxDur - curDur);
+        const repairCost = missing > 0 ? Math.max(150, Math.round(d.price * 0.25 * (missing / Math.max(1, maxDur)))) : 0;
+        const pct = maxDur > 0 ? Math.round((curDur / maxDur) * 100) : 0;
+        return `
+          <div style="background:${rm.bg}; border:1px solid ${rm.border}; border-radius:2px; padding:8px; display:flex; flex-direction:column; gap:5px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+              <div style="display:flex; align-items:center; gap:5px; min-width:0;">
+                ${pxItemIcon(d, 17)}
+                <span style="font-size:12px; font-weight:800; color:${rm.color}; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${d.cnName}</span>
+              </div>
+              <span style="font-size:10px; font-family:var(--pz-mono); color:#ffd97a; white-space:nowrap;">${loc} · 耐久+${lv}/${MAX_GEAR_DUR_LV}</span>
+            </div>
+            <div class="bar-track" style="height:6px;">
+              <div class="bar-fill" style="width:${pct}%; background:${pct < 35 ? '#e06358' : '#69c983'};"></div>
+            </div>
+            <div style="font-size:10px; color:#d2dfe8; font-family:var(--pz-mono);">
+              耐久 ${curDur}/${maxDur}${cost ? ` <span style="color:#7ef0a6;">→ 上限 ${nextMax}</span>` : ''} · 受击磨损-${lv * 5}%
+            </div>
+            <div style="display:flex; gap:5px;">
+              ${
+                cost
+                  ? `<button class="pz-btn ${canUp ? 'pz-btn-amber' : ''}" data-upg-gear-dur="${st.uid}" ${canUp ? '' : 'disabled'} style="flex:1; justify-content:center; padding:4px 6px; font-size:10px;">
+                      🛡️ 强化Lv.${cost.nextLv} (₽${cost.rubles.toLocaleString()}·部${cost.parts}·螺${cost.bolts}${cost.alloy > 0 ? `·合${cost.alloy}` : ''})
+                    </button>`
+                  : `<div style="flex:1; font-size:10px; color:#69e38a; text-align:center; font-weight:800; align-self:center;">✓ 已满级 Lv.10</div>`
+              }
+              ${
+                missing > 0
+                  ? `<button class="pz-btn ${this.save.rubles >= repairCost ? 'pz-btn-green' : ''}" data-repair-gear="${st.uid}" ${this.save.rubles >= repairCost ? '' : 'disabled'} style="padding:4px 7px; font-size:10px; white-space:nowrap;">
+                      🔧 修 (₽${repairCost.toLocaleString()})
+                    </button>`
+                  : ''
+              }
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+
     return `
       <div class="gunsmith-layout">
         <div class="panel-card" style="display:flex; flex-direction:column; gap:8px;">
@@ -2173,7 +2248,7 @@ export class GameUI {
               <div>
                 <strong style="font-size:15px; color:#ffd97a;">🔧 枪械单项属性强化（每项最高 Lv.10）</strong>
                 <div style="font-size:11px; color:var(--pz-muted); margin-top:2px;">
-                  ${gunDef && gunStack ? `当前选中：<strong>${gunDef.cnName}</strong>（累计强化 +${getWeaponTotalUpgradeLv(gunStack)} / 80）` : '选择左侧武器'}${upgDiscPct > 0 ? ` · <span style="color:#69e38a;">军工工作台已减费 -${upgDiscPct}%</span>` : ''}
+                  ${gunDef && gunStack ? `当前选中：<strong>${gunDef.cnName}</strong>（累计强化 +${getWeaponTotalUpgradeLv(gunStack)} / 90）` : '选择左侧武器'}${upgDiscPct > 0 ? ` · <span style="color:#69e38a;">军工工作台已减费 -${upgDiscPct}%</span>` : ''}
                 </div>
               </div>
             </div>
@@ -2193,6 +2268,20 @@ export class GameUI {
               installedModCards || invModCards
                 ? `<div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(230px, 1fr)); gap:8px;">${installedModCards}${invModCards}</div>`
                 : `<div style="font-size:12px; color:#7c8f99; padding:8px;">暂无可强化的改装配件，前往黑市购买或禁区搜刮吧！</div>`
+            }
+          </div>
+
+          <div class="panel-card">
+            <div style="margin-bottom:10px;">
+              <strong style="font-size:15px; color:#f0b86e;">🛡️ 防弹衣与头盔耐久强化（每件最高 Lv.10 · 上限+12%/级 · 磨损-5%/级）</strong>
+              <div style="font-size:11px; color:var(--pz-muted); margin-top:2px;">
+                同时已全面下调局内枪械/护甲/头盔基础磨损速度约 60%，强化耐久后更抗造、省修费！
+              </div>
+            </div>
+            ${
+              gearDurCardsHtml
+                ? `<div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(260px, 1fr)); gap:8px;">${gearDurCardsHtml}</div>`
+                : `<div style="font-size:12px; color:#7c8f99; padding:8px;">当前暂无护甲或头盔可强化。</div>`
             }
           </div>
         </div>
@@ -3829,6 +3918,80 @@ export class GameUI {
     this.root.querySelector('#btn-gun-autofit')?.addEventListener('click', () => this.autoFitBestModsToSelectedGun());
     this.root.querySelector('#btn-gun-detach-all')?.addEventListener('click', () => this.detachAllModsFromSelectedGun());
     this.root.querySelector('#btn-gun-salvage')?.addEventListener('click', () => this.salvageSelectedGun());
+
+    const findOwnedGear = (uid: string): ItemStack | null => {
+      if (this.save.loadout.armor?.uid === uid) return this.save.loadout.armor;
+      if (this.save.loadout.helmet?.uid === uid) return this.save.loadout.helmet;
+      for (const list of [this.save.stashItems, this.save.backpackItems, this.save.safeBoxItems]) {
+        const found = list.find((x) => x.uid === uid);
+        if (found) return found;
+      }
+      return null;
+    };
+
+    this.root.querySelectorAll('[data-upg-gear-dur]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const uid = (btn as HTMLElement).dataset.upgGearDur;
+        if (!uid) return;
+        const st = findOwnedGear(uid);
+        if (!st) return;
+        const d = ITEMS[st.itemId];
+        if (!d?.armor && !d?.helmet) return;
+        const curLv = getGearDurLv(st);
+        const rawCost = getGearDurUpgradeCost(curLv);
+        const cost = rawCost
+          ? { ...rawCost, rubles: Math.round(rawCost.rubles * getHideoutUpgradeDiscountMult(this.save)) }
+          : null;
+        if (!cost) return;
+        if (
+          this.save.rubles < cost.rubles ||
+          this.countOwnedItemEverywhere('gun_parts') < cost.parts ||
+          this.countOwnedItemEverywhere('scrap_bolts') < cost.bolts ||
+          this.countOwnedItemEverywhere('precision_alloy') < cost.alloy
+        ) {
+          this.sound.playError();
+          this.showBunker('⚠️ 卢布或耐久强化材料不足！');
+          return;
+        }
+        const prevMax = getEffectiveGearMaxDurability(st);
+        this.save.rubles -= cost.rubles;
+        if (cost.parts > 0) this.consumeOwnedItemEverywhere('gun_parts', cost.parts);
+        if (cost.bolts > 0) this.consumeOwnedItemEverywhere('scrap_bolts', cost.bolts);
+        if (cost.alloy > 0) this.consumeOwnedItemEverywhere('precision_alloy', cost.alloy);
+        st.durLv = cost.nextLv;
+        const newMax = getEffectiveGearMaxDurability(st);
+        st.durability = Math.min(newMax, (st.durability ?? prevMax) + Math.max(0, newMax - prevMax));
+        persistSave(this.save);
+        this.sound.playQuestComplete();
+        this.showBunker(`🛡️ 耐久强化成功！【${d.cnName}】已升至 Lv.${cost.nextLv}/10（耐久上限 ${newMax}）！`);
+      });
+    });
+
+    this.root.querySelectorAll('[data-repair-gear]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const uid = (btn as HTMLElement).dataset.repairGear;
+        if (!uid) return;
+        const st = findOwnedGear(uid);
+        if (!st) return;
+        const d = ITEMS[st.itemId];
+        if (!d?.armor && !d?.helmet) return;
+        const maxDur = getEffectiveGearMaxDurability(st);
+        const curDur = Math.round(st.durability ?? maxDur);
+        const missing = Math.max(0, maxDur - curDur);
+        if (missing <= 0) return;
+        const repairCost = Math.max(150, Math.round(d.price * 0.25 * (missing / Math.max(1, maxDur))));
+        if (this.save.rubles < repairCost) {
+          this.sound.playError();
+          this.showBunker('⚠️ 卢布不足，无法修复装备！');
+          return;
+        }
+        this.save.rubles -= repairCost;
+        st.durability = maxDur;
+        persistSave(this.save);
+        this.sound.playReload('rifle');
+        this.showBunker(`🔧 已满修【${d.cnName}】(${maxDur}/${maxDur})，花费 ₽${repairCost.toLocaleString()}！`);
+      });
+    });
 
     this.root.querySelectorAll('[data-upg-gun-stat]').forEach((btn) => {
       btn.addEventListener('click', () => {
