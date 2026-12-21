@@ -396,6 +396,16 @@ export class RaidEngine {
 
   // Raid entities & UI modal state
   private enemies: ActiveEnemy[] = [];
+  private respawnQueue: Array<{
+    kind: EnemyKind;
+    x: number;
+    y: number;
+    patrolCenterX: number;
+    patrolCenterY: number;
+    timer: number;
+  }> = [];
+  private initialEnemyCount = 0;
+  private darkSpawnTimer = 32;
   private bullets: Bullet[] = [];
   private thrown: ThrownObject[] = [];
   private particles: FxParticle[] = [];
@@ -600,6 +610,9 @@ export class RaidEngine {
     this.popups = [];
     this.bulletWakes = [];
     this.enemies = [];
+    this.respawnQueue = [];
+    this.initialEnemyCount = this.map.enemySeeds.length;
+    this.darkSpawnTimer = (zone.id === 'cordon' ? 40 : 30) + Math.random() * 14;
     this.spawnInitialEnemies();
 
     this.save.raidsPlayed += 1;
@@ -2362,6 +2375,8 @@ export class RaidEngine {
     this.updateThrownObjects(dt);
     this.updateBullets(dt);
     this.updateEnemies(dt);
+    this.updateEnemyRespawns(dt);
+    this.updateDarkAmbientSpawns(dt);
     this.updateParticles(dt);
     this.updateAmbientLife(dt);
     this.updateExtraction(dt);
@@ -4271,6 +4286,27 @@ export class RaidEngine {
     this.enemies.splice(idx, 1);
 
     const isBoss = e.kind === 'boss_butcher' || e.kind === 'boss_warlord';
+    // Schedule A-Life style out-of-range respawn for regular enemies (Bosses NEVER respawn!)
+    if (!isBoss && this.map && this.respawnQueue.length < this.initialEnemyCount) {
+      const rx = e.patrolX;
+      const ry = e.patrolY;
+      const rtx = Math.floor(rx / TILE_SIZE);
+      const rty = Math.floor(ry / TILE_SIZE);
+      const rid = this.map.roomIds[rty]?.[rtx] ?? -1;
+      const rTile = this.map.tiles[rty]?.[rtx];
+      const inLockedRoom = rid >= 0 && Boolean(this.map.rooms[rid]?.lockedCardTier);
+      if (!inLockedRoom && rTile && isTileWalkable(rTile) && rTile !== 'bridge') {
+        const baseDelay = this.zone?.id === 'cordon' ? 58 : 44;
+        this.respawnQueue.push({
+          kind: e.kind,
+          x: rx,
+          y: ry,
+          patrolCenterX: rx,
+          patrolCenterY: ry,
+          timer: baseDelay + Math.random() * 20
+        });
+      }
+    }
     this.decals.push({
       x: e.x,
       y: e.y,
@@ -4937,6 +4973,140 @@ export class RaidEngine {
         life,
         maxLife: life
       });
+    }
+  }
+
+  private updateEnemyRespawns(dt: number): void {
+    if (!this.map || this.respawnQueue.length === 0) return;
+    const night = this.getNightFactor();
+    // Darkness & Blood Moon subtly accelerate distant monster replenishment!
+    let rateMult = 1.0;
+    if (night >= 0.5) rateMult *= 1.38;
+    else if (night >= 0.25) rateMult *= 1.15;
+    if (this.activeEvent?.id === 'ev_blood_moon') rateMult *= 1.3;
+
+    const activeEff = this.getCachedWeaponStats(this.getActiveWeaponStack());
+    const minSafeDist = Math.max(620, (activeEff?.visionRangePx ?? 450) + 120);
+    const maxAlive = this.initialEnemyCount + 12;
+
+    for (let i = this.respawnQueue.length - 1; i >= 0; i--) {
+      const q = this.respawnQueue[i];
+      q.timer -= dt * rateMult;
+      if (q.timer > 0) continue;
+
+      if (this.enemies.length >= maxAlive) {
+        q.timer = 6.0;
+        continue;
+      }
+
+      const dToPlayer = Math.hypot(q.x - this.px, q.y - this.py);
+      if (dToPlayer < minSafeDist) {
+        // Player is still nearby — politely defer until they leave the sector!
+        q.timer = 4.0;
+        continue;
+      }
+
+      // Skip if an anomaly currently sits on top of the anchor
+      if (this.map.anomalies.some((a) => Math.hypot(q.x - a.x, q.y - a.y) < a.radius + 24)) {
+        q.timer = 6.0;
+        continue;
+      }
+
+      const fresh = this.createEnemyInstance(q.kind, q.x, q.y, q.patrolCenterX, q.patrolCenterY);
+      fresh.radarPingAlpha = 0.65;
+      this.enemies.push(fresh);
+      this.respawnQueue.splice(i, 1);
+    }
+  }
+
+  private updateDarkAmbientSpawns(dt: number): void {
+    if (!this.map || !this.zone) return;
+    const night = this.getNightFactor();
+    const isNight = night >= 0.48;
+    const isBloodMoon = this.activeEvent?.id === 'ev_blood_moon';
+    // All-day low-frequency dark-edge replenishment; exact 2× rate at night!
+    const rateMult = (isNight ? 2.0 : night >= 0.25 ? 1.35 : 1.0) * (isBloodMoon ? 1.25 : 1.0);
+    this.darkSpawnTimer -= dt * rateMult;
+    if (this.darkSpawnTimer > 0) return;
+
+    const isCordon = this.zone.id === 'cordon';
+    this.darkSpawnTimer = (isCordon ? 48 : 38) + Math.random() * (isCordon ? 16 : 14);
+
+    const maxAlive = this.initialEnemyCount + 18;
+    if (this.enemies.length >= maxAlive) return;
+
+    // Pick a dark-edge walkable anchor 420..680px from player, outside forward LOS/vision cone.
+    const mapW = this.map.width * TILE_SIZE;
+    const mapH = this.map.height * TILE_SIZE;
+    const margin = TILE_SIZE * 2.5;
+    let anchorX = -1;
+    let anchorY = -1;
+
+    for (let attempt = 0; attempt < 28; attempt++) {
+      const ang = Math.random() * Math.PI * 2;
+      const dist = 420 + Math.random() * 260;
+      const cx = this.px + Math.cos(ang) * dist;
+      const cy = this.py + Math.sin(ang) * dist;
+      if (cx < margin || cy < margin || cx > mapW - margin || cy > mapH - margin) continue;
+
+      const tx = Math.floor(cx / TILE_SIZE);
+      const ty = Math.floor(cy / TILE_SIZE);
+      const tile = this.map.tiles[ty]?.[tx];
+      if (!tile || !isTileWalkable(tile) || tile === 'bridge') continue;
+
+      const rid = this.map.roomIds[ty]?.[tx] ?? -1;
+      if (rid >= 0 && Boolean(this.map.rooms[rid]?.lockedCardTier)) continue;
+
+      if (this.collidesWorld(cx, cy, 14)) continue;
+      if (this.map.anomalies.some((a) => Math.hypot(cx - a.x, cy - a.y) < a.radius + 32)) continue;
+      if (this.map.extractions.some((ex) => Math.hypot(cx - ex.x, cy - ex.y) < 195)) continue;
+
+      // Ensure it spawns strictly outside the player's forward sightline (or occluded by cover).
+      const angDiff = Math.abs(this.normalizeAngle(ang - this.aimAngle));
+      const inForwardCone = angDiff <= 0.92;
+      if (inForwardCone && this.hasLineOfSight(this.px, this.py, cx, cy)) continue;
+
+      anchorX = cx;
+      anchorY = cy;
+      break;
+    }
+
+    if (anchorX < 0) {
+      // Retry sooner if no valid dark-edge spot was found (e.g. tight indoor corridor)
+      this.darkSpawnTimer = 8.0;
+      return;
+    }
+
+    const basePack = isNight ? (isCordon ? 1 + (Math.random() < 0.7 ? 1 : 0) : 2 + (Math.random() < 0.55 ? 1 : 0)) : isCordon ? 1 : Math.random() < 0.4 ? 2 : 1;
+    const packSize = Math.min(3, maxAlive - this.enemies.length, basePack + (isBloodMoon && Math.random() < 0.5 ? 1 : 0));
+
+    let spawned = 0;
+    for (let i = 0; i < packSize; i++) {
+      const offAng = Math.random() * Math.PI * 2;
+      const offDist = i === 0 ? 0 : 22 + Math.random() * 28;
+      let sx = anchorX + Math.cos(offAng) * offDist;
+      let sy = anchorY + Math.sin(offAng) * offDist;
+      if (this.collidesWorld(sx, sy, 12)) {
+        sx = anchorX;
+        sy = anchorY;
+      }
+
+      const roll = Math.random();
+      let kind: EnemyKind = 'zombie';
+      if (isNight && !isCordon && roll < 0.22) {
+        kind = 'armored_zombie';
+      } else if (roll < (isNight ? 0.58 : 0.42)) {
+        kind = 'fast_hound';
+      }
+
+      const fresh = this.createEnemyInstance(kind, sx, sy, anchorX, anchorY);
+      fresh.radarPingAlpha = 0.72;
+      this.enemies.push(fresh);
+      spawned++;
+    }
+
+    if (spawned > 0 && isNight) {
+      this.sound.playZombieGroan(0.38);
     }
   }
 
