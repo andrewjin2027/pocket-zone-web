@@ -61,6 +61,8 @@ export interface BotContext {
   hasLongRangeBackup?: boolean;
   hasBagWeaponWithAmmo: boolean;
   medTotalCount: number;
+  hpMedCount?: number;
+  isDowned?: boolean;
   flashbangCount: number;
   grenadeCount: number;
   openContainer: LootContainer | null;
@@ -126,6 +128,8 @@ export class RaidAutoPilot {
   private fireTapTimer = 0;
   private throwCooldown = 0;
   private swapCooldown = 0;
+  private medRequestCooldown = 0;
+  private lastEmergencyLogAt = -999;
   private ignoredContainerIds = new Set<string>();
   private visitedRoomIds = new Set<number>();
   private visitedDistrictSlots = new Set<string>();
@@ -163,6 +167,8 @@ export class RaidAutoPilot {
     this.fireTapTimer = 0;
     this.throwCooldown = 0;
     this.swapCooldown = 0;
+    this.medRequestCooldown = 0;
+    this.lastEmergencyLogAt = -999;
     this.ignoredContainerIds.clear();
     this.visitedRoomIds.clear();
     this.visitedDistrictSlots.clear();
@@ -230,6 +236,7 @@ export class RaidAutoPilot {
     this.fireTapTimer -= ctx.dt;
     this.throwCooldown = Math.max(0, this.throwCooldown - ctx.dt);
     this.swapCooldown = Math.max(0, this.swapCooldown - ctx.dt);
+    this.medRequestCooldown = Math.max(0, this.medRequestCooldown - ctx.dt);
 
     // Track visited rooms & functional districts to drive genuine deep multi-district exploration!
     const curTx = Math.floor(ctx.px / TILE_SIZE);
@@ -394,16 +401,29 @@ export class RaidAutoPilot {
       this.lootedAndReadyToClose = false;
     }
 
-    // 3. Survival Priority: Smart Healing (Bleeding / Poison / High Rad / Low HP)
+    // 3. Survival Priority: Smart Healing (don't lock yourself out of shooting/sprinting with non-critical meds mid-duel!)
+    const hasHpMed = (ctx.hpMedCount ?? ctx.medTotalCount) > 0;
+    const hpRatio = ctx.maxHp > 0 ? ctx.hp / ctx.maxHp : 0;
+    const inPointBlankDuel = Boolean(
+      immediateThreat && Math.hypot(immediateThreat.x - ctx.px, immediateThreat.y - ctx.py) < 150
+    );
+    const criticalHeal = Boolean(ctx.isDowned) || (hpRatio < 0.45 && hasHpMed) || ctx.poisoned;
+    const nonCriticalHeal =
+      !inPointBlankDuel &&
+      ((ctx.bleeding && ctx.medTotalCount > 0) ||
+        (ctx.radiation >= 54 && ctx.medTotalCount > 0) ||
+        (hpRatio < 0.62 && hasHpMed));
     const needsMed =
       ctx.medTimer <= 0 &&
+      this.medRequestCooldown <= 0 &&
       ctx.medTotalCount > 0 &&
-      (ctx.bleeding || ctx.poisoned || ctx.radiation >= 54 || ctx.hp < ctx.maxHp * 0.62);
+      (criticalHeal || nonCriticalHeal);
     if (needsMed) {
       out.smartMedJustPressed = true;
+      this.medRequestCooldown = ctx.isDowned ? 0.35 : 0.9;
       this.logger.recordMed(
         ctx.elapsed,
-        `触发智能急救 (HP:${Math.round(ctx.hp)}/${Math.round(ctx.maxHp)}${ctx.bleeding ? ' 流血' : ''}${ctx.poisoned ? ' 中毒' : ''}${ctx.radiation >= 54 ? ' 高辐射' : ''})`,
+        `触发智能急救 (HP:${Math.round(ctx.hp)}/${Math.round(ctx.maxHp)}${ctx.isDowned ? ' 濒死' : ''}${ctx.bleeding ? ' 流血' : ''}${ctx.poisoned ? ' 中毒' : ''}${ctx.radiation >= 54 ? ' 高辐射' : ''})`,
         ctx.hp
       );
     }
@@ -457,14 +477,26 @@ export class RaidAutoPilot {
       return { input: out, aimAngle, statusText: this.statusText };
     }
 
-    // Compute ammo & emergency retreat flags BEFORE combat so out-of-ammo ALWAYS retreats instead of staring!
+    // Compute ammo & emergency retreat flags BEFORE combat so losing fights ALWAYS disengage instead of dying!
     const outOfAmmo =
       ctx.activeMag <= 0 &&
       reserve <= 0 &&
       !ctx.hasBackupWeaponWithAmmo &&
       !ctx.hasBagWeaponWithAmmo;
+    // Emergency retreat has NO crate-count gate and checks ACTUAL HP-healing medkits (not bandages/antirad)!
     const lowHpEmergency =
-      this.lootedCount >= 4 && ctx.hp < ctx.maxHp * 0.36 && ctx.medTotalCount === 0;
+      (hpRatio < 0.44 && !hasHpMed) ||
+      (hpRatio < 0.25 && !ctx.isDowned) ||
+      Boolean(ctx.isDowned && !hasHpMed);
+    if (lowHpEmergency && ctx.elapsed - this.lastEmergencyLogAt >= 4.0) {
+      this.lastEmergencyLogAt = ctx.elapsed;
+      this.logger.log(
+        ctx.elapsed,
+        'escape',
+        `触发保命撤离 (HP:${Math.round(ctx.hp)}/${Math.round(ctx.maxHp)}, 急救包:${ctx.hpMedCount ?? ctx.medTotalCount}, 濒死:${ctx.isDowned ? '是' : '否'})`,
+        { hp: ctx.hp, x: ctx.px, y: ctx.py }
+      );
+    }
     const threatAcrossWater = (e: BotEnemyView): boolean => {
       const steps = 6;
       for (let s = 1; s < steps; s++) {
@@ -700,8 +732,11 @@ export class RaidAutoPilot {
           ? (closeEnemies.length >= 4 && maxAngleSpread >= 2.27 && ctx.hp < ctx.maxHp * 0.72) ||
             closeEnemies.length >= 6
           : (closeEnemies.length >= 3 && maxAngleSpread >= 1.92) || closeEnemies.length >= 5;
+      const unableToFire =
+        ctx.reloadTimer > 0 || ctx.weaponJammed || ctx.medTimer > 0 || Boolean(ctx.isDowned);
+
       // Don't let an old melee escape-lock keep the bot retreating straight backwards away from a lone gunman!
-      if (isRanged && !isSwarmed) {
+      if (isRanged && !isSwarmed && !unableToFire) {
         this.escapeLockTimer = 0;
       }
       // Class-aware preferred kiting distance: Shotguns hold point-blank & blast aggressively; Snipers stay far back!
@@ -719,6 +754,7 @@ export class RaidAutoPilot {
             : dist > (wClass === 'pistol' || wClass === 'smg' ? 205 : 265);
 
       if (
+        unableToFire ||
         isSwarmed ||
         (!isRanged && closePressure && this.combatStuckTimer > 0.25) ||
         (dist < (wClass === 'shotgun' ? (isSlug ? 68 : 48) : 125) && !isRanged)
@@ -726,8 +762,19 @@ export class RaidAutoPilot {
         const esc = this.pickBestOpenEscapeVector(ctx, Math.atan2(-ny, -nx));
         out.moveX = esc.x;
         out.moveY = esc.y;
-        out.sprint = (isSwarmed || dist < (wClass === 'shotgun' ? 54 : 130)) && ctx.stamina > 18;
-        if (isSwarmed) {
+        out.sprint =
+          ctx.medTimer <= 0 &&
+          (unableToFire || isSwarmed || dist < (wClass === 'shotgun' ? 54 : 130)) &&
+          ctx.stamina > 12;
+        if (unableToFire) {
+          this.statusText = ctx.isDowned
+            ? '💔 濒死脱离战线抢救!'
+            : ctx.medTimer > 0
+              ? '➕ 边拉扯躲避边急救!'
+              : ctx.weaponJammed
+                ? '⚠️ 卡壳拉开距离排障!'
+                : '🔄 换弹战术拉扯中!';
+        } else if (isSwarmed) {
           this.statusText = '🏃 遭多向围攻，向开阔处突围!';
         }
       } else if (!shotClear && !acrossWater) {
@@ -1064,6 +1111,10 @@ export class RaidAutoPilot {
     if (norm > 1) {
       out.moveX /= norm;
       out.moveY /= norm;
+    }
+    // Sprint away hard when retreating from danger with no ammo or critically low HP!
+    if ((lowHpEmergency || outOfAmmo) && immediateThreat && ctx.medTimer <= 0 && ctx.stamina > 10) {
+      out.sprint = true;
     }
     this.logger.recordState(ctx.elapsed, this.statusText, ctx.dt, ctx.hp);
     this.applyMoveSmoothing(out, ctx.dt);

@@ -2092,6 +2092,8 @@ export class RaidEngine {
             hasLongRangeBackup: false,
             hasBagWeaponWithAmmo: false,
             medTotalCount: 0,
+            hpMedCount: 0,
+            isDowned: this.isDowned,
             flashbangCount: 0,
             grenadeCount: 0,
             openContainer: null,
@@ -2162,7 +2164,11 @@ export class RaidEngine {
         }
       }
       const hasBagWeaponWithAmmo = this.findUsableBagWeapons().length > 0;
-      const medTotalCount = this.getAllCarryMeds().reduce((s, i) => s + i.count, 0);
+      const medList = this.getAllCarryMeds();
+      const medTotalCount = medList.reduce((s, i) => s + i.count, 0);
+      const hpMedCount = medList
+        .filter((i) => (ITEMS[i.itemId]?.med?.healHp ?? 0) > 0)
+        .reduce((s, i) => s + i.count, 0);
       const flashbangCount = [...this.save.pocketSlots, ...this.save.backpackItems]
         .filter((i) => i.itemId === 'flashbang')
         .reduce((s, i) => s + i.count, 0);
@@ -2196,6 +2202,8 @@ export class RaidEngine {
           hasLongRangeBackup: bestLongRangeSlot !== null,
           hasBagWeaponWithAmmo,
           medTotalCount,
+          hpMedCount,
+          isDowned: this.isDowned,
           flashbangCount,
           grenadeCount,
           openContainer: this.openContainer,
@@ -3679,6 +3687,19 @@ export class RaidEngine {
           intent: 'heal',
           shortLabel: `💚 抢救·${shortName(healMed)}`,
           touchLabel: `抢救(${shortName(healMed)})`
+        };
+      }
+    }
+
+    // 0.5 Critical Low HP (< 38%): prioritize HP-healing medkit BEFORE plain bandage/vodka so you don't lock out sprinting & die!
+    if (hpRatio < 0.38) {
+      const h = this.pickBestHealItem(allCarry, missingHp);
+      if (h) {
+        return {
+          stack: h,
+          intent: 'heal',
+          shortLabel: `➕ 急救·${shortName(h)}`,
+          touchLabel: `回血(${shortName(h)})`
         };
       }
     }
