@@ -2240,6 +2240,8 @@ export class RaidEngine {
             y: e.y,
             vx: e.vx,
             vy: e.vy,
+            angle: e.angle,
+            aimWindupTimer: e.aimWindupTimer,
             hp: e.hp,
             maxHp: e.maxHp,
             blindTimer: e.blindTimer,
@@ -2248,7 +2250,16 @@ export class RaidEngine {
               !this.isEnemyHiddenInGrassFromPlayer(e, hasThermal) &&
               this.hasLineOfSight(this.px, this.py, e.x, e.y)
           })),
-          thrown: this.thrown.map((t) => ({ kind: t.kind, x: t.x, y: t.y, timer: t.timer })),
+          enemyBullets: this.bullets
+            .filter((b) => b.fromBandit && Math.hypot(b.x - this.px, b.y - this.py) < 420)
+            .map((b) => ({ x: b.x, y: b.y, vx: b.vx, vy: b.vy, fromBandit: true })),
+          thrown: this.thrown.map((t) => ({
+            kind: t.kind,
+            x: t.x,
+            y: t.y,
+            timer: t.timer,
+            fromEnemy: t.fromEnemy
+          })),
           hasLineOfSight: (x0, y0, x1, y1) => this.hasLineOfSight(x0, y0, x1, y1),
           canUnlockDoorTile: (tx, ty) => {
             const tier = this.getLockedDoorTier(this.map?.tiles[ty]?.[tx]);

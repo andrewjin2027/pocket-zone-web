@@ -70,10 +70,20 @@ export interface BotEnemyView {
   y: number;
   vx?: number;
   vy?: number;
+  angle?: number;
+  aimWindupTimer?: number;
   hp: number;
   maxHp: number;
   blindTimer: number;
   visible: boolean;
+}
+
+export interface BotBulletView {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  fromBandit: boolean;
 }
 
 export interface BotThrownView {
@@ -81,6 +91,7 @@ export interface BotThrownView {
   x: number;
   y: number;
   timer: number;
+  fromEnemy?: boolean;
 }
 
 export interface BotContext {
@@ -116,6 +127,7 @@ export interface BotContext {
   map: GeneratedRaidMap;
   save: PlayerSave;
   enemies: BotEnemyView[];
+  enemyBullets?: BotBulletView[];
   thrown: BotThrownView[];
   hasLineOfSight: (x0: number, y0: number, x1: number, y1: number) => boolean;
   canUnlockDoorTile: (tx: number, ty: number) => boolean;
@@ -179,6 +191,7 @@ export class RaidAutoPilot {
   private swapCooldown = 0;
   private medRequestCooldown = 0;
   private lastEmergencyLogAt = -999;
+  private lastEvadeLogAt = -999;
   private ignoredContainerIds = new Set<string>();
   private visitedRoomIds = new Set<number>();
   private visitedDistrictSlots = new Set<string>();
@@ -229,6 +242,7 @@ export class RaidAutoPilot {
     this.swapCooldown = 0;
     this.medRequestCooldown = 0;
     this.lastEmergencyLogAt = -999;
+    this.lastEvadeLogAt = -999;
     this.ignoredContainerIds.clear();
     this.visitedRoomIds.clear();
     this.visitedDistrictSlots.clear();
@@ -547,7 +561,7 @@ export class RaidAutoPilot {
       }
     }
 
-    // 5. Tactical Anti-Flashbang 180° Spin Dodge!
+    // 5. Tactical Anti-Flashbang 180° Spin Dodge & Enemy Grenade Evade!
     const incomingFlash = ctx.thrown.find(
       (t) =>
         t.kind === 'flashbang' &&
@@ -562,6 +576,20 @@ export class RaidAutoPilot {
       out.moveX = Math.cos(aimAngle);
       out.moveY = Math.sin(aimAngle);
       out.sprint = ctx.stamina > 20;
+      return { input: out, aimAngle, statusText: this.statusText };
+    }
+    const incomingGrenade = ctx.thrown.find(
+      (t) => t.kind === 'grenade' && t.fromEnemy && Math.hypot(t.x - ctx.px, t.y - ctx.py) < 165
+    );
+    if (incomingGrenade) {
+      const escAng = Math.atan2(ctx.py - incomingGrenade.y, ctx.px - incomingGrenade.x);
+      const esc = this.pickBestOpenEscapeVector(ctx, escAng);
+      out.moveX = esc.x;
+      out.moveY = esc.y;
+      out.sprint = ctx.stamina > 8;
+      this.statusText = '💣 躲避敌方手雷爆点!';
+      this.logger.recordState(ctx.elapsed, this.statusText, ctx.dt, ctx.hp);
+      this.applyMoveSmoothing(out, ctx.dt);
       return { input: out, aimAngle, statusText: this.statusText };
     }
 
@@ -625,15 +653,10 @@ export class RaidAutoPilot {
       const evx = immediateThreat.vx ?? 0;
       const evy = immediateThreat.vy ?? 0;
 
-      // 2-pass Velocity Intercept Lead Prediction (saves ammo against fast hounds & strafing bandits!)
-      const leadFactor =
-        wClass === 'sniper' ? 0.94 : wClass === 'shotgun' ? 0.58 : wClass === 'smg' ? 0.78 : 0.85;
-      let flightT = Math.min(0.42, dist / projSpeed);
-      let predX = immediateThreat.x + evx * flightT * leadFactor;
-      let predY = immediateThreat.y + evy * flightT * leadFactor;
-      flightT = Math.min(0.42, Math.hypot(predX - ctx.px, predY - ctx.py) / projSpeed);
-      predX = immediateThreat.x + evx * flightT * leadFactor;
-      predY = immediateThreat.y + evy * flightT * leadFactor;
+      // 3-step Terrain- & Wall-Aware Velocity Intercept Lead Prediction (saves ammo across mud/corners!)
+      const pred = this.predictEnemyIntercept(ctx, immediateThreat, projSpeed, wClass);
+      const predX = pred.x;
+      const predY = pred.y;
 
       // Check real bullet clearance from actual muzzle (20px ahead) against walls, doors, sandbags & furniture!
       const rawAng = Math.atan2(rawDy, rawDx);
@@ -647,7 +670,8 @@ export class RaidAutoPilot {
       const leadShotClear = hasClearBulletPath(muzzleLeadX, muzzleLeadY, predX, predY);
 
       // Don't aim into a brick corner at the predicted point — fall back to direct body if only direct is clear!
-      const useLead = leadShotClear && Math.hypot(evx, evy) > 8;
+      const enemySpeed = Math.hypot(evx, evy);
+      const useLead = leadShotClear && enemySpeed > 8;
       const targetX = useLead ? predX : immediateThreat.x;
       const targetY = useLead ? predY : immediateThreat.y;
       const shotClear = useLead ? leadShotClear : rawShotClear;
@@ -728,19 +752,26 @@ export class RaidAutoPilot {
         this.combatStuckTimer = 0;
       }
 
-      // Strict Aim-Before-Fire Lock (tighter at longer ranges, snappier point-blank vs gunmen!)
+      // Strict Aim-Before-Fire Lock (tighter against fast lateral dodgers afar; snappier when enemies rush head-on!)
       let aimDiff = targetAng - ctx.aimAngle;
       while (aimDiff > Math.PI) aimDiff -= Math.PI * 2;
       while (aimDiff < -Math.PI) aimDiff += Math.PI * 2;
       const absAimErr = Math.abs(aimDiff);
       const baseLock =
         wClass === 'sniper' ? 0.075 : wClass === 'shotgun' || wClass === 'smg' ? 0.145 : 0.105;
+      const toPlayerDot =
+        enemySpeed > 12
+          ? ((ctx.px - immediateThreat.x) * evx + (ctx.py - immediateThreat.y) * evy) / (dist * enemySpeed)
+          : 1;
+      const highLateralDodge = dist > 230 && enemySpeed > 55 && Math.abs(toPlayerDot) < 0.45;
       const lockThreshold =
         isRanged && dist < 165
           ? Math.max(baseLock, 0.19)
-          : dist > 220
-            ? baseLock * 0.78
-            : baseLock;
+          : highLateralDodge
+            ? baseLock * 0.68
+            : dist > 220
+              ? baseLock * 0.78
+              : baseLock;
       const isAimLocked = absAimErr <= lockThreshold;
 
       this.statusText = !shotClear
@@ -823,6 +854,29 @@ export class RaidAutoPilot {
       const unableToFire =
         ctx.reloadTimer > 0 || ctx.weaponJammed || ctx.medTimer > 0 || Boolean(ctx.isDowned);
 
+      // Check real-time incoming bullet trajectories & pre-fire enemy windup telegraphs!
+      const bulletDodge = this.computeBulletDodgeVector(ctx, hasClearBulletPath);
+      const windupThreat = visibleEnemies.find((x) => {
+        const e = x.e;
+        if (
+          e.kind !== 'exo_sniper' &&
+          e.kind !== 'bandit' &&
+          e.kind !== 'boss_warlord' &&
+          e.kind !== 'spitter_zombie'
+        ) {
+          return false;
+        }
+        if ((e.aimWindupTimer ?? 0) <= 0 || (e.aimWindupTimer ?? 0) > (e.kind === 'exo_sniper' ? 0.62 : 0.44)) {
+          return false;
+        }
+        const angToPlayer = Math.atan2(ctx.py - e.y, ctx.px - e.x);
+        const eAng = e.angle ?? angToPlayer;
+        let diff = angToPlayer - eAng;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        return Math.abs(diff) < 0.42 && hasClearBulletPath(e.x, e.y, ctx.px, ctx.py);
+      })?.e ?? null;
+
       // Don't let an old melee escape-lock keep the bot retreating straight backwards away from a lone gunman!
       if (isRanged && !isSwarmed && !unableToFire) {
         this.escapeLockTimer = 0;
@@ -841,20 +895,28 @@ export class RaidAutoPilot {
             ? false
             : dist > (wClass === 'pistol' || wClass === 'smg' ? 205 : 265);
 
-      if (
-        unableToFire ||
-        isSwarmed ||
-        (!isRanged && closePressure && this.combatStuckTimer > 0.25) ||
-        (dist < (wClass === 'shotgun' ? (isSlug ? 68 : 48) : 125) && !isRanged)
-      ) {
-        const esc = this.pickBestOpenEscapeVector(ctx, Math.atan2(-ny, -nx));
-        out.moveX = esc.x;
-        out.moveY = esc.y;
-        out.sprint =
-          ctx.medTimer <= 0 &&
-          (unableToFire || isSwarmed || dist < (wClass === 'shotgun' ? 54 : 130)) &&
-          ctx.stamina > 12;
-        if (unableToFire) {
+      if (bulletDodge) {
+        // HIGHEST evasion priority: weave perpendicular out of an incoming bullet's live collision course!
+        out.moveX = bulletDodge.x;
+        out.moveY = bulletDodge.y;
+        out.sprint = ctx.medTimer <= 0 && ctx.stamina > 8;
+        this.statusText = '🛡️ 预判弹道轨迹，侧闪规避!';
+        if (ctx.elapsed - this.lastEvadeLogAt >= 4.0) {
+          this.lastEvadeLogAt = ctx.elapsed;
+          this.logger.log(ctx.elapsed, 'combat', '预判来袭弹道，疾跑侧闪规避伤害', { hp: ctx.hp });
+        }
+      } else if (unableToFire) {
+        const coverVec = this.findNearestHardCoverVector(ctx, immediateThreat, hasClearBulletPath);
+        if (coverVec) {
+          out.moveX = coverVec.x;
+          out.moveY = coverVec.y;
+          out.sprint = ctx.medTimer <= 0 && ctx.stamina > 12;
+          this.statusText = ctx.medTimer > 0 ? '🧱 借掩体急救!' : '🧱 闪入掩体换弹/排障!';
+        } else {
+          const esc = this.pickBestOpenEscapeVector(ctx, Math.atan2(-ny, -nx));
+          out.moveX = esc.x;
+          out.moveY = esc.y;
+          out.sprint = ctx.medTimer <= 0 && ctx.stamina > 12;
           this.statusText = ctx.isDowned
             ? '💔 濒死脱离战线抢救!'
             : ctx.medTimer > 0
@@ -862,7 +924,44 @@ export class RaidAutoPilot {
               : ctx.weaponJammed
                 ? '⚠️ 卡壳拉开距离排障!'
                 : '🔄 换弹战术拉扯中!';
-        } else if (isSwarmed) {
+        }
+      } else if (windupThreat && (windupThreat.kind === 'exo_sniper' || ctx.hp < ctx.maxHp * 0.72 || wClass !== 'shotgun')) {
+        // Pre-fire anticipation: enemy is actively winding up a shot aimed right at us!
+        const coverVec = this.findNearestHardCoverVector(ctx, windupThreat, hasClearBulletPath);
+        if (coverVec) {
+          out.moveX = coverVec.x;
+          out.moveY = coverVec.y;
+          out.sprint = ctx.stamina > 10;
+          this.statusText = windupThreat.kind === 'exo_sniper' ? '🧱 预判狙击激光，闪入掩体!' : '🧱 预判敌方开枪，借掩体规避!';
+        } else {
+          const wAng = Math.atan2(ctx.py - windupThreat.y, ctx.px - windupThreat.x);
+          const wx = Math.cos(wAng);
+          const wy = Math.sin(wAng);
+          const dodge = this.pickBetterPerpSide(ctx, wx, wy);
+          out.moveX = dodge.x;
+          out.moveY = dodge.y;
+          out.sprint = ctx.stamina > 10;
+          this.statusText = windupThreat.kind === 'exo_sniper' ? '⚡ 横移躲避狙击锁定!' : '⚡ 预判枪线，横移闪避!';
+        }
+        if (ctx.elapsed - this.lastEvadeLogAt >= 4.0) {
+          this.lastEvadeLogAt = ctx.elapsed;
+          this.logger.log(
+            ctx.elapsed,
+            'combat',
+            `预判敌方(${windupThreat.kind})开火前摇，执行闪避/入掩体`,
+            { hp: ctx.hp }
+          );
+        }
+      } else if (
+        isSwarmed ||
+        (!isRanged && closePressure && this.combatStuckTimer > 0.25) ||
+        (dist < (wClass === 'shotgun' ? (isSlug ? 68 : 48) : 125) && !isRanged)
+      ) {
+        const esc = this.pickBestOpenEscapeVector(ctx, Math.atan2(-ny, -nx));
+        out.moveX = esc.x;
+        out.moveY = esc.y;
+        out.sprint = (isSwarmed || dist < (wClass === 'shotgun' ? 54 : 130)) && ctx.stamina > 12;
+        if (isSwarmed) {
           this.statusText = '🏃 遭多向围攻，向开阔处突围!';
         }
       } else if (!shotClear && !acrossWater) {
@@ -1279,6 +1378,24 @@ export class RaidAutoPilot {
       out.moveX /= norm;
       out.moveY /= norm;
     }
+    // Live bullet dodge even while travelling / retreating!
+    const travelBulletDodge = this.computeBulletDodgeVector(ctx, (x0, y0, x1, y1) => {
+      const d = Math.hypot(x1 - x0, y1 - y0);
+      const st = Math.ceil(d / 12);
+      for (let i = 1; i < st; i++) {
+        const t = i / st;
+        const tile = ctx.map.tiles[Math.floor((y0 + (y1 - y0) * t) / TILE_SIZE)]?.[Math.floor((x0 + (x1 - x0) * t) / TILE_SIZE)];
+        if (!tile || doesTileBlockBullets(tile)) return false;
+      }
+      return true;
+    });
+    if (travelBulletDodge) {
+      out.moveX = travelBulletDodge.x;
+      out.moveY = travelBulletDodge.y;
+      out.sprint = ctx.medTimer <= 0 && ctx.stamina > 8;
+      this.statusText = '🛡️ 行进中闪避来袭弹道!';
+    }
+
     // Sprint away hard when retreating from danger with no ammo or critically low HP!
     if ((lowHpEmergency || outOfAmmo) && immediateThreat && ctx.medTimer <= 0 && ctx.stamina > 10) {
       out.sprint = true;
@@ -1287,6 +1404,178 @@ export class RaidAutoPilot {
     this.applyMoveSmoothing(out, ctx.dt);
 
     return { input: out, aimAngle, statusText: this.statusText };
+  }
+
+  /**
+   * 3-step terrain- and wall-aware enemy intercept prediction:
+   * Accounts for tile slowdown/speedup (mud/barbed wire/road), melee convergence toward player,
+   * and clamps against solid walls so shots aren't wasted into brick corners!
+   */
+  private predictEnemyIntercept(
+    ctx: BotContext,
+    e: BotEnemyView,
+    projSpeed: number,
+    wClass: string | undefined
+  ): { x: number; y: number } {
+    const baseLead =
+      wClass === 'sniper' ? 0.96 : wClass === 'shotgun' ? 0.62 : wClass === 'smg' ? 0.80 : 0.88;
+    const isMelee =
+      e.kind !== 'bandit' &&
+      e.kind !== 'exo_sniper' &&
+      e.kind !== 'spitter_zombie' &&
+      e.kind !== 'boss_warlord';
+    let vx = e.vx ?? 0;
+    let vy = e.vy ?? 0;
+    const spd = Math.hypot(vx, vy);
+    // Blend slight chase convergence for melee enemies so turning hounds/zombies still get intercepted cleanly!
+    if (isMelee && spd > 10) {
+      const dx = ctx.px - e.x;
+      const dy = ctx.py - e.y;
+      const d = Math.hypot(dx, dy) || 1;
+      vx = vx * 0.78 + (dx / d) * spd * 0.22;
+      vy = vy * 0.78 + (dy / d) * spd * 0.22;
+    }
+    const dist0 = Math.hypot(e.x - ctx.px, e.y - ctx.py);
+    const totalT = Math.min(0.45, (dist0 / projSpeed) * baseLead);
+    const subSteps = 3;
+    const dtSub = totalT / subSteps;
+    let px = e.x;
+    let py = e.y;
+
+    for (let s = 0; s < subSteps; s++) {
+      const tile = ctx.map.tiles[Math.floor(py / TILE_SIZE)]?.[Math.floor(px / TILE_SIZE)];
+      const tMult =
+        tile === 'mud'
+          ? 0.68
+          : tile === 'barbed_wire'
+            ? 0.56
+            : tile === 'road' || tile === 'bridge'
+              ? 1.08
+              : 1.0;
+      const nx = px + vx * dtSub * tMult;
+      const ny = py + vy * dtSub * tMult;
+      const nTile = ctx.map.tiles[Math.floor(ny / TILE_SIZE)]?.[Math.floor(nx / TILE_SIZE)];
+      if (nTile && isTileWalkable(nTile)) {
+        px = nx;
+        py = ny;
+      } else {
+        // Wall slide along whichever axis remains walkable!
+        const xTile = ctx.map.tiles[Math.floor(py / TILE_SIZE)]?.[Math.floor(nx / TILE_SIZE)];
+        const yTile = ctx.map.tiles[Math.floor(ny / TILE_SIZE)]?.[Math.floor(px / TILE_SIZE)];
+        if (xTile && isTileWalkable(xTile)) px = nx;
+        else if (yTile && isTileWalkable(yTile)) py = ny;
+        else break;
+      }
+    }
+    return { x: px, y: py };
+  }
+
+  /**
+   * Evaluates live incoming enemy bullet trajectories and returns an urgent perpendicular
+   * dodge vector toward open walkable clearance when any bullet threatens our hitbox!
+   */
+  private computeBulletDodgeVector(
+    ctx: BotContext,
+    hasClearPath: (x0: number, y0: number, x1: number, y1: number) => boolean
+  ): { x: number; y: number } | null {
+    const bullets = ctx.enemyBullets;
+    if (!bullets || bullets.length === 0) return null;
+
+    let sumX = 0;
+    let sumY = 0;
+    let threatCount = 0;
+
+    for (const b of bullets) {
+      if (!b.fromBandit) continue;
+      const spd2 = b.vx * b.vx + b.vy * b.vy;
+      if (spd2 < 100) continue;
+      const rx = b.x - ctx.px;
+      const ry = b.y - ctx.py;
+      const tClosest = -(rx * b.vx + ry * b.vy) / spd2;
+      if (tClosest <= 0 || tClosest > 0.72) continue;
+
+      const cx = b.x + b.vx * tClosest;
+      const cy = b.y + b.vy * tClosest;
+      const dMin = Math.hypot(cx - ctx.px, cy - ctx.py);
+      if (dMin > 42) continue;
+      // Ignore bullets stopped by a solid wall/sandbag before reaching us!
+      if (!hasClearPath(b.x, b.y, ctx.px, ctx.py)) continue;
+
+      const spd = Math.sqrt(spd2);
+      const ux = b.vx / spd;
+      const uy = b.vy / spd;
+      // Choose the perpendicular side with stronger clearance (or opposite miss vector if already offset!)
+      const side = this.pickBetterPerpSide(ctx, ux, uy, dMin > 4 ? (ctx.px - cx) * -uy + (ctx.py - cy) * ux : 0);
+      const weight = 1 / (tClosest + 0.14);
+      sumX += side.x * weight;
+      sumY += side.y * weight;
+      threatCount++;
+    }
+
+    if (threatCount === 0) return null;
+    const len = Math.hypot(sumX, sumY);
+    if (len < 0.01) return null;
+    return { x: sumX / len, y: sumY / len };
+  }
+
+  private pickBetterPerpSide(
+    ctx: BotContext,
+    ux: number,
+    uy: number,
+    bias = 0
+  ): { x: number; y: number } {
+    const scoreSide = (sx: number, sy: number) => {
+      let sc = 0;
+      for (const p of [26, 54, 82]) {
+        const tx = Math.floor((ctx.px + sx * p) / TILE_SIZE);
+        const ty = Math.floor((ctx.py + sy * p) / TILE_SIZE);
+        const tile = ctx.map.tiles[ty]?.[tx];
+        if (!tile || !isTileWalkable(tile)) break;
+        sc += 30;
+      }
+      return sc;
+    };
+    const lx = -uy;
+    const ly = ux;
+    const rx = uy;
+    const ry = -ux;
+    const lScore = scoreSide(lx, ly) + (bias > 0 ? 12 : 0) + (this.strafeDir > 0 ? 4 : 0);
+    const rScore = scoreSide(rx, ry) + (bias < 0 ? 12 : 0) + (this.strafeDir < 0 ? 4 : 0);
+    return lScore >= rScore ? { x: lx, y: ly } : { x: rx, y: ry };
+  }
+
+  /**
+   * Probes nearby walkable tiles within ~2.4 tiles for real hard cover that breaks
+   * line-of-fire from the active ranged threat (walls, sandbags, brick corners).
+   */
+  private findNearestHardCoverVector(
+    ctx: BotContext,
+    threat: BotEnemyView,
+    hasClearPath: (x0: number, y0: number, x1: number, y1: number) => boolean
+  ): { x: number; y: number } | null {
+    const ptx = Math.floor(ctx.px / TILE_SIZE);
+    const pty = Math.floor(ctx.py / TILE_SIZE);
+    let bestD = Infinity;
+    let bestVec: { x: number; y: number } | null = null;
+
+    for (let dy = -2; dy <= 2; dy++) {
+      for (let dx = -2; dx <= 2; dx++) {
+        if (dx === 0 && dy === 0) continue;
+        const tx = ptx + dx;
+        const ty = pty + dy;
+        const tile = ctx.map.tiles[ty]?.[tx];
+        if (!tile || !isTileWalkable(tile)) continue;
+        const wx = (tx + 0.5) * TILE_SIZE;
+        const wy = (ty + 0.5) * TILE_SIZE;
+        const dPlayer = Math.hypot(wx - ctx.px, wy - ctx.py);
+        if (dPlayer < 16 || dPlayer > 96 || dPlayer >= bestD) continue;
+        if (!hasClearPath(threat.x, threat.y, wx, wy)) {
+          bestD = dPlayer;
+          bestVec = { x: (wx - ctx.px) / dPlayer, y: (wy - ctx.py) / dPlayer };
+        }
+      }
+    }
+    return bestVec;
   }
 
   private applyMoveSmoothing(out: RaidInputSnapshot, dt: number): void {
