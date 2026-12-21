@@ -4615,7 +4615,8 @@ export class RaidEngine {
                 : '在交火中被废土武装强盗击毙',
             isAcid ? '☣️酸液喷吐' : isSniper ? '🎯精英狙击' : '🔫强盗射击',
             b.startX,
-            b.startY
+            b.startY,
+            b.armorPen
           );
           this.spawnBurst(b.x, b.y, isAcid ? '#6dff52' : isSniper ? '#5cf2ff' : '#ff4d4d', 9);
           this.bullets.splice(i, 1);
@@ -5223,7 +5224,13 @@ export class RaidEngine {
             this.stamina = Math.max(0, this.stamina - 22);
             this.sound.playAnomalyZap();
           }
-          this.applyPlayerDamage(e.damage, causesBleed, deathLabel, hitSource, e.x, e.y);
+          const meleePen =
+            e.kind === 'boss_butcher' || e.kind === 'psi_stalker'
+              ? 3
+              : e.kind === 'armored_zombie'
+                ? 2
+                : 1;
+          this.applyPlayerDamage(e.damage, causesBleed, deathLabel, hitSource, e.x, e.y, meleePen);
         }
       }
     }
@@ -5235,13 +5242,23 @@ export class RaidEngine {
     this.soundBlips.push({ angle: ang, color, life: 0.85 });
   }
 
+  private getPlayerArmorTier(damageReduction: number): number {
+    if (damageReduction >= 0.62) return 6;
+    if (damageReduction >= 0.5) return 5;
+    if (damageReduction >= 0.38) return 4;
+    if (damageReduction >= 0.28) return 3;
+    if (damageReduction >= 0.18) return 2;
+    return 1;
+  }
+
   private applyPlayerDamage(
     rawDmg: number,
     inflictBleed: boolean,
     deathReason: string,
     sourceLabel = '受伤',
     sourceX?: number,
-    sourceY?: number
+    sourceY?: number,
+    incomingPen = 1
   ): void {
     // Interrupt open loot modal on hit so player can fight back immediately!
     if (this.openContainer) {
@@ -5250,15 +5267,36 @@ export class RaidEngine {
     }
 
     let reduction = getCombinedArtifactBonuses(this.save).damageReductionBonus;
+    let flatBlock = 0;
     const armorStack = this.save.loadout.armor;
     const armorDef = armorStack ? ITEMS[armorStack.itemId]?.armor : undefined;
     if (armorStack && armorDef && (armorStack.durability ?? 0) > 0) {
-      reduction += armorDef.damageReduction;
-      armorStack.durability = Math.max(0, (armorStack.durability ?? armorDef.maxDurability) - Math.ceil(rawDmg * 0.35));
+      const armorTier = this.getPlayerArmorTier(armorDef.damageReduction);
+      const tierDiff = armorTier - incomingPen;
+      let effectiveArmorRed = armorDef.damageReduction;
+      let wearMult = 0.34;
+      if (tierDiff > 0) {
+        // Ballistic tier advantage: heavy armor strongly shrugs off low-tier claws & bullets + takes much less wear!
+        effectiveArmorRed += tierDiff * 0.12;
+        flatBlock = Math.round(tierDiff * 2.5);
+        wearMult = Math.max(0.1, 0.3 - tierDiff * 0.06);
+      } else if (tierDiff < 0) {
+        // High-pen rounds partially defeat light armor
+        effectiveArmorRed = Math.max(0.06, effectiveArmorRed + tierDiff * 0.1);
+        wearMult = 0.42 + Math.abs(tierDiff) * 0.06;
+      }
+      reduction += effectiveArmorRed;
+      const prevDur = armorStack.durability ?? armorDef.maxDurability;
+      const nextDur = Math.max(0, prevDur - Math.max(1, Math.ceil(rawDmg * wearMult)));
+      armorStack.durability = nextDur;
+      if (prevDur > 0 && nextDur === 0) {
+        this.pushToast(`⚠️ 警告：【${ITEMS[armorStack.itemId]?.cnName ?? '护甲'}】耐久归零已破损，失去防弹减伤！`);
+      }
     }
-    reduction = Math.min(0.78, reduction);
+    reduction = Math.min(0.88, reduction);
 
-    const finalDmg = Math.max(3, Math.round(rawDmg * (1 - reduction)));
+    const minFloor = flatBlock > 0 ? 1 : 3;
+    const finalDmg = Math.max(minFloor, Math.round(rawDmg * (1 - reduction)) - flatBlock);
     let hpDmg = finalDmg;
     if (this.shieldHp > 0) {
       const absorbed = Math.min(this.shieldHp, hpDmg);

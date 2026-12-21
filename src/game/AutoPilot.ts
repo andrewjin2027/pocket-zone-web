@@ -556,14 +556,24 @@ export class RaidAutoPilot {
         this.throwCooldown = 8.0;
       }
 
-      // Smart Movement: peek sideways around blocking cover, close in if out of effective range, else kite/strafe!
+      // Smart Open-Space Kiting & Swarm Breakaway (never backs blindly into walls/corners!)
       const nx = rawDx / dist;
       const ny = rawDy / dist;
       const perpX = -ny * this.strafeDir;
       const perpY = nx * this.strafeDir;
       const acrossWater = threatAcrossWater(immediateThreat);
+      const isSwarmed = visibleEnemies.length >= 3 || (closeDanger !== null && visibleEnemies.length >= 2);
+      const closePressure = dist < (isRanged ? 145 : 175);
 
-      if (!shotClear && !acrossWater) {
+      if (isSwarmed || (closePressure && this.combatStuckTimer > 0.25) || (dist < 125 && !isRanged)) {
+        const esc = this.pickBestOpenEscapeVector(ctx, Math.atan2(-ny, -nx));
+        out.moveX = esc.x;
+        out.moveY = esc.y;
+        out.sprint = (isSwarmed || dist < 130) && ctx.stamina > 18;
+        if (isSwarmed) {
+          this.statusText = '🏃 遭尸群围攻，向开阔处拉开距离!';
+        }
+      } else if (!shotClear && !acrossWater) {
         // Enemy is behind sandbag / furniture / doorway corner — strafe sideways to peek an angle!
         out.moveX = perpX * 0.92 + nx * 0.18;
         out.moveY = perpY * 0.92 + ny * 0.18;
@@ -574,10 +584,11 @@ export class RaidAutoPilot {
         // Don't stand on a riverbank staring at an enemy out of range: move sideways along bank toward bridge!
         out.moveX = perpX;
         out.moveY = perpY;
-      } else if (dist < (isRanged ? 145 : 175)) {
-        out.moveX = -nx * 0.85 + perpX * 0.55;
-        out.moveY = -ny * 0.85 + perpY * 0.55;
-        out.sprint = dist < 110 && ctx.stamina > 25;
+      } else if (closePressure) {
+        const esc = this.pickBestOpenEscapeVector(ctx, Math.atan2(-ny * 0.85 + perpX * 0.55, -nx * 0.85 + perpX * 0.55));
+        out.moveX = esc.x;
+        out.moveY = esc.y;
+        out.sprint = dist < 115 && ctx.stamina > 22;
       } else if (isRanged) {
         out.moveX = perpX;
         out.moveY = perpY;
@@ -808,6 +819,36 @@ export class RaidAutoPilot {
         out.moveY += ((ctx.py - a.y) / ad) * 1.4;
       }
     }
+
+    // Enemy-Aware Crowd Avoidance while travelling/retreating (NEVER blindly sprint straight through a human wall!)
+    let aheadBlocking = 0;
+    let avoidX = 0;
+    let avoidY = 0;
+    for (const e of ctx.enemies) {
+      const ex = ctx.px - e.x;
+      const ey = ctx.py - e.y;
+      const ed = Math.hypot(ex, ey);
+      if (ed > 135 || ed < 1) continue;
+      const dotAhead = (-ex / ed) * out.moveX + (-ey / ed) * out.moveY;
+      if (dotAhead > 0.42 && ed < 125) {
+        aheadBlocking++;
+      }
+      // Strong repulsion + slight sideways slip around standing enemies
+      const weight = ((135 - ed) / 135) * 1.85;
+      avoidX += (ex / ed) * weight;
+      avoidY += (ey / ed) * weight;
+    }
+    if (aheadBlocking >= 2) {
+      const esc = this.pickBestOpenEscapeVector(ctx, Math.atan2(stepDy, stepDx));
+      out.moveX = esc.x;
+      out.moveY = esc.y;
+      out.sprint = ctx.stamina > 18;
+    } else if (avoidX !== 0 || avoidY !== 0) {
+      out.moveX += avoidX;
+      out.moveY += avoidY;
+      if (aheadBlocking >= 1 && ctx.stamina > 24) out.sprint = true;
+    }
+
     const norm = Math.hypot(out.moveX, out.moveY);
     if (norm > 1) {
       out.moveX /= norm;
@@ -815,6 +856,66 @@ export class RaidAutoPilot {
     }
 
     return { input: out, aimAngle, statusText: this.statusText };
+  }
+
+  /**
+   * Evaluates 12 radial escape directions for real open-space clearance,
+   * distance from nearby enemies, and anomaly safety — prevents wall-pinning while kiting swarms!
+   */
+  private pickBestOpenEscapeVector(
+    ctx: BotContext,
+    preferAngle: number
+  ): { x: number; y: number } {
+    let bestScore = -1e9;
+    let bestX = Math.cos(preferAngle);
+    let bestY = Math.sin(preferAngle);
+    const probes = [28, 58, 92];
+
+    for (let i = 0; i < 12; i++) {
+      const ang = (i / 12) * Math.PI * 2;
+      const dx = Math.cos(ang);
+      const dy = Math.sin(ang);
+
+      let clearance = 0;
+      for (const p of probes) {
+        const tx = Math.floor((ctx.px + dx * p) / TILE_SIZE);
+        const ty = Math.floor((ctx.py + dy * p) / TILE_SIZE);
+        const tile = ctx.map.tiles[ty]?.[tx];
+        if (!tile || !isTileWalkable(tile)) break;
+        clearance += p === 28 ? 35 : p === 58 ? 28 : 22;
+      }
+      if (clearance === 0) continue; // Immediately blocked by wall/water
+
+      // Reward moving AWAY from all nearby enemies (especially close swarms!)
+      let safety = 0;
+      for (const e of ctx.enemies) {
+        const ed = Math.hypot(e.x - ctx.px, e.y - ctx.py);
+        if (ed > 280) continue;
+        const projX = ctx.px + dx * 68;
+        const projY = ctx.py + dy * 68;
+        const nextD = Math.hypot(e.x - projX, e.y - projY);
+        safety += (nextD - ed) * (ed < 130 ? 2.4 : 1.0);
+      }
+
+      // Strongly penalize running into anomalies
+      let anomPen = 0;
+      for (const a of ctx.map.anomalies) {
+        if (a.disabledTimer > 0) continue;
+        const projD = Math.hypot(ctx.px + dx * 64 - a.x, ctx.py + dy * 64 - a.y);
+        if (projD < a.radius + 45) anomPen += 140;
+      }
+
+      // Gentle alignment bonus toward desired direction
+      const align = Math.cos(ang - preferAngle) * 18;
+      const score = clearance + safety + align - anomPen;
+      if (score > bestScore) {
+        bestScore = score;
+        bestX = dx;
+        bestY = dy;
+      }
+    }
+
+    return { x: bestX, y: bestY };
   }
 
   private pickBestExtraction(ctx: BotContext): ExtractionPoint | null {
