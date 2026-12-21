@@ -54,6 +54,7 @@ import {
   scoreAttachmentForGun
 } from '../core/WeaponSystems';
 import { ITEMS, QUESTS, RAID_ZONES, RARITY_META } from '../data/items';
+import { AUTOPILOT_MODE_META, AutoPilotMode, loadAutoPilotMode } from '../game/AutoPilot';
 import {
   AutoPilotRaidReport,
   clearAutoPilotLogHistory,
@@ -229,6 +230,7 @@ export class GameUI {
     districtBanner?: HTMLElement;
     alarmBanner?: HTMLElement;
     autopilotBtn?: HTMLElement;
+    autopilotModeSelect?: HTMLSelectElement;
     autopilotBanner?: HTMLElement;
   } = {};
 
@@ -462,6 +464,16 @@ export class GameUI {
           <div class="roguelike-intro-banner">
             <strong>🗺️ 分区功能规划 + 局部全随机禁区（128 / 192 / 256 / 320）</strong>
             <span>每张图固定 5 大功能分区（中央核心 + 医疗/军营/民居工业/高危异象区），局内建筑、路网、地貌与容器格子全随机！</span>
+          </div>
+          <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; background:#12181c; border:1px solid #2b3a44; padding:7px 10px; border-radius:2px;">
+            <span style="font-size:11px; font-weight:800; color:#7de2ff; display:inline-flex; align-items:center; gap:4px;">${pxIcon('ai_bot', 12)} AI代打预设模式：</span>
+            ${(['normal', 'extract', 'normal_pause_perk'] as AutoPilotMode[])
+              .map((m) => {
+                const active = loadAutoPilotMode() === m;
+                const meta = AUTOPILOT_MODE_META[m];
+                return `<button class="pz-btn ${active ? 'pz-btn-green' : ''}" data-ap-mode="${m}" title="${meta.desc}" style="padding:3px 9px; font-size:11px;">${meta.label}</button>`;
+              })
+              .join('')}
           </div>
           ${RAID_ZONES.map((z) => {
             const locked = this.save.level < z.unlockLevel;
@@ -3216,6 +3228,14 @@ export class GameUI {
       });
     });
 
+    this.root.querySelectorAll('[data-ap-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const mode = (btn as HTMLElement).dataset.apMode as AutoPilotMode;
+        this.engine.setAutoPilotMode(mode);
+        this.renderBunker();
+      });
+    });
+
     this.root.querySelector('#btn-quick-restock')?.addEventListener('click', () => this.quickRestockForRaid());
     this.root.querySelector('#btn-unload-loot')?.addEventListener('click', () => this.unloadBackpackToStash());
     this.root.querySelector('#btn-stash-unload-all')?.addEventListener('click', () => this.unloadBackpackToStash());
@@ -3764,6 +3784,11 @@ export class GameUI {
 
         <div class="hud-top-right pointer-auto">
           <button class="pz-btn" id="r-btn-autopilot" title="一键开启/关闭 60FPS AI战术代打 [P]">${pxIcon('ai_bot', 13)} AI代打 <span class="px-keycap">P</span></button>
+          <select id="r-select-ap-mode" class="pz-btn" title="切换AI代打运行模式（随时热切换）" style="padding:4px 6px; font-size:11px; background:#141b20; color:#d7e7f2; border:1px solid #355060; cursor:pointer;">
+            <option value="normal">正常</option>
+            <option value="extract">撤离</option>
+            <option value="normal_pause_perk">手选天赋</option>
+          </select>
           <button class="pz-btn" id="r-btn-mute">${this.sound.isMuted() ? `${pxIcon('sound_off', 13)} 静音` : `${pxIcon('sound_on', 13)} 音效`}</button>
           <button class="pz-btn" id="r-btn-map">${pxIcon('map', 13)} 地图 <span class="px-keycap">M</span></button>
           <button class="pz-btn pz-btn-amber" id="r-btn-bag">${pxIcon('bag', 13)} 背包/箱 <span class="px-keycap">Tab</span></button>
@@ -3878,10 +3903,23 @@ export class GameUI {
       districtBanner: this.root.querySelector('#r-district-banner') as HTMLElement | undefined,
       alarmBanner: this.root.querySelector('#r-alarm-banner') as HTMLElement | undefined,
       autopilotBtn: this.root.querySelector('#r-btn-autopilot') as HTMLElement | undefined,
+      autopilotModeSelect: this.root.querySelector('#r-select-ap-mode') as HTMLSelectElement | undefined,
       autopilotBanner: this.root.querySelector('#r-autopilot-banner') as HTMLElement | undefined
     };
 
-    this.root.querySelector('#r-btn-autopilot')?.addEventListener('click', () => this.engine.toggleAutopilot());
+    const apBtn = this.root.querySelector('#r-btn-autopilot') as HTMLElement | null;
+    apBtn?.addEventListener('click', () => {
+      this.engine.toggleAutopilot();
+      apBtn.blur();
+    });
+    const apModeSel = this.root.querySelector('#r-select-ap-mode') as HTMLSelectElement | null;
+    if (apModeSel) {
+      apModeSel.value = this.engine.getAutoPilotMode();
+      apModeSel.addEventListener('change', () => {
+        this.engine.setAutoPilotMode(apModeSel.value as AutoPilotMode);
+        apModeSel.blur();
+      });
+    }
 
     this.root.querySelector('#r-btn-mute')?.addEventListener('click', (e) => {
       this.sound.setMuted(!this.sound.isMuted());
@@ -4353,10 +4391,16 @@ export class GameUI {
       }
       d.autopilotBtn.classList.toggle('pz-btn-green', h.autopilotActive);
     }
+    if (d.autopilotModeSelect && document.activeElement !== d.autopilotModeSelect) {
+      if (d.autopilotModeSelect.value !== h.autopilotMode) {
+        d.autopilotModeSelect.value = h.autopilotMode;
+      }
+    }
     if (d.autopilotBanner) {
       if (h.autopilotActive) {
         d.autopilotBanner.style.display = 'block';
-        d.autopilotBanner.innerHTML = `${pxIcon('ai_bot', 13)} AI代打 · ${h.autopilotStatus} <span class="px-keycap">P</span>`;
+        const modeTag = AUTOPILOT_MODE_META[h.autopilotMode]?.shortLabel ?? '正常';
+        d.autopilotBanner.innerHTML = `${pxIcon('ai_bot', 13)} AI代打[${modeTag}] · ${h.autopilotStatus} <span class="px-keycap">P</span>`;
       } else {
         d.autopilotBanner.style.display = 'none';
       }

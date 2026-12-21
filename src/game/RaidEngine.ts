@@ -44,7 +44,7 @@ import {
 import { getDistrictAtTile } from '../data/districts';
 import { ITEMS, QUESTS, RARITY_META } from '../data/items';
 import { RAID_EVENT_MODIFIERS, ROGUELIKE_PERKS, rollRoguelikePerkChoices } from '../data/roguelike';
-import { RaidAutoPilot } from './AutoPilot';
+import { AUTOPILOT_MODE_META, AutoPilotMode, RaidAutoPilot } from './AutoPilot';
 import { AutoPilotRaidReport, saveAutoPilotReport } from './AutoPilotLogger';
 import {
   GeneratedRaidMap,
@@ -266,6 +266,7 @@ export interface RaidHudState {
   radarJammed: boolean;
   weatherClock: { timeStr: string; icon: string; label: string; tempC: number };
   autopilotActive: boolean;
+  autopilotMode: AutoPilotMode;
   autopilotStatus: string;
 }
 
@@ -687,6 +688,21 @@ export class RaidEngine {
     this.sound.playUiClick();
   }
 
+  public getAutoPilotMode(): AutoPilotMode {
+    return this.autoPilot.mode;
+  }
+
+  public setAutoPilotMode(mode: AutoPilotMode): void {
+    this.autoPilot.setMode(mode);
+    const meta = AUTOPILOT_MODE_META[mode];
+    if (this.autoPilot.logger.activeInRaid) {
+      this.autoPilot.logger.log(this.elapsed, 'state', `切换AI模式 → ${meta.label}`, { hp: this.hp });
+    }
+    this.pushToast(`🤖 AI代打模式已切换为【${meta.label}】：${meta.desc}`);
+    this.forceHudEmit = true;
+    this.sound.playUiClick();
+  }
+
   public toggleAutopilot(): void {
     this.autopilotActive = !this.autopilotActive;
     this.forceHudEmit = true;
@@ -694,11 +710,16 @@ export class RaidEngine {
       if (!this.autoPilot.logger.activeInRaid) {
         this.autoPilot.reset();
       }
+      const meta = AUTOPILOT_MODE_META[this.autoPilot.mode];
       this.autoPilot.logger.activeInRaid = true;
-      this.autoPilot.logger.log(this.elapsed, 'state', '开启 AI 战术代打', { hp: this.hp, x: this.px, y: this.py });
+      this.autoPilot.logger.log(this.elapsed, 'state', `开启 AI 战术代打 (${meta.label})`, {
+        hp: this.hp,
+        x: this.px,
+        y: this.py
+      });
       this.bagOpen = false;
       this.bigMapOpen = false;
-      this.pushToast('🤖 已开启【60FPS AI战术代打】！按 [P] 或点右上角按钮随时接管！');
+      this.pushToast(`🤖 已开启【AI战术代打 · ${meta.label}】！按 [P] 或点右上角随时停止！`);
     } else {
       if (this.autoPilot.logger.activeInRaid) {
         this.autoPilot.logger.log(this.elapsed, 'state', '切回手动控制', { hp: this.hp, x: this.px, y: this.py });
@@ -6299,6 +6320,7 @@ export class RaidEngine {
       radarJammed: this.radarJamStrength > 0.12,
       weatherClock: this.getWeatherClockInfo(),
       autopilotActive: this.autopilotActive,
+      autopilotMode: this.autoPilot.mode,
       autopilotStatus: this.autoPilot.statusText
     });
   }

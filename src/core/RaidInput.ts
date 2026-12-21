@@ -143,25 +143,37 @@ export class RaidInput {
   private bindEvents(): void {
     window.addEventListener('keydown', (e) => {
       if (!this.active) return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
       const c = e.code;
+      const keyLow = (e.key || '').toLowerCase();
       if (c === 'Tab') e.preventDefault();
 
-      if (!this.keys.has(c)) {
-        if (c === 'KeyR') this.reloadQueued = true;
-        else if (c === 'KeyT') this.ammoCycleQueued = true;
-        else if (c === 'KeyF' || c === 'KeyE') this.interactQueued = true;
-        else if (c === 'Tab' || c === 'KeyI') this.bagQueued = true;
-        else if (c === 'KeyQ' || c === 'Digit1' || c === 'Digit2') this.swapQueued = true;
-        else if (c === 'Digit3' || c === 'KeyH') this.smartMedQueued = true;
-        else if (c === 'Digit4') this.bandageQueued = true;
-        else if (c === 'Digit5') this.healHpQueued = true;
-        else if (c === 'Digit6') this.antiradQueued = true;
-        else if (c === 'KeyG') this.grenadeQueued = true;
-        else if (c === 'KeyX') this.flashbangQueued = true;
-        else if (c === 'KeyB' || c === 'KeyV') this.boltQueued = true;
-        else if (c === 'KeyM') this.mapQueued = true;
-        else if (c === 'KeyP') this.autopilotQueued = true;
-        else if (c === 'Escape') this.escapeQueued = true;
+      // Bulletproof P hotkey (never eaten by sticky keys map after IME/blur/button click!)
+      if (!e.repeat && (c === 'KeyP' || keyLow === 'p')) {
+        e.preventDefault();
+        this.autopilotQueued = true;
+        this.keys.add(c);
+        return;
+      }
+
+      if (!e.repeat || !this.keys.has(c)) {
+        if (!e.repeat) {
+          if (c === 'KeyR') this.reloadQueued = true;
+          else if (c === 'KeyT') this.ammoCycleQueued = true;
+          else if (c === 'KeyF' || c === 'KeyE') this.interactQueued = true;
+          else if (c === 'Tab' || c === 'KeyI') this.bagQueued = true;
+          else if (c === 'KeyQ' || c === 'Digit1' || c === 'Digit2') this.swapQueued = true;
+          else if (c === 'Digit3' || c === 'KeyH') this.smartMedQueued = true;
+          else if (c === 'Digit4') this.bandageQueued = true;
+          else if (c === 'Digit5') this.healHpQueued = true;
+          else if (c === 'Digit6') this.antiradQueued = true;
+          else if (c === 'KeyG') this.grenadeQueued = true;
+          else if (c === 'KeyX') this.flashbangQueued = true;
+          else if (c === 'KeyB' || c === 'KeyV') this.boltQueued = true;
+          else if (c === 'KeyM') this.mapQueued = true;
+          else if (c === 'Escape') this.escapeQueued = true;
+        }
       }
       this.keys.add(c);
     });
@@ -197,6 +209,14 @@ export class RaidInput {
       this.keys.clear();
       this.mouseDown = false;
       this.touchAutoFiring = false;
+    });
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        this.keys.clear();
+        this.mouseDown = false;
+        this.touchAutoFiring = false;
+      }
     });
 
     this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());

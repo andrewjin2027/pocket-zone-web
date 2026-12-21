@@ -18,6 +18,51 @@ import {
   RoguelikePerkDef
 } from '../types/game';
 
+export type AutoPilotMode = 'normal' | 'extract' | 'normal_pause_perk';
+
+export const AUTOPILOT_MODE_META: Record<
+  AutoPilotMode,
+  { label: string; shortLabel: string; desc: string }
+> = {
+  normal: {
+    label: '正常模式',
+    shortLabel: '正常',
+    desc: '深度搜刮探索、自动战斗与自动选天赋'
+  },
+  extract: {
+    label: '开始撤离模式',
+    shortLabel: '撤离',
+    desc: '跳过搜箱舔包，沿途自卫躲避并直奔撤离点'
+  },
+  normal_pause_perk: {
+    label: '正常模式(手选天赋)',
+    shortLabel: '手选天赋',
+    desc: '正常探索战斗，但遇到天赋3选1时暂停等你选择'
+  }
+};
+
+const AP_MODE_STORAGE_KEY = 'pocket_zone_autopilot_mode_v1';
+
+export function loadAutoPilotMode(): AutoPilotMode {
+  try {
+    const raw = localStorage.getItem(AP_MODE_STORAGE_KEY);
+    if (raw === 'normal' || raw === 'extract' || raw === 'normal_pause_perk') {
+      return raw;
+    }
+  } catch {
+    // ignore
+  }
+  return 'normal';
+}
+
+export function saveAutoPilotMode(mode: AutoPilotMode): void {
+  try {
+    localStorage.setItem(AP_MODE_STORAGE_KEY, mode);
+  } catch {
+    // ignore
+  }
+}
+
 export interface BotEnemyView {
   id: number;
   kind: EnemyKind;
@@ -134,7 +179,15 @@ export class RaidAutoPilot {
   private visitedRoomIds = new Set<number>();
   private visitedDistrictSlots = new Set<string>();
   public readonly logger = new AutoPilotLogger();
+  public mode: AutoPilotMode = loadAutoPilotMode();
   public statusText = '深度战术初始化中';
+
+  public setMode(mode: AutoPilotMode): void {
+    this.mode = mode;
+    saveAutoPilotMode(mode);
+    this.targetGoalKey = '';
+    this.pathRecalcTimer = 0;
+  }
 
   public reset(): void {
     this.path = [];
@@ -250,11 +303,18 @@ export class RaidAutoPilot {
       this.strafeSwitchTimer = 1.1 + Math.random() * 1.1;
     }
 
-    // 1. Auto-pick Roguelike Perk after a brief 0.8s pause so viewer sees the cards!
+    // 1. Auto-pick Roguelike Perk (or pause and let player pick in 'normal_pause_perk' mode!)
     if (ctx.pendingPerkChoices.length > 0) {
-      this.statusText = '🧬 挑选肉鸽强化中...';
+      if (this.mode === 'normal_pause_perk') {
+        this.perkDelayTimer = 0;
+        this.statusText = '⏸ 天赋3选1：等待你手动选择...';
+        this.logger.recordState(ctx.elapsed, this.statusText, ctx.dt, ctx.hp);
+        return { input: out, aimAngle, statusText: this.statusText };
+      }
+      this.statusText = this.mode === 'extract' ? '🧬 快速选天赋并继续撤离...' : '🧬 挑选肉鸽强化中...';
       this.perkDelayTimer += ctx.dt;
-      if (this.perkDelayTimer >= 0.85) {
+      const pickDelay = this.mode === 'extract' ? 0.25 : 0.85;
+      if (this.perkDelayTimer >= pickDelay) {
         this.perkDelayTimer = 0;
         const priority = [
           'perk_reactive_shield',
@@ -311,7 +371,7 @@ export class RaidAutoPilot {
 
     // 2. Smart Open Container Looting (paced deliberately so viewer can clearly see every looted item!)
     if (ctx.openContainer) {
-      if (closeDanger) {
+      if (closeDanger || this.mode === 'extract') {
         this.lootReviewTimer = 0;
         this.lootedAndReadyToClose = false;
         ctx.closeOverlays();
@@ -890,7 +950,8 @@ export class RaidAutoPilot {
     const bagTrulyFull = bpFillRatio >= 0.96 && ctx.save.pocketSlots.length >= 4;
 
     let extractReason = '';
-    if (ctx.raidTimeLeft < 110) extractReason = '风暴倒计时';
+    if (this.mode === 'extract') extractReason = '指令撤离';
+    else if (ctx.raidTimeLeft < 110) extractReason = '风暴倒计时';
     else if (outOfAmmo) extractReason = '弹药耗尽';
     else if (lowHpEmergency) extractReason = '残血无药';
     else if (bagTrulyFull) extractReason = `背包满(${bpCellsUsed}/${bpCellsTotal})`;
@@ -899,9 +960,9 @@ export class RaidAutoPilot {
     const shouldExtract = extractReason !== '';
     const depthTag = `[${this.lootedCount}箱·${this.corpsesLootedCount}包·${this.visitedDistrictSlots.size}/${ctx.map.districts.length}区·${this.visitedRoomIds.size}/${ctx.map.rooms.length}房]`;
 
-    // Always grab freshly dropped enemy corpse bags & boss loot within 520px right after a fight (unless emergency)!
+    // Always grab freshly dropped enemy corpse bags & boss loot within 520px right after a fight (unless emergency or extract mode)!
     const nearbyEnemyDrop =
-      !outOfAmmo && !lowHpEmergency && ctx.raidTimeLeft >= 110
+      !shouldExtract && !outOfAmmo && !lowHpEmergency && ctx.raidTimeLeft >= 110
         ? this.pickNearestEnemyDrop(ctx, 520)
         : null;
 
@@ -963,7 +1024,7 @@ export class RaidAutoPilot {
     }
 
     // Opportunistic pass-by grab: never walk right past ANY unlooted outdoor/indoor crate within arm's reach!
-    if (!out.interactJustPressed && !outOfAmmo && !lowHpEmergency && bpFillRatio < 0.96) {
+    if (!shouldExtract && !out.interactJustPressed && !outOfAmmo && !lowHpEmergency && bpFillRatio < 0.96) {
       for (const c of ctx.map.containers) {
         if (c.openedOnce || c.items.length === 0 || c.kind === 'artifact_pod') continue;
         if (this.ignoredContainerIds.has(c.id)) continue;
