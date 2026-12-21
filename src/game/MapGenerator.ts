@@ -1857,9 +1857,25 @@ export function generateRaidMap(zone: RaidZoneConfig, eventMod?: RaidEventModifi
 
   let spawnedZ = 0;
   while (spawnedZ < zone.zombieCount) {
-    const kind: EnemyKind =
+    let kind: EnemyKind =
       zone.id !== 'cordon' && spawnedZ % 4 === 0 ? 'armored_zombie' : 'zombie';
-    const pref = kind === 'armored_zombie' && hazardDistricts.length > 0 && spawnedZ % 2 === 0 ? hazardDistricts : nonMilDistricts;
+    // Inject distinct tactical mutants on Swamp/Depot/Pripyat/Lab/CNPP!
+    if (zone.id === 'swamp' && spawnedZ % 11 === 5) {
+      kind = 'spitter_zombie';
+    } else if (zone.id === 'depot') {
+      if (spawnedZ % 12 === 3) kind = 'spitter_zombie';
+      else if (spawnedZ % 15 === 7) kind = 'boom_zombie';
+    } else if (zone.id === 'pripyat' || zone.id === 'lab_x4' || zone.id === 'cnpp') {
+      if (spawnedZ % 10 === 2) kind = 'spitter_zombie';
+      else if (spawnedZ % 13 === 6) kind = 'boom_zombie';
+      else if ((zone.id === 'lab_x4' || zone.id === 'cnpp') && spawnedZ % 17 === 9) kind = 'psi_stalker';
+    }
+    const pref =
+      (kind === 'armored_zombie' || kind === 'spitter_zombie' || kind === 'boom_zombie' || kind === 'psi_stalker') &&
+      hazardDistricts.length > 0 &&
+      spawnedZ % 2 === 0
+        ? hazardDistricts
+        : nonMilDistricts;
     const leader = findEnemySpot(290, spawnedZ % 3 === 0, pref);
     enemySeeds.push({ kind, x: leader.x, y: leader.y, patrolCenterX: leader.x, patrolCenterY: leader.y });
     spawnedZ++;
@@ -1897,7 +1913,16 @@ export function generateRaidMap(zone: RaidZoneConfig, eventMod?: RaidEventModifi
     // 65% of armed bandits garrison Military Barracks & Core Vault districts!
     const pref = i % 3 !== 0 && militaryAndCore.length > 0 ? militaryAndCore : undefined;
     const pt = findEnemySpot(380, i % 2 === 0, pref);
-    enemySeeds.push({ kind: 'bandit', x: pt.x, y: pt.y, patrolCenterX: pt.x, patrolCenterY: pt.y });
+    const isEliteSniper =
+      (zone.id === 'depot' && i % 7 === 4) ||
+      ((zone.id === 'pripyat' || zone.id === 'lab_x4' || zone.id === 'cnpp') && i % 4 === 2);
+    enemySeeds.push({
+      kind: isEliteSniper ? 'exo_sniper' : 'bandit',
+      x: pt.x,
+      y: pt.y,
+      patrolCenterX: pt.x,
+      patrolCenterY: pt.y
+    });
   }
 
   // Add 1-2 POI Guards around special outdoor crash sites/convoys!

@@ -420,6 +420,8 @@ export class RaidAutoPilot {
         immediateThreat &&
         threatAcrossWater(immediateThreat) &&
         immediateThreat.kind !== 'bandit' &&
+        immediateThreat.kind !== 'exo_sniper' &&
+        immediateThreat.kind !== 'spitter_zombie' &&
         immediateThreat.kind !== 'boss_warlord' &&
         Math.hypot(immediateThreat.x - ctx.px, immediateThreat.y - ctx.py) >
           (ctx.activeEff?.rangePx ?? 320) * 0.88
@@ -475,7 +477,11 @@ export class RaidAutoPilot {
             : baseRange * 1.32;
       const inEffectiveRange = dist <= maxFireRange;
 
-      const isRanged = immediateThreat.kind === 'bandit' || immediateThreat.kind === 'boss_warlord';
+      const isRanged =
+        immediateThreat.kind === 'bandit' ||
+        immediateThreat.kind === 'exo_sniper' ||
+        immediateThreat.kind === 'spitter_zombie' ||
+        immediateThreat.kind === 'boss_warlord';
       const isBoss = immediateThreat.kind === 'boss_butcher' || immediateThreat.kind === 'boss_warlord';
 
       // Detect wall/riverbank corner pin during strafing and flip direction cleanly!

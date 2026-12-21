@@ -1034,6 +1034,107 @@ export function drawPixelEnemy(
     ctx.fillStyle = '#ff3838';
     ctx.fillRect(5, -3, 2, 2);
     ctx.fillRect(5, 1, 2, 2);
+  } else if (kind === 'exo_sniper') {
+    // Hooded Monolith Marksman with glowing cyan visor & long sniper rifle!
+    ctx.fillStyle = '#15191f';
+    ctx.fillRect(swing - 3, -9, 6, 4);
+    ctx.fillRect(-swing - 3, 5, 6, 4);
+
+    // Charcoal tactical cloak + shoulder rig
+    ctx.fillStyle = hitFlash ? '#ff5c66' : isFrosted ? '#4d788f' : '#242c33';
+    ctx.fillRect(-9, -11, 15, 22);
+    ctx.fillStyle = '#384652';
+    ctx.fillRect(-7, -9, 8, 18);
+    ctx.fillStyle = '#5cf2ff';
+    ctx.fillRect(-5, -10, 4, 2);
+    ctx.fillRect(-5, 8, 4, 2);
+
+    drawHeldWeaponPixel(ctx, 'sniper', muzzleFlash, { optic: true, silenced: true });
+
+    // Hooded helmet + electric cyan targeting visor
+    ctx.fillStyle = '#1c242b';
+    ctx.fillRect(-6, -7, 13, 14);
+    ctx.fillStyle = '#6df7ff';
+    ctx.fillRect(4, -4, 3, 8);
+  } else if (kind === 'spitter_zombie') {
+    // Acid-bloated Toxic Spitter mutant with glowing lime sacs!
+    ctx.fillStyle = '#1d261a';
+    ctx.fillRect(swing - 3, -9, 6, 4);
+    ctx.fillRect(-swing - 3, 5, 6, 4);
+
+    ctx.fillStyle = hitFlash ? '#ff5c66' : '#354f2b';
+    ctx.fillRect(-9, -12, 16, 24);
+    // Pulsing acid dorsal sacs
+    ctx.fillStyle = '#6dff52';
+    ctx.fillRect(-7, -8, 6, 6);
+    ctx.fillRect(-7, 2, 6, 6);
+    ctx.fillStyle = '#c4ff7a';
+    ctx.fillRect(-5, -6, 2, 2);
+    ctx.fillRect(-5, 4, 2, 2);
+
+    // Dripping acid claws
+    ctx.fillStyle = hitFlash ? '#ff8f96' : '#6b9454';
+    ctx.fillRect(5, -10, 9 + swing * 0.35, 4);
+    ctx.fillRect(5, 6, 9 - swing * 0.35, 4);
+
+    // Head with toxic jaw glow
+    ctx.fillStyle = '#4c6e3b';
+    ctx.fillRect(-4, -6, 11, 12);
+    ctx.fillStyle = '#8cff47';
+    ctx.fillRect(5, -4, 3, 8);
+  } else if (kind === 'boom_zombie') {
+    // Volatile Crimson-Orange Bloater that explodes on proximity or death!
+    const pulse = 0.55 + Math.sin(walkPhase * 2.2) * 0.45;
+    ctx.fillStyle = `rgba(255, 110, 40, ${0.18 + pulse * 0.25})`;
+    ctx.beginPath();
+    ctx.arc(0, 0, 17, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#241717';
+    ctx.fillRect(swing - 3, -9, 6, 4);
+    ctx.fillRect(-swing - 3, 5, 6, 4);
+
+    ctx.fillStyle = hitFlash ? '#fff2b2' : '#5e2420';
+    ctx.fillRect(-10, -13, 18, 26);
+    // Glowing volatile cysts
+    ctx.fillStyle = pulse > 0.65 ? '#ffdf6b' : '#ff5a2e';
+    ctx.fillRect(-6, -8, 8, 7);
+    ctx.fillRect(-4, 2, 7, 7);
+    ctx.fillStyle = '#fff5b8';
+    ctx.fillRect(-3, -6, 3, 3);
+
+    // Head
+    ctx.fillStyle = '#7a332b';
+    ctx.fillRect(-4, -6, 11, 12);
+    ctx.fillStyle = '#ffdf5e';
+    ctx.fillRect(5, -4, 2, 2);
+    ctx.fillRect(5, 2, 2, 2);
+  } else if (kind === 'psi_stalker') {
+    // Translucent Psi-Electro Phantom with orbiting lightning arcs!
+    ctx.globalAlpha = 0.8 + Math.sin(walkPhase * 3.1) * 0.16;
+    ctx.strokeStyle = 'rgba(105, 232, 255, 0.78)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(0, 0, 15, walkPhase, walkPhase + Math.PI * 0.7);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(0, 0, 15, walkPhase + Math.PI, walkPhase + Math.PI * 1.7);
+    ctx.stroke();
+
+    ctx.fillStyle = hitFlash ? '#ffffff' : '#2f2957';
+    ctx.fillRect(-8, -11, 14, 22);
+    ctx.fillStyle = '#7a6bff';
+    ctx.fillRect(-4, -7, 7, 14);
+    ctx.fillStyle = '#7cf7ff';
+    ctx.fillRect(5, -10, 9 + swing * 0.4, 3);
+    ctx.fillRect(5, 7, 9 - swing * 0.4, 3);
+    // Spectral mask
+    ctx.fillStyle = '#1b1d36';
+    ctx.fillRect(-4, -6, 11, 12);
+    ctx.fillStyle = '#7cf7ff';
+    ctx.fillRect(5, -4, 3, 2);
+    ctx.fillRect(5, 2, 3, 2);
+    ctx.globalAlpha = 1;
   } else {
     // Zombies (common zombie, armored military zombie, or Boss Butcher)
     const coat =

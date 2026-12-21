@@ -129,6 +129,7 @@ interface Bullet {
   suppressSec?: number;
   isSteadyShot?: boolean;
   critChanceBonus?: number;
+  specialKind?: 'acid' | 'sniper';
   tracerLen?: number;
   tracerWidth?: number;
   silenced?: boolean;
@@ -1798,8 +1799,12 @@ export class RaidEngine {
     > = {
       zombie: { hp: 68, speed: 66, dmg: 16, range: 28 },
       armored_zombie: { hp: 128, speed: 58, dmg: 22, range: 29 },
+      spitter_zombie: { hp: 92, speed: 64, dmg: 13, range: 265 },
+      boom_zombie: { hp: 82, speed: 94, dmg: 38, range: 52 },
       fast_hound: { hp: 52, speed: 128, dmg: 14, range: 26 },
       bandit: { hp: 96, speed: 82, dmg: 14, range: 290 },
+      exo_sniper: { hp: 118, speed: 70, dmg: isCnpp ? 34 : 28, range: 420 },
+      psi_stalker: { hp: isCnpp ? 175 : 145, speed: 102, dmg: 20, range: 36 },
       boss_butcher: { hp: isLab ? 620 : 520, speed: 78, dmg: 34, range: 38 },
       boss_warlord: { hp: isCnpp ? 780 : 640, speed: 86, dmg: isCnpp ? 20 : 17, range: 325 }
     };
@@ -2203,6 +2208,8 @@ export class RaidEngine {
         if (dToP < jamRange) {
           maxJam = Math.max(maxJam, Math.min(1, 0.25 + (1 - dToP / jamRange) * 1.35));
         }
+      } else if (e.kind === 'psi_stalker' && dToP < 280) {
+        maxJam = Math.max(maxJam, Math.min(0.85, (1 - dToP / 280) * 1.05));
       }
       // Update phosphor radar ping fade & trigger bright ping when green sweep line passes over enemy!
       if (e.radarPingAlpha > 0) {
@@ -4580,27 +4587,37 @@ export class RaidEngine {
           continue;
         }
       } else if (b.fromBandit) {
-        // Bandit bullets only damage the Player (no off-screen AI-vs-AI pre-damaging!)
-        if (Math.hypot(this.px - b.x, this.py - b.y) <= 13) {
-          // Leave a crisp lingering ballistic tracer line from shooter barrel to hit point so player ALWAYS sees where the shot came from!
+        // Enemy ranged attacks (Bandits, Toxic Spitters, Monolith Snipers, Exo-Warlord)
+        const hitR = b.specialKind === 'acid' ? 16 : 13;
+        if (Math.hypot(this.px - b.x, this.py - b.y) <= hitR) {
+          const isAcid = b.specialKind === 'acid';
+          const isSniper = b.specialKind === 'sniper';
           this.bulletWakes.push({
             x0: b.startX,
             y0: b.startY,
             x1: b.x,
             y1: b.y,
-            color: '#ff6b3d',
-            life: 0.52,
-            maxLife: 0.52
+            color: isAcid ? '#7dff4d' : isSniper ? '#5cf2ff' : '#ff6b3d',
+            life: isSniper ? 0.68 : 0.48,
+            maxLife: isSniper ? 0.68 : 0.48
           });
+          if (isAcid) {
+            this.poisonTimer = Math.max(this.poisonTimer, 4.5);
+            this.spawnFloatingPopup(this.px, this.py - 28, '☣️ 中毒! [6/H解毒]', '#7dff4d');
+          }
           this.applyPlayerDamage(
             b.damage,
-            Math.random() < 0.25,
-            '在交火中被废土武装强盗击毙',
-            '🔫强盗射击',
+            isSniper ? Math.random() < 0.55 : isAcid ? false : Math.random() < 0.25,
+            isAcid
+              ? '被剧毒喷射者腐蚀致死'
+              : isSniper
+                ? '被禁区狙击精英一枪狙杀'
+                : '在交火中被废土武装强盗击毙',
+            isAcid ? '☣️酸液喷吐' : isSniper ? '🎯精英狙击' : '🔫强盗射击',
             b.startX,
             b.startY
           );
-          this.spawnBurst(b.x, b.y, '#ff4d4d', 8);
+          this.spawnBurst(b.x, b.y, isAcid ? '#6dff52' : isSniper ? '#5cf2ff' : '#ff4d4d', 9);
           this.bullets.splice(i, 1);
           continue;
         }
@@ -4655,6 +4672,10 @@ export class RaidEngine {
     this.enemies.splice(idx, 1);
 
     const isBoss = e.kind === 'boss_butcher' || e.kind === 'boss_warlord';
+    // Volatile Bloater detonates on death — rewarding tactical long-range chain kills inside hordes!
+    if (e.kind === 'boom_zombie') {
+      this.detonateBoomZombie(e.x, e.y, e.damage);
+    }
     // Schedule A-Life style out-of-range respawn for regular enemies (Bosses NEVER respawn!)
     if (!isBoss && this.map && this.respawnQueue.length < this.initialEnemyCount) {
       const rx = e.patrolX;
@@ -4693,10 +4714,10 @@ export class RaidEngine {
         this.spawnFloatingPopup(this.px, this.py - 26, `+${healAmt} 💉回血`, '#6bff95');
       }
 
-      if (e.kind === 'bandit') {
+      if (e.kind === 'bandit' || e.kind === 'exo_sniper') {
         this.killsBandits += 1;
         this.incrementQuestProgress('kill_bandits', 1);
-        this.addPerkCharge(20);
+        this.addPerkCharge(e.kind === 'exo_sniper' ? 26 : 20);
       } else if (isBoss) {
         this.killsBoss += 1;
         if (e.kind === 'boss_warlord') {
@@ -4711,7 +4732,13 @@ export class RaidEngine {
       } else {
         this.killsZombies += 1;
         this.incrementQuestProgress('kill_zombies', 1);
-        this.addPerkCharge(e.kind === 'armored_zombie' ? 16 : 12);
+        this.addPerkCharge(
+          e.kind === 'psi_stalker'
+            ? 24
+            : e.kind === 'armored_zombie' || e.kind === 'spitter_zombie' || e.kind === 'boom_zombie'
+              ? 16
+              : 12
+        );
       }
     }
 
@@ -4797,6 +4824,58 @@ export class RaidEngine {
         items,
         openedOnce: false
       });
+    } else if (e.kind === 'exo_sniper') {
+      const sItems: ItemStack[] = [
+        ...rollContainerLoot('corpse_bag', this.getEffectiveLootMult(), this.zone.id),
+        createItemStack(Math.random() < 0.55 ? 'ammo_762x54_bt' : 'ammo_545_bs', 12, false),
+        createItemStack('precision_alloy', 1, false)
+      ];
+      if (droppedKeycardId) sItems.unshift(createItemStack(droppedKeycardId, 1, false));
+      if (Math.random() < 0.35) sItems.push(createItemStack('blueprint_frag', 1, false));
+      if (Math.random() < 0.24) {
+        sItems.unshift(createLootWeaponWithRandomMods('svd_dragunov', 0.4, false, 48, 76));
+      }
+      this.map.containers.push({
+        id: `sniper_bag_${e.id}`,
+        kind: 'corpse_bag',
+        nameCn: '狙击精英战术背囊',
+        x: e.x,
+        y: e.y,
+        items: sItems,
+        openedOnce: false
+      });
+    } else if (e.kind === 'psi_stalker') {
+      const pItems: ItemStack[] = [
+        createItemStack('precision_alloy', Math.random() < 0.5 ? 2 : 1, false),
+        createItemStack('antirad_pills', 1, false)
+      ];
+      if (droppedKeycardId) pItems.unshift(createItemStack(droppedKeycardId, 1, false));
+      if (Math.random() < 0.38) pItems.push(createItemStack('blueprint_frag', 1, false));
+      if (Math.random() < 0.26) pItems.push(createItemStack(Math.random() < 0.5 ? 'art_sparkler' : 'art_nightstar', 1, false));
+      this.map.containers.push({
+        id: `psi_bag_${e.id}`,
+        kind: 'artifact_pod',
+        nameCn: '灵能电击体异象残核',
+        x: e.x,
+        y: e.y,
+        items: pItems,
+        openedOnce: false
+      });
+    } else if (e.kind === 'spitter_zombie' && Math.random() < 0.6) {
+      const spItems: ItemStack[] = [
+        createItemStack('mutant_claw', 1, false),
+        createItemStack('antirad_pills', 1, false)
+      ];
+      if (droppedKeycardId) spItems.unshift(createItemStack(droppedKeycardId, 1, false));
+      this.map.containers.push({
+        id: `spitter_bag_${e.id}`,
+        kind: 'corpse_bag',
+        nameCn: '剧毒喷射者残骸',
+        x: e.x,
+        y: e.y,
+        items: spItems,
+        openedOnce: false
+      });
     } else if (droppedKeycardId || (e.kind === 'armored_zombie' && Math.random() < 0.55) || Math.random() < 0.18) {
       const zItems = rollContainerLoot('corpse_bag', this.getEffectiveLootMult() * 0.85, this.zone.id);
       if (droppedKeycardId) {
@@ -4860,7 +4939,11 @@ export class RaidEngine {
       const eTile = this.map?.tiles[Math.floor(e.y / TILE_SIZE)]?.[Math.floor(e.x / TILE_SIZE)];
       const eTerrainSlow = eTile === 'barbed_wire' ? 0.6 : eTile === 'mud' ? 0.78 : 1.0;
       const slowMult = (e.slowTimer > 0 ? 0.78 : 1.0) * eTerrainSlow;
-      const isRangedEnemy = e.kind === 'bandit' || e.kind === 'boss_warlord';
+      const isRangedEnemy =
+        e.kind === 'bandit' ||
+        e.kind === 'exo_sniper' ||
+        e.kind === 'spitter_zombie' ||
+        e.kind === 'boss_warlord';
       const angFromPlayer = Math.abs(
         this.normalizeAngle(Math.atan2(e.y - this.py, e.x - this.px) - this.aimAngle)
       );
@@ -4930,8 +5013,16 @@ export class RaidEngine {
       e.angle = Math.atan2(dy, dx);
 
       if (isRangedEnemy && seesPlayer) {
-        // Bandit & Exo-Warlord Boss ranged gunfight AI with visible red aiming telegraph!
-        if (d > (e.kind === 'boss_warlord' ? 195 : 170) && e.aimWindupTimer <= 0 && e.burstLeft <= 0) {
+        // Bandit, Monolith Sniper, Toxic Spitter & Exo-Warlord ranged AI with distinct telegraphs!
+        const keepDist =
+          e.kind === 'exo_sniper'
+            ? 250
+            : e.kind === 'boss_warlord'
+              ? 195
+              : e.kind === 'spitter_zombie'
+                ? 145
+                : 170;
+        if (d > keepDist && e.aimWindupTimer <= 0 && e.burstLeft <= 0) {
           const spd = e.speed * slowMult * dt;
           const res = this.moveEntityWithSlide(e.x, e.y, (dx / d) * spd, (dy / d) * spd, 11, false);
           e.x = res.x;
@@ -4941,22 +5032,27 @@ export class RaidEngine {
         const fireEnemyShot = () => {
           e.muzzleTimer = 0.14;
           e.firingRevealTimer = 1.2;
-          if (distToPlayer < 600) {
+          const isAcid = e.kind === 'spitter_zombie';
+          const isSniper = e.kind === 'exo_sniper';
+          if (distToPlayer < 640 && !isAcid) {
             this.sound.playGunshot(
-              e.kind === 'boss_warlord' ? 'heavy' : 'rifle',
-              false,
-              Math.max(0.24, 1 - distToPlayer / 640)
+              e.kind === 'boss_warlord' ? 'heavy' : isSniper ? 'heavy' : 'rifle',
+              isSniper,
+              Math.max(0.24, 1 - distToPlayer / 680)
             );
-            this.addSoundBlip(e.x, e.y, '#ff5e36');
+            this.addSoundBlip(e.x, e.y, isSniper ? '#5cf2ff' : '#ff5e36');
+          } else if (isAcid) {
+            this.sound.playZombieGroan(0.5);
           }
-          const spread = (Math.random() - 0.5) * (e.kind === 'boss_warlord' ? 0.16 : 0.13);
+          const spread = (Math.random() - 0.5) * (isSniper ? 0.03 : isAcid ? 0.12 : e.kind === 'boss_warlord' ? 0.16 : 0.13);
           const shotAng = e.angle + spread;
           const bx = e.x + Math.cos(shotAng) * (e.kind === 'boss_warlord' ? 24 : 18);
           const by = e.y + Math.sin(shotAng) * (e.kind === 'boss_warlord' ? 24 : 18);
-          const bSpd = e.kind === 'boss_warlord' ? 470 : 430;
+          const bSpd = isAcid ? 275 : isSniper ? 740 : e.kind === 'boss_warlord' ? 470 : 430;
           this.bullets.push({
             fromPlayer: false,
             fromBandit: true,
+            specialKind: isAcid ? 'acid' : isSniper ? 'sniper' : undefined,
             x: bx,
             y: by,
             startX: bx,
@@ -4964,20 +5060,24 @@ export class RaidEngine {
             vx: Math.cos(shotAng) * bSpd,
             vy: Math.sin(shotAng) * bSpd,
             damage: e.damage,
-            effectiveRangePx: e.kind === 'boss_warlord' ? 350 : 320,
-            falloffMinRatio: 0.75,
-            armorPen: e.kind === 'boss_warlord' ? 3 : 2,
-            life: 0.82,
-            color: e.kind === 'boss_warlord' ? '#ff2a38' : '#ff5238'
+            effectiveRangePx: isSniper ? 460 : isAcid ? 280 : e.kind === 'boss_warlord' ? 350 : 320,
+            falloffMinRatio: isSniper ? 0.92 : 0.75,
+            armorPen: isSniper ? 4 : e.kind === 'boss_warlord' ? 3 : 2,
+            life: isAcid ? 1.05 : isSniper ? 0.7 : 0.82,
+            color: isAcid ? '#6dff52' : isSniper ? '#6df7ff' : e.kind === 'boss_warlord' ? '#ff2a38' : '#ff5238'
           });
           this.bulletWakes.push({
             x0: bx,
             y0: by,
-            x1: bx + Math.cos(shotAng) * Math.min(distToPlayer, 120),
-            y1: by + Math.sin(shotAng) * Math.min(distToPlayer, 120),
-            color: 'rgba(255, 165, 90, 0.55)',
-            life: 0.28,
-            maxLife: 0.28
+            x1: bx + Math.cos(shotAng) * Math.min(distToPlayer, isSniper ? 200 : 120),
+            y1: by + Math.sin(shotAng) * Math.min(distToPlayer, isSniper ? 200 : 120),
+            color: isAcid
+              ? 'rgba(110, 255, 85, 0.5)'
+              : isSniper
+                ? 'rgba(92, 242, 255, 0.75)'
+                : 'rgba(255, 165, 90, 0.55)',
+            life: isSniper ? 0.42 : 0.28,
+            maxLife: isSniper ? 0.42 : 0.28
           });
         };
 
@@ -4993,12 +5093,15 @@ export class RaidEngine {
             if (e.kind === 'boss_warlord') {
               e.burstLeft = 2; // 3-round LMG burst!
               e.attackCooldown = 0.14;
+            } else if (e.kind === 'exo_sniper') {
+              e.attackCooldown = 1.9 + Math.random() * 0.5;
+            } else if (e.kind === 'spitter_zombie') {
+              e.attackCooldown = 1.7 + Math.random() * 0.4;
             } else {
               e.attackCooldown = 0.85 + Math.random() * 0.45;
             }
           }
         } else if (d < e.attackRange && e.attackCooldown <= 0) {
-          // Tactical Enemy Flashbang toss (Warlord Boss & Mid/High-tier Bandits give 1.1s telegraphed warning!)
           const canThrowFlash =
             e.flashCooldown <= 0 &&
             d > 125 &&
@@ -5027,14 +5130,37 @@ export class RaidEngine {
             this.spawnFloatingPopup(e.x, e.y - 24, '⚡ 敌方投掷闪光弹!', '#fff275');
             this.pushToast('⚠️ 敌人扔出闪光弹！快转身背对或躲入掩体防闪！');
           } else {
-            e.aimWindupTimer = e.kind === 'boss_warlord' ? 0.48 : 0.42;
-            e.firingRevealTimer = 0.9;
-            this.addSoundBlip(e.x, e.y, '#ffae38');
+            e.aimWindupTimer =
+              e.kind === 'exo_sniper' ? 0.95 : e.kind === 'boss_warlord' ? 0.48 : e.kind === 'spitter_zombie' ? 0.55 : 0.42;
+            e.firingRevealTimer = e.kind === 'exo_sniper' ? 1.3 : 0.9;
+            this.addSoundBlip(e.x, e.y, e.kind === 'exo_sniper' ? '#5cf2ff' : e.kind === 'spitter_zombie' ? '#6dff52' : '#ffae38');
           }
         }
       } else {
         e.aimWindupTimer = 0;
         e.burstLeft = 0;
+
+        // Psi-Stalker Phase-Blink Flanking Dash!
+        if (e.kind === 'psi_stalker' && seesPlayer && e.flashCooldown <= 0 && distToPlayer > 95 && distToPlayer < 290) {
+          e.flashCooldown = 5.4 + Math.random() * 1.8;
+          const flankAng = Math.atan2(e.y - this.py, e.x - this.px) + (Math.random() < 0.5 ? 1 : -1) * 1.15;
+          const bx = this.px + Math.cos(flankAng) * 86;
+          const by = this.py + Math.sin(flankAng) * 86;
+          if (!this.collidesWorld(bx, by, 12)) {
+            this.spawnBurst(e.x, e.y, '#7cf7ff', 10);
+            e.x = bx;
+            e.y = by;
+            this.spawnBurst(bx, by, '#7a6bff', 12);
+            this.sound.playAnomalyZap();
+            this.spawnFloatingPopup(bx, by - 22, '⚡ 灵能闪现!', '#7cf7ff');
+          }
+        }
+
+        // Volatile Bloater detonates on close contact!
+        if (e.kind === 'boom_zombie' && distToPlayer <= 56 && this.hasLineOfSight(e.x, e.y, this.px, this.py)) {
+          this.killEnemy(e, false);
+          continue;
+        }
         // Melee chase (Zombies, Mutant Hounds, Boss Butcher) or ranged enemies repositioning toward last heard sound
         const activeSpd = (hasActiveTarget ? e.speed : e.speed * 0.38) * slowMult;
         const stopDist = isRangedEnemy ? 70 : e.attackRange * 0.8;
@@ -5086,11 +5212,17 @@ export class RaidEngine {
           const hitSource =
             e.kind === 'boss_butcher'
               ? '🪓首领重击'
-              : e.kind === 'fast_hound'
-                ? '🐕变异犬撕咬'
-                : e.kind === 'armored_zombie'
-                  ? '🧟重甲尸攻击'
-                  : '🧟丧尸抓伤';
+              : e.kind === 'psi_stalker'
+                ? '⚡灵能电击'
+                : e.kind === 'fast_hound'
+                  ? '🐕变异犬撕咬'
+                  : e.kind === 'armored_zombie'
+                    ? '🧟重甲尸攻击'
+                    : '🧟丧尸抓伤';
+          if (e.kind === 'psi_stalker') {
+            this.stamina = Math.max(0, this.stamina - 22);
+            this.sound.playAnomalyZap();
+          }
           this.applyPlayerDamage(e.damage, causesBleed, deathLabel, hitSource, e.x, e.y);
         }
       }
@@ -5354,6 +5486,29 @@ export class RaidEngine {
     }
   }
 
+  private detonateBoomZombie(x: number, y: number, baseDmg: number): void {
+    this.sound.playExplosion();
+    this.spawnBurst(x, y, '#ff7326', 24);
+    this.spawnBurst(x, y, '#ffe066', 14);
+    this.alertEnemiesBySound(x, y, 420);
+    const radius = 88;
+    const dToP = Math.hypot(this.px - x, this.py - y);
+    if (dToP <= radius) {
+      const dmg = Math.max(10, Math.round(baseDmg * (1 - dToP / (radius + 20))));
+      this.radiation = Math.min(100, this.radiation + 10);
+      this.applyPlayerDamage(dmg, true, '被爆裂自爆体炸飞', '💥自爆体爆裂', x, y);
+    }
+    // Tactical chain-reaction: shooting a Volatile Bloater inside a horde blasts nearby enemies!
+    for (const other of [...this.enemies]) {
+      const dO = Math.hypot(other.x - x, other.y - y);
+      if (dO <= radius) {
+        const splash = Math.max(18, Math.round(92 * (1 - dO / (radius + 25))));
+        this.damageEnemy(other, splash, true);
+        this.spawnFloatingPopup(other.x, other.y - 16, `💥-${splash}`, '#ff9838');
+      }
+    }
+  }
+
   private updateEnemyRespawns(dt: number): void {
     if (!this.map || this.respawnQueue.length === 0) return;
     const night = this.getNightFactor();
@@ -5488,11 +5643,20 @@ export class RaidEngine {
 
       const roll = Math.random();
       let kind: EnemyKind = 'zombie';
-      if (threat >= 3 && !isCordon && roll < Math.min(0.26, 0.08 + threat * 0.03)) {
+      const isDeep =
+        this.zone.id === 'pripyat' || this.zone.id === 'lab_x4' || this.zone.id === 'cnpp';
+      const isMid = this.zone.id === 'depot' || isDeep;
+      if (isDeep && threat >= 2 && roll < 0.14) {
+        kind = 'psi_stalker';
+      } else if (isMid && roll < 0.22) {
+        kind = Math.random() < 0.5 ? 'boom_zombie' : 'spitter_zombie';
+      } else if (isDeep && threat >= 1 && roll < 0.3) {
+        kind = 'exo_sniper';
+      } else if (threat >= 3 && !isCordon && roll < Math.min(0.42, 0.24 + threat * 0.03)) {
         kind = 'bandit';
-      } else if ((isNight || threat >= 2) && !isCordon && roll < Math.min(0.45, 0.2 + threat * 0.04)) {
+      } else if ((isNight || threat >= 2) && !isCordon && roll < Math.min(0.55, 0.3 + threat * 0.04)) {
         kind = 'armored_zombie';
-      } else if (roll < (isNight ? 0.62 : 0.44)) {
+      } else if (roll < (isNight ? 0.68 : 0.52)) {
         kind = 'fast_hound';
       }
 
@@ -6249,25 +6413,25 @@ export class RaidEngine {
     // 11.6 Enemy Aiming Telegraph Sightlines, High-Visibility Incoming Tracers & Lingering Ballistic Trails!
     for (const e of this.enemies) {
       if (
-        (e.kind === 'bandit' || e.kind === 'boss_warlord') &&
+        (e.kind === 'bandit' || e.kind === 'exo_sniper' || e.kind === 'boss_warlord') &&
         e.aimWindupTimer > 0 &&
         this.hasLineOfSight(e.x, e.y, this.px, this.py)
       ) {
         ctx.save();
+        const isSniper = e.kind === 'exo_sniper';
         const ux = Math.cos(e.angle);
         const uy = Math.sin(e.angle);
-        ctx.strokeStyle = 'rgba(255, 62, 62, 0.55)';
-        ctx.lineWidth = 1.6;
-        ctx.setLineDash([7, 6]);
+        ctx.strokeStyle = isSniper ? 'rgba(92, 242, 255, 0.85)' : 'rgba(255, 62, 62, 0.55)';
+        ctx.lineWidth = isSniper ? 2.1 : 1.6;
+        if (!isSniper) ctx.setLineDash([7, 6]);
         ctx.beginPath();
         ctx.moveTo(e.x + ux * 16, e.y + uy * 16);
         ctx.lineTo(this.px, this.py);
         ctx.stroke();
         ctx.setLineDash([]);
-        // Bright red muzzle glint on aiming bandit
-        ctx.fillStyle = '#ff4242';
+        ctx.fillStyle = isSniper ? '#7cf7ff' : '#ff4242';
         ctx.beginPath();
-        ctx.arc(e.x + ux * 17, e.y + uy * 17, 3.5, 0, Math.PI * 2);
+        ctx.arc(e.x + ux * 17, e.y + uy * 17, isSniper ? 4.2 : 3.5, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
       }

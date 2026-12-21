@@ -353,7 +353,17 @@ export interface ExtractionPoint {
   costRubles: number;
 }
 
-export type EnemyKind = 'zombie' | 'fast_hound' | 'armored_zombie' | 'bandit' | 'boss_butcher' | 'boss_warlord';
+export type EnemyKind =
+  | 'zombie'
+  | 'fast_hound'
+  | 'armored_zombie'
+  | 'spitter_zombie'
+  | 'boom_zombie'
+  | 'bandit'
+  | 'exo_sniper'
+  | 'psi_stalker'
+  | 'boss_butcher'
+  | 'boss_warlord';
 
 export interface RoguelikePerkDef {
   id: string;
