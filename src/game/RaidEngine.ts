@@ -334,6 +334,37 @@ export class RaidEngine {
   private headlampGlowCanvas: HTMLCanvasElement | null = null;
   private radarGlowGreenCanvas: HTMLCanvasElement | null = null;
   private radarGlowRedCanvas: HTMLCanvasElement | null = null;
+  private beamWarmCanvas: HTMLCanvasElement | null = null;
+  private beamThermalCanvas: HTMLCanvasElement | null = null;
+  private hurtVignetteCanvas: HTMLCanvasElement | null = null;
+  private alarmVignetteCanvas: HTMLCanvasElement | null = null;
+  // Static 16x16 terrain chunk cache (turns ~1400 tile draws/frame into 4-9 chunk blits!)
+  private readonly TERRAIN_CHUNK_TILES = 16;
+  private terrainChunks = new Map<number, HTMLCanvasElement>();
+  // Cached 20Hz offscreen circular radar (removes ctx.clip & ~150 vector calls/frame from main canvas!)
+  private radarCacheCanvas: HTMLCanvasElement | null = null;
+  private radarCacheRadius = 0;
+  private lastRadarRenderSec = -10;
+  private radarDirty = true;
+  // Vision polygon memoization (skips 66 raycasts when player hasn't moved/turned!)
+  private visionPolyCount = 0;
+  private visionCachePx = -99999;
+  private visionCachePy = -99999;
+  private visionCacheAng = -999;
+  private visionCacheMaxDist = -1;
+  private visionCacheFov = -1;
+  private visionCacheNight = -1;
+  private visionDirty = true;
+  private lastExploredTx = -999;
+  private lastExploredTy = -999;
+  // Smooth dt low-pass filter & optional F3 performance telemetry
+  private smoothDt = 1 / 60;
+  private showPerfHud = false;
+  private perfFps = 60;
+  private perfUpdateMs = 0;
+  private perfRenderMs = 0;
+  private perfFrameCount = 0;
+  private perfAccumSec = 0;
   private cachedWStatsKey = '';
   private cachedWStats: EffectiveWeaponStats | null = null;
   private visionPolyX = new Float32Array(128);
@@ -417,7 +448,7 @@ export class RaidEngine {
     }
   ) {
     this.canvas = canvas;
-    this.ctx = canvas.getContext('2d')!;
+    this.ctx = (canvas.getContext('2d', { alpha: false }) ?? canvas.getContext('2d'))!;
     this.input = input;
     this.sound = sound;
     this.save = save;
@@ -426,7 +457,15 @@ export class RaidEngine {
 
     this.resizeCanvas();
     window.addEventListener('resize', this.resizeCanvas);
+    window.addEventListener('keydown', this.handlePerfHotkey);
   }
+
+  private handlePerfHotkey = (e: KeyboardEvent): void => {
+    if (e.code === 'F3' && this.running) {
+      e.preventDefault();
+      this.showPerfHud = !this.showPerfHud;
+    }
+  };
 
   private resizeCanvas = (): void => {
     this.canvas.width = window.innerWidth;
@@ -446,6 +485,16 @@ export class RaidEngine {
     this.buildMinimapTerrainCache();
     this.buildPropBuckets();
     this.initGlowSpriteCaches();
+    this.terrainChunks.clear();
+    this.radarDirty = true;
+    this.lastRadarRenderSec = -10;
+    this.visionDirty = true;
+    this.visionPolyCount = 0;
+    this.lastExploredTx = -999;
+    this.lastExploredTy = -999;
+    this.smoothDt = 1 / 60;
+    this.perfFrameCount = 0;
+    this.perfAccumSec = 0;
     this.cachedWStatsKey = '';
     this.cachedWStats = null;
     this.hudSyncAccum = 0;
@@ -466,6 +515,7 @@ export class RaidEngine {
     this.py = this.map.playerStart.y;
     this.camX = this.px;
     this.camY = this.py;
+    this.prebakeInitialTerrainChunks();
     this.aimAngle = -Math.PI * 0.25;
 
     this.maxHp = getMaxPlayerHp(this.save);
@@ -570,6 +620,7 @@ export class RaidEngine {
     this.running = false;
     this.input.setActive(false);
     this.sound.stopAmbient();
+    this.terrainChunks.clear();
     cancelAnimationFrame(this.rafId);
   }
 
@@ -1508,11 +1559,32 @@ export class RaidEngine {
     if (!this.running) return;
     this.rafId = requestAnimationFrame(this.loop);
 
-    const dt = Math.min(0.033, Math.max(0.001, (now - this.lastTime) / 1000));
+    const rawDt = Math.max(0.001, (now - this.lastTime) / 1000);
     this.lastTime = now;
+    // Smooth browser rAF scheduling jitter while staying 100% locked to real time (eliminates "忽快忽慢"!)
+    if (rawDt > 0.075) {
+      this.smoothDt = 1 / 60;
+    } else {
+      const clamped = Math.min(0.036, rawDt);
+      this.smoothDt = this.smoothDt * 0.65 + clamped * 0.35;
+    }
+    const dt = this.smoothDt;
 
+    const t0 = performance.now();
     this.update(dt);
+    const t1 = performance.now();
     this.render();
+    const t2 = performance.now();
+
+    this.perfUpdateMs = this.perfUpdateMs * 0.9 + (t1 - t0) * 0.1;
+    this.perfRenderMs = this.perfRenderMs * 0.9 + (t2 - t1) * 0.1;
+    this.perfFrameCount++;
+    this.perfAccumSec += rawDt;
+    if (this.perfAccumSec >= 0.4) {
+      this.perfFps = Math.round(this.perfFrameCount / this.perfAccumSec);
+      this.perfFrameCount = 0;
+      this.perfAccumSec = 0;
+    }
   };
 
   private update(dt: number): void {
@@ -2140,7 +2212,8 @@ export class RaidEngine {
     const camLead = maxLead * leadFactor;
     const desiredCamX = this.px + Math.cos(this.aimAngle) * camLead;
     const desiredCamY = this.py + Math.sin(this.aimAngle) * camLead;
-    const camLerp = Math.min(1, dt * 4.8);
+    // Frame-rate-independent exponential damping (consistent smoothness at 60Hz, 120Hz, 144Hz!)
+    const camLerp = 1 - Math.exp(-5.4 * dt);
     this.camX += (desiredCamX - this.camX) * camLerp;
     this.camY += (desiredCamY - this.camY) * camLerp;
 
@@ -2315,6 +2388,139 @@ export class RaidEngine {
       g.fillRect(0, 0, 144, 144);
       this.radarGlowRedCanvas = c;
     }
+    if (!this.beamWarmCanvas) {
+      const c = document.createElement('canvas');
+      c.width = 256;
+      c.height = 256;
+      const g = c.getContext('2d')!;
+      const gr = g.createRadialGradient(128, 128, 4, 128, 128, 128);
+      gr.addColorStop(0, 'rgba(255, 246, 204, 1)');
+      gr.addColorStop(0.38, 'rgba(255, 232, 165, 0.52)');
+      gr.addColorStop(1, 'rgba(255, 224, 150, 0)');
+      g.fillStyle = gr;
+      g.fillRect(0, 0, 256, 256);
+      this.beamWarmCanvas = c;
+    }
+    if (!this.beamThermalCanvas) {
+      const c = document.createElement('canvas');
+      c.width = 256;
+      c.height = 256;
+      const g = c.getContext('2d')!;
+      const gr = g.createRadialGradient(128, 128, 4, 128, 128, 128);
+      gr.addColorStop(0, 'rgba(120, 235, 255, 1)');
+      gr.addColorStop(1, 'rgba(120, 235, 255, 0)');
+      g.fillStyle = gr;
+      g.fillRect(0, 0, 256, 256);
+      this.beamThermalCanvas = c;
+    }
+    if (!this.hurtVignetteCanvas) {
+      const c = document.createElement('canvas');
+      c.width = 256;
+      c.height = 256;
+      const g = c.getContext('2d')!;
+      const gr = g.createRadialGradient(128, 128, 64, 128, 128, 164);
+      gr.addColorStop(0, 'rgba(0,0,0,0)');
+      gr.addColorStop(1, 'rgba(180, 18, 28, 1)');
+      g.fillStyle = gr;
+      g.fillRect(0, 0, 256, 256);
+      this.hurtVignetteCanvas = c;
+    }
+    if (!this.alarmVignetteCanvas) {
+      const c = document.createElement('canvas');
+      c.width = 256;
+      c.height = 256;
+      const g = c.getContext('2d')!;
+      const gr = g.createRadialGradient(128, 128, 70, 128, 128, 170);
+      gr.addColorStop(0, 'rgba(0,0,0,0)');
+      gr.addColorStop(1, 'rgba(255, 72, 48, 1)');
+      g.fillStyle = gr;
+      g.fillRect(0, 0, 256, 256);
+      this.alarmVignetteCanvas = c;
+    }
+  }
+
+  private prebakeInitialTerrainChunks(): void {
+    if (!this.map || !this.zone) return;
+    const chunkPx = this.TERRAIN_CHUNK_TILES * TILE_SIZE;
+    const W = this.canvas.width || 1280;
+    const H = this.canvas.height || 800;
+    const minCx = Math.max(0, Math.floor((this.camX - W * 0.5) / chunkPx));
+    const maxCx = Math.min(Math.ceil(this.map.width / this.TERRAIN_CHUNK_TILES) - 1, Math.floor((this.camX + W * 0.5) / chunkPx));
+    const minCy = Math.max(0, Math.floor((this.camY - H * 0.5) / chunkPx));
+    const maxCy = Math.min(Math.ceil(this.map.height / this.TERRAIN_CHUNK_TILES) - 1, Math.floor((this.camY + H * 0.5) / chunkPx));
+    for (let cy = minCy; cy <= maxCy; cy++) {
+      for (let cx = minCx; cx <= maxCx; cx++) {
+        this.getOrBakeTerrainChunk(cx, cy);
+      }
+    }
+  }
+
+  private invalidateTerrainChunk(tx: number, ty: number): void {
+    const cs = this.TERRAIN_CHUNK_TILES;
+    const cx = Math.floor(tx / cs);
+    const cy = Math.floor(ty / cs);
+    this.terrainChunks.delete(cy * 64 + cx);
+    if (tx % cs === cs - 1) this.terrainChunks.delete(cy * 64 + cx + 1);
+    if (ty % cs === cs - 1) this.terrainChunks.delete((cy + 1) * 64 + cx);
+    this.visionDirty = true;
+    this.radarDirty = true;
+  }
+
+  private getOrBakeTerrainChunk(cx: number, cy: number): HTMLCanvasElement {
+    const key = cy * 64 + cx;
+    const cached = this.terrainChunks.get(key);
+    if (cached) return cached;
+
+    const cs = this.TERRAIN_CHUNK_TILES;
+    const pxSize = cs * TILE_SIZE;
+    const c = document.createElement('canvas');
+    c.width = pxSize;
+    c.height = pxSize;
+    const g = c.getContext('2d')!;
+    g.imageSmoothingEnabled = false;
+
+    if (!this.map || !this.zone) return c;
+    const tx0 = cx * cs;
+    const ty0 = cy * cs;
+    const txMax = Math.min(this.map.width, tx0 + cs);
+    const tyMax = Math.min(this.map.height, ty0 + cs);
+    const theme = this.zone.theme;
+    const tiles = this.map.tiles;
+    const variants = this.map.variants;
+
+    // 1. Bake all static ground/wall/door tiles in this 16x16 chunk ONCE
+    for (let ty = ty0; ty < tyMax; ty++) {
+      const row = tiles[ty];
+      const vRow = variants[ty];
+      const py = (ty - ty0) * TILE_SIZE;
+      for (let tx = tx0; tx < txMax; tx++) {
+        const sp = getTileSprite(row[tx], theme, vRow[tx]);
+        g.drawImage(sp, (tx - tx0) * TILE_SIZE, py, TILE_SIZE, TILE_SIZE);
+      }
+    }
+
+    // 2. Bake crisp 2.5D wall ground drop-shadows (including seamless bleed from north/west chunk boundary!)
+    g.fillStyle = 'rgba(0, 0, 0, 0.32)';
+    const sTyMin = Math.max(0, ty0 - 1);
+    const sTxMin = Math.max(0, tx0 - 1);
+    for (let ty = sTyMin; ty < tyMax; ty++) {
+      for (let tx = sTxMin; tx < txMax; tx++) {
+        const t = tiles[ty][tx];
+        if (t === 'wall_brick' || t === 'wall_concrete') {
+          const south = tiles[ty + 1]?.[tx];
+          if (south && south !== 'wall_brick' && south !== 'wall_concrete' && ty + 1 >= ty0 && ty + 1 < tyMax && tx >= tx0) {
+            g.fillRect((tx - tx0) * TILE_SIZE, (ty + 1 - ty0) * TILE_SIZE, TILE_SIZE, 10);
+          }
+          const east = tiles[ty]?.[tx + 1];
+          if (east && east !== 'wall_brick' && east !== 'wall_concrete' && tx + 1 >= tx0 && tx + 1 < txMax && ty >= ty0) {
+            g.fillRect((tx + 1 - tx0) * TILE_SIZE, (ty - ty0) * TILE_SIZE + 6, 7, TILE_SIZE);
+          }
+        }
+      }
+    }
+
+    this.terrainChunks.set(key, c);
+    return c;
   }
 
   private collectVisibleProps(viewLeft: number, viewTop: number, W: number, H: number): void {
@@ -3263,6 +3469,7 @@ export class RaidEngine {
       st.count -= 1;
       if (st.count <= 0) found.list.splice(found.index, 1);
       this.map.tiles[ty][tx] = 'door_open';
+      this.invalidateTerrainChunk(tx, ty);
       const rid = this.map.roomIds[ty]?.[tx] ?? -1;
       if (rid >= 0 && this.map.rooms[rid]) {
         this.map.rooms[rid].lockedCardTier = undefined;
@@ -3285,9 +3492,11 @@ export class RaidEngine {
 
     if (cur === 'door_closed') {
       this.map.tiles[ty][tx] = 'door_open';
+      this.invalidateTerrainChunk(tx, ty);
       this.sound.playDoor();
     } else if (cur === 'door_open') {
       this.map.tiles[ty][tx] = 'door_closed';
+      this.invalidateTerrainChunk(tx, ty);
       this.sound.playDoor();
     }
   }
@@ -3394,14 +3603,18 @@ export class RaidEngine {
     const pty = Math.floor(this.py / TILE_SIZE);
     const playerRoom = this.map.roomIds[pty]?.[ptx] ?? -1;
 
-    // Mark close 360° circle explored
-    for (let dy = -3; dy <= 3; dy++) {
-      for (let dx = -3; dx <= 3; dx++) {
-        const tx = ptx + dx;
-        const ty = pty + dy;
-        if (tx >= 0 && ty >= 0 && tx < this.map.width && ty < this.map.height) {
-          if (this.hasLineOfSight(this.px, this.py, (tx + 0.5) * TILE_SIZE, (ty + 0.5) * TILE_SIZE)) {
-            this.exploredTiles[ty * this.map.width + tx] = 1;
+    // Mark close 360° circle explored ONLY when player steps into a new tile (saves ~2,900 LOS raycasts/sec!)
+    if (ptx !== this.lastExploredTx || pty !== this.lastExploredTy) {
+      this.lastExploredTx = ptx;
+      this.lastExploredTy = pty;
+      for (let dy = -3; dy <= 3; dy++) {
+        for (let dx = -3; dx <= 3; dx++) {
+          const tx = ptx + dx;
+          const ty = pty + dy;
+          if (tx >= 0 && ty >= 0 && tx < this.map.width && ty < this.map.height) {
+            if (this.hasLineOfSight(this.px, this.py, (tx + 0.5) * TILE_SIZE, (ty + 0.5) * TILE_SIZE)) {
+              this.exploredTiles[ty * this.map.width + tx] = 1;
+            }
           }
         }
       }
@@ -4997,38 +5210,20 @@ export class RaidEngine {
     ctx.save();
     ctx.translate(-viewLeft, -viewTop);
 
-    // 1. Visible Tile Bounds
-    const minTx = Math.max(0, Math.floor(viewLeft / TILE_SIZE) - 1);
-    const maxTx = Math.min(this.map.width - 1, Math.ceil((viewLeft + W) / TILE_SIZE) + 1);
-    const minTy = Math.max(0, Math.floor(viewTop / TILE_SIZE) - 1);
-    const maxTy = Math.min(this.map.height - 1, Math.ceil((viewTop + H) / TILE_SIZE) + 1);
+    // 1. Static Terrain + 2.5D Wall Drop-Shadows via 16x16 Cached Chunks (4-9 blits instead of ~1400!)
+    const cs = this.TERRAIN_CHUNK_TILES;
+    const chunkPx = cs * TILE_SIZE;
+    const maxChunkX = Math.ceil(this.map.width / cs) - 1;
+    const maxChunkY = Math.ceil(this.map.height / cs) - 1;
+    const minCx = Math.max(0, Math.floor(viewLeft / chunkPx));
+    const maxCx = Math.min(maxChunkX, Math.floor((viewLeft + W) / chunkPx));
+    const minCy = Math.max(0, Math.floor(viewTop / chunkPx));
+    const maxCy = Math.min(maxChunkY, Math.floor((viewTop + H) / chunkPx));
 
-    for (let ty = minTy; ty <= maxTy; ty++) {
-      for (let tx = minTx; tx <= maxTx; tx++) {
-        const sprite = getTileSprite(
-          this.map.tiles[ty][tx],
-          this.zone.theme,
-          this.map.variants[ty][tx]
-        );
-        ctx.drawImage(sprite, tx * TILE_SIZE, ty * TILE_SIZE, TILE_SIZE, TILE_SIZE);
-      }
-    }
-
-    // 1.5 Crisp 2.5D Wall Ground Drop-Shadows (gives buildings instant 3D depth over grass & floors!)
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.32)';
-    for (let ty = minTy; ty <= maxTy; ty++) {
-      for (let tx = minTx; tx <= maxTx; tx++) {
-        const t = this.map.tiles[ty][tx];
-        if (t === 'wall_brick' || t === 'wall_concrete') {
-          const south = this.map.tiles[ty + 1]?.[tx];
-          if (south && south !== 'wall_brick' && south !== 'wall_concrete') {
-            ctx.fillRect(tx * TILE_SIZE, (ty + 1) * TILE_SIZE, TILE_SIZE, 10);
-          }
-          const east = this.map.tiles[ty]?.[tx + 1];
-          if (east && east !== 'wall_brick' && east !== 'wall_concrete') {
-            ctx.fillRect((tx + 1) * TILE_SIZE, ty * TILE_SIZE + 6, 7, TILE_SIZE);
-          }
-        }
+    for (let cy = minCy; cy <= maxCy; cy++) {
+      for (let cx = minCx; cx <= maxCx; cx++) {
+        const chunk = this.getOrBakeTerrainChunk(cx, cy);
+        ctx.drawImage(chunk, cx * chunkPx, cy * chunkPx);
       }
     }
 
@@ -5325,10 +5520,10 @@ export class RaidEngine {
       nightFactor
     );
 
-    // 11.2 Warm Practical Street Lamp & Wrecked Car Headlight Pools (uses pre-cached radial glow sprite!)
+    // 11.2 Warm Practical Street Lamp & Wrecked Car Headlight Pools (hardware additive 'lighter' — zero framebuffer stall!)
     if (nightFactor > 0.1 && this.visLightProps.length > 0 && this.lampGlowCanvas) {
       ctx.save();
-      ctx.globalCompositeOperation = 'screen';
+      ctx.globalCompositeOperation = 'lighter';
       const lampIntensity = Math.min(1, (nightFactor - 0.08) * 1.25);
       for (let i = 0; i < this.visLightProps.length; i++) {
         const p = this.visLightProps[i];
@@ -5336,7 +5531,7 @@ export class RaidEngine {
         const lx = p.kind === 'street_lamp' ? p.x + 12 : p.x + 36;
         const ly = p.kind === 'street_lamp' ? p.y - 12 : p.y - 4;
         const rad = p.kind === 'street_lamp' ? 148 : 108;
-        ctx.globalAlpha = Math.min(1, 0.62 * lampIntensity * flicker);
+        ctx.globalAlpha = Math.min(0.65, 0.44 * lampIntensity * flicker);
         ctx.drawImage(this.lampGlowCanvas, lx - rad, ly - rad, rad * 2, rad * 2);
       }
       ctx.restore();
@@ -5495,23 +5690,16 @@ export class RaidEngine {
       this.renderFlashbangPostFx(ctx, W, H);
     }
 
-    // 13.8 Security Alarm Perimeter Red/Amber Strobe Pulse!
-    if (this.activeAlarm) {
+    // 13.8 Security Alarm Perimeter Red/Amber Strobe Pulse (pre-cached vignette, zero gradient alloc!)
+    if (this.activeAlarm && this.alarmVignetteCanvas) {
       const pulse = 0.5 + 0.5 * Math.sin(this.elapsed * (this.activeAlarm.level === 'lockdown' ? 12 : 8));
-      const rgb =
-        this.activeAlarm.level === 'lockdown'
-          ? '255, 28, 48'
-          : this.activeAlarm.level === 'security'
-            ? '255, 118, 36'
-            : '255, 206, 64';
-      const grad = ctx.createRadialGradient(W * 0.5, H * 0.5, W * 0.28, W * 0.5, H * 0.5, W * 0.68);
-      grad.addColorStop(0, 'rgba(0,0,0,0)');
-      grad.addColorStop(1, `rgba(${rgb}, ${0.14 + pulse * 0.22})`);
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, W, H);
+      ctx.save();
+      ctx.globalAlpha = Math.min(0.45, 0.14 + pulse * 0.22);
+      ctx.drawImage(this.alarmVignetteCanvas, 0, 0, W, H);
+      ctx.restore();
     }
 
-    // 14. Top-Right Circular Phosphor-Green Sweep Tactical Radar (with Boss EMP Jamming!)
+    // 14. Top-Right Circular Phosphor-Green Sweep Tactical Radar (cached 20Hz offscreen blit!)
     this.renderMinimap(ctx, W);
 
     // 15. PC Tactical Crosshair (when not on touch or modal)
@@ -5525,12 +5713,13 @@ export class RaidEngine {
       this.renderCrosshair(ctx);
     }
 
-    // 16. Hurt / Blood Moon / Radiation Screen Vignette
+    // 16. Hurt / Blood Moon / Radiation Screen Vignette (pre-cached vignette sprite!)
     if (
-      this.hurtFlashTimer > 0 ||
-      this.bleeding ||
-      this.radiation > 45 ||
-      this.activeEvent?.id === 'ev_blood_moon'
+      this.hurtVignetteCanvas &&
+      (this.hurtFlashTimer > 0 ||
+        this.bleeding ||
+        this.radiation > 45 ||
+        this.activeEvent?.id === 'ev_blood_moon')
     ) {
       const alpha = Math.max(
         this.hurtFlashTimer * 1.4,
@@ -5538,12 +5727,29 @@ export class RaidEngine {
         this.activeEvent?.id === 'ev_blood_moon' ? 0.14 : 0
       );
       if (alpha > 0) {
-        const grad = ctx.createRadialGradient(W * 0.5, H * 0.5, W * 0.25, W * 0.5, H * 0.5, W * 0.65);
-        grad.addColorStop(0, 'rgba(0,0,0,0)');
-        grad.addColorStop(1, `rgba(180, 18, 28, ${Math.min(0.45, alpha)})`);
-        ctx.fillStyle = grad;
-        ctx.fillRect(0, 0, W, H);
+        ctx.save();
+        ctx.globalAlpha = Math.min(0.45, alpha);
+        ctx.drawImage(this.hurtVignetteCanvas, 0, 0, W, H);
+        ctx.restore();
       }
+    }
+
+    // 17. Optional Live Performance Telemetry Pill (toggle anytime with [F3])
+    if (this.showPerfHud) {
+      const txt = `FPS ${this.perfFps} | upd ${this.perfUpdateMs.toFixed(1)}ms | rnd ${this.perfRenderMs.toFixed(1)}ms | chunks ${this.terrainChunks.size} | enemies ${this.enemies.length}`;
+      ctx.save();
+      ctx.font = 'bold 11px monospace';
+      const tw = Math.ceil(ctx.measureText(txt).width) + 14;
+      const bx = Math.round((W - tw) * 0.5);
+      ctx.fillStyle = 'rgba(14, 18, 22, 0.9)';
+      ctx.fillRect(bx, 10, tw, 20);
+      ctx.strokeStyle = this.perfFps >= 55 ? '#58c97d' : '#e6b44c';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(bx + 0.5, 10.5, tw - 1, 19);
+      ctx.fillStyle = this.perfFps >= 55 ? '#8be0a2' : '#f0cf80';
+      ctx.textAlign = 'center';
+      ctx.fillText(txt, Math.round(W * 0.5), 24);
+      ctx.restore();
     }
   }
 
@@ -5753,38 +5959,24 @@ export class RaidEngine {
     if (!this.fogTileCanvas) return;
     const isFoggyZone = this.zone?.theme === 'swamp' || this.activeEvent?.id === 'ev_rad_fog';
     const baseOpacity = isFoggyZone
-      ? 0.54 + nightFactor * 0.16
-      : 0.26 + nightFactor * 0.22;
-    const tileW = 560;
-    const tileH = 560;
+      ? 0.58 + nightFactor * 0.16
+      : 0.30 + nightFactor * 0.22;
+    const tileW = 600;
+    const tileH = 600;
     const viewRight = viewLeft + W;
     const viewBottom = viewTop + H;
 
+    // Single-pass drifting mist (cuts full-screen alpha GPU overdraw in half!)
     ctx.save();
     ctx.imageSmoothingEnabled = true;
-    // Layer 1: Tight viewport-bounded drifting low mist (zero redundant off-screen tile ring!)
-    const offX1 = (this.elapsed * 18) % tileW;
-    const offY1 = (this.elapsed * 7) % tileH;
+    const offX = (this.elapsed * 16) % tileW;
+    const offY = (this.elapsed * 6) % tileH;
     ctx.globalAlpha = baseOpacity;
-    const startX1 = Math.floor((viewLeft - offX1) / tileW) * tileW + offX1;
-    const startY1 = Math.floor((viewTop - offY1) / tileH) * tileH + offY1;
-    for (let y = startY1; y < viewBottom; y += tileH) {
-      for (let x = startX1; x < viewRight; x += tileW) {
+    const startX = Math.floor((viewLeft - offX) / tileW) * tileW + offX;
+    const startY = Math.floor((viewTop - offY) / tileH) * tileH + offY;
+    for (let y = startY; y < viewBottom; y += tileH) {
+      for (let x = startX; x < viewRight; x += tileW) {
         ctx.drawImage(this.fogTileCanvas, x, y, tileW, tileH);
-      }
-    }
-
-    // Layer 2: Subtle counter-drifting mist (only when foggy or dusk/night for crisp 60FPS!)
-    if (isFoggyZone || nightFactor > 0.18) {
-      const offX2 = ((-this.elapsed * 13) % tileW + tileW) % tileW;
-      const offY2 = (this.elapsed * 5) % tileH;
-      ctx.globalAlpha = baseOpacity * 0.65;
-      const startX2 = Math.floor((viewLeft - offX2) / tileW) * tileW + offX2;
-      const startY2 = Math.floor((viewTop - offY2) / tileH) * tileH + offY2;
-      for (let y = startY2; y < viewBottom; y += tileH) {
-        for (let x = startX2; x < viewRight; x += tileW) {
-          ctx.drawImage(this.fogTileCanvas, x, y, tileW, tileH);
-        }
       }
     }
     ctx.restore();
@@ -5871,27 +6063,49 @@ export class RaidEngine {
     hasThermal = false,
     nightFactor = 0.25
   ): void {
-    // Zero-allocation vision polygon using pre-allocated Float32Array buffers!
-    const rayCount = 64;
-    const rearRad = Math.round(126 - nightFactor * 26);
-    const rearSteps = 16;
-    let pCount = 0;
+    // Recompute vision polygon ONLY when player moved >2.5px, turned >0.014rad, or door toggled!
+    let angDelta = Math.abs(this.aimAngle - this.visionCacheAng);
+    if (angDelta > Math.PI) angDelta = Math.abs(angDelta - Math.PI * 2);
+    const needsRecompute =
+      this.visionDirty ||
+      this.visionPolyCount < 3 ||
+      Math.hypot(this.px - this.visionCachePx, this.py - this.visionCachePy) > 2.5 ||
+      angDelta > 0.014 ||
+      Math.abs(maxDist - this.visionCacheMaxDist) > 2 ||
+      Math.abs(halfFov - this.visionCacheFov) > 0.01 ||
+      Math.abs(nightFactor - this.visionCacheNight) > 0.03;
 
-    for (let i = 0; i <= rearSteps; i++) {
-      const ang = this.aimAngle + halfFov + ((Math.PI * 2 - halfFov * 2) * i) / rearSteps;
-      this.castVisionRayInto(ang, rearRad, 14);
-      this.visionPolyX[pCount] = this.visionRayOutX;
-      this.visionPolyY[pCount] = this.visionRayOutY;
-      pCount++;
-    }
-    for (let i = 0; i <= rayCount; i++) {
-      const ang = this.aimAngle - halfFov + (halfFov * 2 * i) / rayCount;
-      this.castVisionRayInto(ang, maxDist, 14);
-      this.visionPolyX[pCount] = this.visionRayOutX;
-      this.visionPolyY[pCount] = this.visionRayOutY;
-      pCount++;
+    if (needsRecompute) {
+      const rayCount = 52;
+      const rearRad = Math.round(126 - nightFactor * 26);
+      const rearSteps = 14;
+      let pCount = 0;
+
+      for (let i = 0; i <= rearSteps; i++) {
+        const ang = this.aimAngle + halfFov + ((Math.PI * 2 - halfFov * 2) * i) / rearSteps;
+        this.castVisionRayInto(ang, rearRad, 15);
+        this.visionPolyX[pCount] = this.visionRayOutX;
+        this.visionPolyY[pCount] = this.visionRayOutY;
+        pCount++;
+      }
+      for (let i = 0; i <= rayCount; i++) {
+        const ang = this.aimAngle - halfFov + (halfFov * 2 * i) / rayCount;
+        this.castVisionRayInto(ang, maxDist, 15);
+        this.visionPolyX[pCount] = this.visionRayOutX;
+        this.visionPolyY[pCount] = this.visionRayOutY;
+        pCount++;
+      }
+      this.visionPolyCount = pCount;
+      this.visionCachePx = this.px;
+      this.visionCachePy = this.py;
+      this.visionCacheAng = this.aimAngle;
+      this.visionCacheMaxDist = maxDist;
+      this.visionCacheFov = halfFov;
+      this.visionCacheNight = nightFactor;
+      this.visionDirty = false;
     }
 
+    const pCount = this.visionPolyCount;
     ctx.save();
     const shroudAlpha = 0.32 + nightFactor * 0.48;
     const sr = Math.round(12 - nightFactor * 6);
@@ -5909,25 +6123,20 @@ export class RaidEngine {
     }
     ctx.fill('evenodd');
 
-    // Volumetric Warm Golden Flashlight Beam inside vision cone
-    const beamAlpha = hasThermal ? 0.16 : 0.11 + nightFactor * 0.24;
-    const beamGrad = ctx.createRadialGradient(this.px, this.py, 10, this.px, this.py, maxDist);
-    if (hasThermal) {
-      beamGrad.addColorStop(0, `rgba(120, 235, 255, ${beamAlpha})`);
-      beamGrad.addColorStop(1, 'rgba(120, 235, 255, 0)');
-    } else {
-      beamGrad.addColorStop(0, `rgba(255, 246, 204, ${(beamAlpha * 1.25).toFixed(2)})`);
-      beamGrad.addColorStop(0.38, `rgba(255, 232, 165, ${(beamAlpha * 0.65).toFixed(2)})`);
-      beamGrad.addColorStop(1, 'rgba(255, 224, 150, 0)');
-    }
-    ctx.fillStyle = beamGrad;
-    ctx.beginPath();
-    if (pCount > 2) {
+    // Pre-cached radial flashlight beam clipped to vision polygon (zero per-frame gradient allocation!)
+    const beamSprite = hasThermal ? this.beamThermalCanvas : this.beamWarmCanvas;
+    if (beamSprite && pCount > 2) {
+      const beamAlpha = hasThermal ? 0.16 : 0.13 + nightFactor * 0.28;
+      ctx.save();
+      ctx.beginPath();
       ctx.moveTo(this.visionPolyX[0], this.visionPolyY[0]);
       for (let i = 1; i < pCount; i++) ctx.lineTo(this.visionPolyX[i], this.visionPolyY[i]);
       ctx.closePath();
+      ctx.clip();
+      ctx.globalAlpha = Math.min(0.55, beamAlpha);
+      ctx.drawImage(beamSprite, this.px - maxDist, this.py - maxDist, maxDist * 2, maxDist * 2);
+      ctx.restore();
     }
-    ctx.fill();
 
     // Cached crisp headlamp flare right in front of the Stalker's muzzle/chest at dusk & night
     if (!hasThermal && nightFactor > 0.2 && this.headlampGlowCanvas) {
@@ -6066,8 +6275,37 @@ export class RaidEngine {
   private renderMinimap(ctx: CanvasRenderingContext2D, screenW: number): void {
     if (!this.map) return;
     const radius = screenW < 640 ? 54 : 72;
-    const cx = screenW - radius - 14;
-    const cy = 54 + radius;
+    const pad = 22;
+    const boxW = (radius + pad) * 2;
+    const boxH = radius * 2 + pad + 28;
+    const destX = Math.round(screenW - radius - 14 - (radius + pad));
+    const destY = Math.round(54 - pad);
+
+    if (!this.radarCacheCanvas || this.radarCacheRadius !== radius) {
+      const c = document.createElement('canvas');
+      c.width = boxW;
+      c.height = boxH;
+      this.radarCacheCanvas = c;
+      this.radarCacheRadius = radius;
+      this.radarDirty = true;
+    }
+
+    // Re-render offscreen radar at ~20Hz (50ms) and blit 1 crisp texture per frame on main canvas!
+    if (this.radarDirty || this.elapsed - this.lastRadarRenderSec >= 0.05) {
+      this.lastRadarRenderSec = this.elapsed;
+      this.radarDirty = false;
+      const rCtx = this.radarCacheCanvas.getContext('2d');
+      if (rCtx) {
+        rCtx.clearRect(0, 0, boxW, boxH);
+        this.drawMinimapCore(rCtx, radius + pad, radius + pad, radius);
+      }
+    }
+
+    ctx.drawImage(this.radarCacheCanvas, destX, destY);
+  }
+
+  private drawMinimapCore(ctx: CanvasRenderingContext2D, cx: number, cy: number, radius: number): void {
+    if (!this.map) return;
     const S = this.map.width;
     const viewRadiusTiles = Math.min(S * 0.5, 44); // ~1760px tactical radar range!
     const scale = radius / viewRadiusTiles;

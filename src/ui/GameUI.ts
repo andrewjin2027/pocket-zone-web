@@ -3315,7 +3315,7 @@ export class GameUI {
           const trait = h.weaponBurstTag
             ? `<span class="wc-trait-pill">${h.weaponBurstTag}</span>`
             : '';
-          d.weaponBtn.innerHTML = `${pxIcon(clsMeta?.icon ?? 'gun', 14)} ${badge} <span>${h.weaponName}${condTag}</span> ${trait}`;
+          d.weaponBtn.innerHTML = `${pxIcon(clsMeta?.icon ?? 'gun', 14)} ${badge} <span>${h.weaponName}${condTag}</span> ${trait}<span class="px-keycap">Q</span>`;
         }
       }
       d.weaponBtn.classList.toggle('med-urgent-bleed', h.weaponJammed);
