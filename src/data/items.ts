@@ -1780,7 +1780,7 @@ export const ITEMS: Record<string, ItemDef> = {
     description: '【高阶穿甲】适用于同口径全部手枪/冲锋枪。伤害 +22%，穿甲 +2 级，局内按 [T] 键切换弹种！',
     shopUnlockedLevel: 3,
     caliber: '9x18',
-    ammoTier: { tierLabel: 'PBM穿甲', tierColor: '#69c8ff', tierRank: 2, dmgMult: 1.22, penBonus: 2, tracerColor: '#69c8ff' }
+    ammoTier: { tierLabel: 'PBM穿甲', tierColor: '#69c8ff', tierRank: 2, dmgMult: 1.22, penBonus: 2, speedMult: 1.16, tracerColor: '#69c8ff' }
   },
   ammo_12g: {
     id: 'ammo_12g',
@@ -1814,7 +1814,7 @@ export const ITEMS: Record<string, ItemDef> = {
     description: '【高阶穿甲】重型钢芯独头弹！伤害 +28%，穿甲 +2 级，散布 -35%，近中距离专碎重甲怪！按 [T] 键切换。',
     shopUnlockedLevel: 3,
     caliber: '12g',
-    ammoTier: { tierLabel: 'AP-20', tierColor: '#ff7e66', tierRank: 2, dmgMult: 1.28, penBonus: 2, spreadMult: 0.65, tracerColor: '#ff9052' }
+    ammoTier: { tierLabel: 'AP-20', tierColor: '#ff7e66', tierRank: 2, dmgMult: 1.28, penBonus: 2, speedMult: 1.24, spreadMult: 0.65, tracerColor: '#ff9052' }
   },
   ammo_545: {
     id: 'ammo_545',
@@ -1848,7 +1848,7 @@ export const ITEMS: Record<string, ItemDef> = {
     description: '【高阶穿甲】硬质碳化钨弹芯！伤害 +20%，穿甲 +2 级，击穿武装强盗与重甲丧尸护甲！按 [T] 键切换。',
     shopUnlockedLevel: 4,
     caliber: '545',
-    ammoTier: { tierLabel: 'BS钨芯', tierColor: '#c994ff', tierRank: 2, dmgMult: 1.2, penBonus: 2, tracerColor: '#d69eff' }
+    ammoTier: { tierLabel: 'BS钨芯', tierColor: '#c994ff', tierRank: 2, dmgMult: 1.2, penBonus: 2, speedMult: 1.14, tracerColor: '#d69eff' }
   },
   ammo_762x39: {
     id: 'ammo_762x39',
@@ -1882,7 +1882,7 @@ export const ITEMS: Record<string, ItemDef> = {
     description: '【高阶穿甲】高硬度淬火钢芯重弹！伤害 +22%，穿甲 +2 级，SKS/AKM 终极杀器！按 [T] 键切换。',
     shopUnlockedLevel: 4,
     caliber: '762x39',
-    ammoTier: { tierLabel: 'BP穿甲', tierColor: '#ffaa55', tierRank: 2, dmgMult: 1.22, penBonus: 2, tracerColor: '#ffaa55' }
+    ammoTier: { tierLabel: 'BP穿甲', tierColor: '#ffaa55', tierRank: 2, dmgMult: 1.22, penBonus: 2, speedMult: 1.12, tracerColor: '#ffaa55' }
   },
   ammo_762x54: {
     id: 'ammo_762x54',
@@ -1916,7 +1916,7 @@ export const ITEMS: Record<string, ItemDef> = {
     description: '【顶级穿甲】禁区绝密钨芯狙击弹！伤害 +24%，穿甲 +2 级，SVD 一枪洞穿重装精英与首领！按 [T] 键切换。',
     shopUnlockedLevel: 6,
     caliber: '762x54',
-    ammoTier: { tierLabel: '7N37钨芯', tierColor: '#ffd95e', tierRank: 2, dmgMult: 1.24, penBonus: 2, tracerColor: '#ffe066' }
+    ammoTier: { tierLabel: '7N37钨芯', tierColor: '#ffd95e', tierRank: 2, dmgMult: 1.24, penBonus: 2, speedMult: 1.18, tracerColor: '#ffe066' }
   },
   ammo_9x39: {
     id: 'ammo_9x39',
@@ -1950,7 +1950,7 @@ export const ITEMS: Record<string, ItemDef> = {
     description: '【顶级穿甲】特种碳化钨亚音速破甲弹！伤害 +22%，穿甲 +2 级，微声近战撕碎 6 级重甲！按 [T] 键切换。',
     shopUnlockedLevel: 6,
     caliber: '9x39',
-    ammoTier: { tierLabel: 'BP穿甲', tierColor: '#5cf2ff', tierRank: 2, dmgMult: 1.22, penBonus: 2, tracerColor: '#6bf7ff' }
+    ammoTier: { tierLabel: 'BP穿甲', tierColor: '#5cf2ff', tierRank: 2, dmgMult: 1.22, penBonus: 2, speedMult: 1.05, tracerColor: '#6bf7ff' }
   },
 
   // ================= MEDICAL & CONSUMABLES (医疗与生存品) =================

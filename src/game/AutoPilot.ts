@@ -55,6 +55,7 @@ export interface BotContext {
   raidTimeLeft: number;
   activeMag: number;
   activeEff: EffectiveWeaponStats | null;
+  loadedAmmoId?: string;
   hasBackupWeaponWithAmmo: boolean;
   hasBagWeaponWithAmmo: boolean;
   medTotalCount: number;
@@ -432,7 +433,10 @@ export class RaidAutoPilot {
       const rawDy = immediateThreat.y - ctx.py;
       const dist = Math.hypot(rawDx, rawDy) || 1;
       const wClass = ctx.activeEff?.weaponClass;
-      const projSpeed = Math.max(220, ctx.activeEff?.projectileSpeed ?? 780);
+      const ammoTier = ctx.loadedAmmoId ? ITEMS[ctx.loadedAmmoId]?.ammoTier : undefined;
+      const ammoSpeedMult = ammoTier?.speedMult ?? 1.0;
+      const projSpeed = Math.max(220, (ctx.activeEff?.projectileSpeed ?? 780) * ammoSpeedMult);
+      const isSlug = ctx.loadedAmmoId === 'ammo_12g_ap20';
       const evx = immediateThreat.vx ?? 0;
       const evy = immediateThreat.vy ?? 0;
 
@@ -467,14 +471,19 @@ export class RaidAutoPilot {
       const targetAng = Math.atan2(dy, dx);
       aimAngle = targetAng;
 
-      // Effective-range ammo discipline: hold fire if target is far past optimal damage range!
+      // Class-aware effective-range ammo discipline:
+      // Shotguns push close (~145px, or ~225px with AP-20 slugs); Snipers fire comfortably from afar!
       const baseRange = ctx.activeEff?.rangePx ?? 360;
       const maxFireRange =
         wClass === 'shotgun'
-          ? baseRange * 1.12
+          ? isSlug
+            ? Math.max(225, baseRange * 1.15)
+            : Math.min(165, Math.max(125, baseRange * 0.92))
           : wClass === 'pistol' || wClass === 'smg'
-            ? baseRange * 1.22
-            : baseRange * 1.32;
+            ? baseRange * 1.18
+            : wClass === 'sniper'
+              ? baseRange * 1.38
+              : baseRange * 1.28;
       const inEffectiveRange = dist <= maxFireRange;
 
       const isRanged =
@@ -563,13 +572,25 @@ export class RaidAutoPilot {
       const perpY = nx * this.strafeDir;
       const acrossWater = threatAcrossWater(immediateThreat);
       const isSwarmed = visibleEnemies.length >= 3 || (closeDanger !== null && visibleEnemies.length >= 2);
-      const closePressure = dist < (isRanged ? 145 : 175);
+      // Class-aware preferred kiting distance: Shotguns fight close & aggressive; Snipers stay far back!
+      const closePressure =
+        wClass === 'shotgun'
+          ? dist < (isSlug ? 105 : 78)
+          : wClass === 'sniper'
+            ? dist < 215
+            : dist < (isRanged ? 145 : 175);
+      const wantsCloser =
+        wClass === 'shotgun'
+          ? dist > (isSlug ? 195 : 125)
+          : wClass === 'sniper'
+            ? false
+            : dist > (wClass === 'pistol' || wClass === 'smg' ? 205 : 265);
 
-      if (isSwarmed || (closePressure && this.combatStuckTimer > 0.25) || (dist < 125 && !isRanged)) {
+      if (isSwarmed || (closePressure && this.combatStuckTimer > 0.25) || (dist < (wClass === 'shotgun' ? 68 : 125) && !isRanged)) {
         const esc = this.pickBestOpenEscapeVector(ctx, Math.atan2(-ny, -nx));
         out.moveX = esc.x;
         out.moveY = esc.y;
-        out.sprint = (isSwarmed || dist < 130) && ctx.stamina > 18;
+        out.sprint = (isSwarmed || dist < (wClass === 'shotgun' ? 75 : 130)) && ctx.stamina > 18;
         if (isSwarmed) {
           this.statusText = '🏃 遭尸群围攻，向开阔处拉开距离!';
         }
@@ -578,8 +599,9 @@ export class RaidAutoPilot {
         out.moveX = perpX * 0.92 + nx * 0.18;
         out.moveY = perpY * 0.92 + ny * 0.18;
       } else if (!inEffectiveRange && !acrossWater) {
-        out.moveX = nx * 0.85 + perpX * 0.25;
-        out.moveY = ny * 0.85 + perpY * 0.25;
+        out.moveX = nx * 0.88 + perpX * 0.22;
+        out.moveY = ny * 0.88 + perpY * 0.22;
+        if (wClass === 'shotgun' && !isRanged && ctx.stamina > 30) out.sprint = true;
       } else if (acrossWater && dist > (ctx.activeEff?.rangePx ?? 320) * 0.85) {
         // Don't stand on a riverbank staring at an enemy out of range: move sideways along bank toward bridge!
         out.moveX = perpX;
@@ -588,13 +610,16 @@ export class RaidAutoPilot {
         const esc = this.pickBestOpenEscapeVector(ctx, Math.atan2(-ny * 0.85 + perpX * 0.55, -nx * 0.85 + perpX * 0.55));
         out.moveX = esc.x;
         out.moveY = esc.y;
-        out.sprint = dist < 115 && ctx.stamina > 22;
+        out.sprint = dist < (wClass === 'sniper' ? 165 : 115) && ctx.stamina > 22;
+        if (wClass === 'sniper') {
+          this.statusText = '🎯 狙击拉开安全距离!';
+        }
       } else if (isRanged) {
         out.moveX = perpX;
         out.moveY = perpY;
-      } else if (dist > 265 && !acrossWater) {
-        out.moveX = nx * 0.65 + perpX * 0.45;
-        out.moveY = ny * 0.65 + perpY * 0.45;
+      } else if (wantsCloser && !acrossWater) {
+        out.moveX = nx * 0.7 + perpX * 0.4;
+        out.moveY = ny * 0.7 + perpY * 0.4;
       }
 
       // Avoid walking into nearby active anomalies while kiting

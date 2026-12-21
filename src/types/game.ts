@@ -132,6 +132,7 @@ export interface AmmoTierStats {
   tierRank: number; // 1 = standard, 2 = high-tier AP
   dmgMult: number;
   penBonus: number;
+  speedMult?: number; // Projectile flight velocity multiplier!
   spreadMult?: number;
   tracerColor?: string;
 }

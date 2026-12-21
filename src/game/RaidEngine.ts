@@ -2133,6 +2133,7 @@ export class RaidEngine {
           raidTimeLeft: this.raidTimeLeft,
           activeMag: botGun?.mag ?? 0,
           activeEff: botEff,
+          loadedAmmoId: botGun?.loadedAmmoId,
           hasBackupWeaponWithAmmo,
           hasBagWeaponWithAmmo,
           medTotalCount,
@@ -3295,7 +3296,9 @@ export class RaidEngine {
     const ammoTier = ITEMS[loadedAmmoId]?.ammoTier;
     const ammoDmgMult = ammoTier?.dmgMult ?? 1.0;
     const ammoPenBonus = ammoTier?.penBonus ?? 0;
+    const ammoSpeedMult = ammoTier?.speedMult ?? 1.0;
     const ammoSpreadMult = ammoTier?.spreadMult ?? 1.0;
+    const finalBulletSpd = Math.round(eff.projectileSpeed * ammoSpeedMult);
     const effSpreadWithAmmo = effSpread * ammoSpreadMult;
 
     const frostActive = this.perkCount('perk_frost_ammo') > 0;
@@ -3340,13 +3343,13 @@ export class RaidEngine {
         y: muzzleY,
         startX: muzzleX,
         startY: muzzleY,
-        vx: Math.cos(ang) * eff.projectileSpeed,
-        vy: Math.sin(ang) * eff.projectileSpeed,
+        vx: Math.cos(ang) * finalBulletSpd,
+        vy: Math.sin(ang) * finalBulletSpd,
         damage: Math.round(eff.damage * dmgMult * ammoDmgMult),
         effectiveRangePx: effRange,
         falloffMinRatio: eff.falloffMinRatio,
         armorPen: Math.min(6, eff.armorPen + apStacks + ammoPenBonus + (isSteadyShot ? 1 : 0)),
-        life: (effRange * 1.35) / eff.projectileSpeed,
+        life: (effRange * 1.35) / finalBulletSpd,
         color: baseBulletColor,
         weaponClass: cls,
         pierceLeft: cls === 'sniper' ? 1 : 0,
