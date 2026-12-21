@@ -459,18 +459,18 @@ export function computeWeaponStats(stackOrId: ItemStack | string): EffectiveWeap
 
   // Weapon-class + Optic Vision Geometry (Snipers see far with tight FOV & camera lead; Pistols/SMGs/Shotguns see wide!)
   const classVisionBase: Record<WeaponClass, { range: number; fovDeg: number; lead: number }> = {
-    pistol: { range: 410, fovDeg: 144, lead: 14 },
-    shotgun: { range: 425, fovDeg: 138, lead: 20 },
-    smg: { range: 435, fovDeg: 134, lead: 26 },
-    ar: { range: 500, fovDeg: 112, lead: 54 },
-    lmg: { range: 520, fovDeg: 100, lead: 66 },
-    sniper: { range: 640, fovDeg: 72, lead: 115 }
+    pistol: { range: 410, fovDeg: 144, lead: 12 },
+    shotgun: { range: 425, fovDeg: 138, lead: 16 },
+    smg: { range: 435, fovDeg: 134, lead: 18 },
+    ar: { range: 500, fovDeg: 112, lead: 28 },
+    lmg: { range: 520, fovDeg: 100, lead: 32 },
+    sniper: { range: 640, fovDeg: 72, lead: 48 }
   };
   const cv = classVisionBase[w.weaponClass];
   const visionRangePx = Math.max(320, Math.min(820, Math.round(cv.range + visionBonusPx)));
   const visionFovDeg = Math.max(44, Math.min(160, Math.round(cv.fovDeg + visionFovDeltaDeg)));
   const visionHalfFovRad = (visionFovDeg * 0.5 * Math.PI) / 180;
-  const camLeadPx = Math.max(10, Math.min(175, Math.round(cv.lead + Math.max(0, visionBonusPx * 0.42))));
+  const camLeadPx = Math.max(8, Math.min(68, Math.round(cv.lead + Math.max(0, visionBonusPx * 0.14))));
 
   return {
     weaponClass: w.weaponClass,

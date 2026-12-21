@@ -2125,15 +2125,24 @@ export class RaidEngine {
       }
     }
 
-    // Smooth camera follow with weapon/optic forward look-ahead (snipers & 4x optics pan further downrange!)
+    // Smooth, subtle mouse-proportional camera look-ahead (48px deadzone prevents aim-fighting whip near player!)
     const modalBlockingCam = Boolean(
       this.openContainer || this.bagOpen || this.bigMapOpen || this.pendingPerkChoices.length > 0
     );
-    const camLead = modalBlockingCam ? 0 : activeEff ? activeEff.camLeadPx : 12;
+    const maxLead = modalBlockingCam ? 0 : activeEff ? activeEff.camLeadPx : 12;
+    let leadFactor = 0.65;
+    if (!modalBlockingCam && !botControlledAim && !inp.usingTouchAim) {
+      const mDx = inp.mouseScreenX - this.canvas.width * 0.5;
+      const mDy = inp.mouseScreenY - this.canvas.height * 0.5;
+      const mDist = Math.hypot(mDx, mDy);
+      leadFactor = Math.max(0, Math.min(1, (mDist - 48) / 280));
+    }
+    const camLead = maxLead * leadFactor;
     const desiredCamX = this.px + Math.cos(this.aimAngle) * camLead;
     const desiredCamY = this.py + Math.sin(this.aimAngle) * camLead;
-    this.camX += (desiredCamX - this.camX) * Math.min(1, dt * 7.5);
-    this.camY += (desiredCamY - this.camY) * Math.min(1, dt * 7.5);
+    const camLerp = Math.min(1, dt * 4.8);
+    this.camX += (desiredCamX - this.camX) * camLerp;
+    this.camY += (desiredCamY - this.camY) * camLerp;
 
     // Update Explored Fog-of-War & Building Roof Cutaway Alphas
     this.updateVisionAndRoofs(dt);

@@ -222,7 +222,10 @@ export class RaidInput {
     const snap: RaidInputSnapshot = {
       moveX: mx,
       moveY: my,
-      sprint: this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || len > 0.92,
+      sprint:
+        this.keys.has('ShiftLeft') ||
+        this.keys.has('ShiftRight') ||
+        Math.hypot(this.touchMoveX, this.touchMoveY) > 0.92,
       mouseScreenX: this.mouseX,
       mouseScreenY: this.mouseY,
       usingTouchAim: this.touchAimActive,
