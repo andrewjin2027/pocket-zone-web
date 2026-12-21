@@ -193,6 +193,8 @@ interface BulletWake {
 export interface RaidHudState {
   hp: number;
   maxHp: number;
+  isDowned: boolean;
+  fakeHp: number;
   stamina: number;
   radiation: number;
   bleeding: boolean;
@@ -399,6 +401,9 @@ export class RaidEngine {
   private medLabel = '';
   private muzzleFlashTimer = 0;
   private hurtFlashTimer = 0;
+  private isDowned = false;
+  private fakeHp = 0;
+  private pendingDeathReason = '';
   private walkPhase = 0;
   private stepTimer = 0;
   private boltCooldown = 0;
@@ -588,6 +593,9 @@ export class RaidEngine {
     this.medTargetUid = null;
     this.muzzleFlashTimer = 0;
     this.hurtFlashTimer = 0;
+    this.isDowned = false;
+    this.fakeHp = 0;
+    this.pendingDeathReason = '';
     this.camShake = 0;
 
     this.elapsed = 0;
@@ -2167,6 +2175,15 @@ export class RaidEngine {
     if (this.fireCooldown > 0) this.fireCooldown -= dt;
     if (this.muzzleFlashTimer > 0) this.muzzleFlashTimer -= dt;
     if (this.hurtFlashTimer > 0) this.hurtFlashTimer -= dt;
+    // Last-Stand Downed Fake-HP Bleedout: drains 10% of maxHp per second until healed back or killed!
+    if (this.isDowned) {
+      this.fakeHp -= this.maxHp * 0.1 * dt;
+      if (this.fakeHp <= 0) {
+        this.fakeHp = 0;
+        this.handlePlayerDeath(this.pendingDeathReason || '濒死假血耗尽阵亡');
+        return;
+      }
+    }
     if (this.boltCooldown > 0) this.boltCooldown -= dt;
     if (this.hitmarkerTimer > 0) this.hitmarkerTimer = Math.max(0, this.hitmarkerTimer - dt);
     if (this.camShake > 0) this.camShake = Math.max(0, this.camShake - dt * 18);
@@ -2481,7 +2498,7 @@ export class RaidEngine {
       this.sprintExhausted = false;
     }
     const wantsSprint =
-      inp.sprint && isMoving && !this.sprintExhausted && this.stamina > 0.5 && this.medTimer <= 0;
+      !this.isDowned && inp.sprint && isMoving && !this.sprintExhausted && this.stamina > 0.5 && this.medTimer <= 0;
 
     // Terrain speed & sprint stamina modifiers
     const terrainSpeedMult =
@@ -2586,6 +2603,7 @@ export class RaidEngine {
       weaponMobility *
       terrainSpeedMult *
       (1 + artBonuses.speedBonus + ghostStacks * 0.06) *
+      (this.isDowned ? 0.65 : 1.0) *
       overWeightPenalty;
     const moveSpeed = (wantsSprint ? baseSpeed * 1.38 : this.medTimer > 0 ? baseSpeed * 0.65 : baseSpeed);
     this.playerIsMoving = isMoving;
@@ -3490,6 +3508,22 @@ export class RaidEngine {
       return ITEMS[st.itemId]?.cnName.slice(0, 4) ?? '药剂';
     };
 
+    // 0. Last-Stand Downed Emergency: IMMEDIATELY prioritize any HP-healing medkit to revive back to real HP!
+    if (this.isDowned) {
+      const healMed =
+        allCarry.find((i) => i.itemId === 'army_medkit') ??
+        allCarry.find((i) => i.itemId === 'ai2_medkit') ??
+        allCarry.find((i) => (ITEMS[i.itemId]?.med?.healHp ?? 0) > 0);
+      if (healMed) {
+        return {
+          stack: healMed,
+          intent: 'heal',
+          shortLabel: `💚 抢救·${shortName(healMed)}`,
+          touchLabel: `抢救(${shortName(healMed)})`
+        };
+      }
+    }
+
     // 1. Bleeding (if also low HP <55%, prefer Army Medkit combo; else fast Bandage)
     if (this.bleeding) {
       const b = this.pickBestBandageItem(allCarry, hpRatio < 0.55);
@@ -3662,13 +3696,21 @@ export class RaidEngine {
         const st = list[idx];
         const def = ITEMS[st.itemId];
         if (def?.med) {
-          this.hp = Math.min(this.maxHp, this.hp + def.med.healHp);
+          if (this.isDowned && def.med.healHp > 0) {
+            this.isDowned = false;
+            this.fakeHp = 0;
+            this.hp = Math.max(1, Math.min(this.maxHp, def.med.healHp));
+            this.spawnFloatingPopup(this.px, this.py - 30, '💚 抢救成功! 脱离濒死!', '#6bff95');
+            this.pushToast(`💚 抢救成功！使用【${def.cnName}】脱离濒死，恢复健康生命 ${this.hp}/${this.maxHp}！`);
+          } else {
+            this.hp = Math.min(this.maxHp, this.hp + def.med.healHp);
+            this.pushToast(`💊 已使用 ${def.cnName}`);
+          }
           if (def.med.curesBleed) this.bleeding = false;
           if (def.med.curesPoison) this.poisonTimer = 0;
           if (def.med.clearsRad > 0) this.radiation = Math.max(0, this.radiation - def.med.clearsRad);
           if (def.med.restoresEnergy > 0) this.stamina = Math.min(100, this.stamina + def.med.restoresEnergy);
           this.sound.playHeal();
-          this.pushToast(`💊 已使用 ${def.cnName}`);
         }
         st.count -= 1;
         if (st.count <= 0) list.splice(idx, 1);
@@ -5314,13 +5356,22 @@ export class RaidEngine {
       }
     }
 
-    this.hp -= hpDmg;
+    if (this.isDowned) {
+      this.fakeHp -= hpDmg;
+    } else {
+      this.hp -= hpDmg;
+    }
     this.hurtFlashTimer = 0.22;
     this.camShake = Math.max(this.camShake, 7);
     this.sound.playPlayerHurt();
 
     // Always show floating cause & damage number + directional threat indicator so no hit is ever mysterious!
-    this.spawnFloatingPopup(this.px, this.py - 22, `-${hpDmg} ${sourceLabel}`, '#ff5c66');
+    this.spawnFloatingPopup(
+      this.px,
+      this.py - 22,
+      this.isDowned ? `-${hpDmg} 假血 ${sourceLabel}` : `-${hpDmg} ${sourceLabel}`,
+      this.isDowned ? '#ff9838' : '#ff5c66'
+    );
     if (sourceX !== undefined && sourceY !== undefined) {
       this.addSoundBlip(sourceX, sourceY, '#ff2e3d');
     }
@@ -5335,9 +5386,142 @@ export class RaidEngine {
       }
     }
 
-    if (this.hp <= 0) {
+    if (this.isDowned) {
+      if (this.fakeHp <= 0) {
+        this.fakeHp = 0;
+        this.handlePlayerDeath(this.pendingDeathReason || deathReason);
+      }
+    } else if (this.hp <= 0) {
+      // Trigger Last-Stand Downed Fake-HP window (100% maxHp fake bar draining 10%/s)!
       this.hp = 0;
-      this.handlePlayerDeath(deathReason);
+      this.isDowned = true;
+      this.fakeHp = this.maxHp;
+      this.pendingDeathReason = deathReason;
+      this.spawnFloatingPopup(this.px, this.py - 36, '💔 濒死假血! 速按[3/5]急救!', '#ffaa38');
+      this.pushToast('🚨 进入濒死状态！假血每秒流失 10%（10秒内归零即死亡），立刻使用医疗包恢复正常生命！');
+      if (this.autopilotActive) {
+        this.emergencyStashValuablesToSafeBox();
+      }
+    }
+  }
+
+  /**
+   * AutoPilot Last-Second Safe Box Rescue:
+   * Before bleedout finishes, moves the highest-value equipped gear & loot (keycards, mythic reds,
+   * artifacts, blueprints, active primary/secondary guns, armor, and even prized backpack!) into the Safe Box!
+   */
+  private emergencyStashValuablesToSafeBox(): void {
+    const safeD = getSafeBoxGridDims(this.save);
+    autoPackSpatialGrid(this.save.safeBoxItems, safeD.cols, safeD.rows);
+
+    const hasHealMed = this.getAllCarryMeds().some((i) => (ITEMS[i.itemId]?.med?.healHp ?? 0) > 0);
+    const salvageScore = (st: ItemStack): number => {
+      const def = ITEMS[st.itemId];
+      if (!def) return -1;
+      const sz = getItemGridSize(st.itemId, false);
+      const cells = Math.max(1, sz.w * sz.h);
+      const unitVal = getStackValueRubles(st) / cells;
+      let bonus = 0;
+      if (def.category === 'keycard') bonus = 1_500_000;
+      else if (def.rarity === 'mythic') bonus = 900_000;
+      else if (def.category === 'artifact') bonus = 650_000;
+      else if (def.rarity === 'legendary') bonus = 400_000;
+      else if (def.id === 'blueprint_frag') bonus = 300_000;
+      else if (def.category === 'weapon') bonus = 220_000;
+      else if (def.category === 'armor') bonus = 180_000;
+      else if (def.category === 'backpack') bonus = 120_000;
+      else if (def.rarity === 'epic') bonus = 90_000;
+      return bonus + unitVal;
+    };
+
+    const candidates: Array<{ st: ItemStack; take: () => void }> = [];
+    // Always protect high-value backpack/pocket contents & equipped artifacts first
+    for (const key of ['artifact1', 'artifact2'] as const) {
+      const eq = this.save.loadout[key];
+      if (eq) {
+        candidates.push({
+          st: eq,
+          take: () => {
+            this.save.loadout[key] = null;
+          }
+        });
+      }
+    }
+    for (const st of [...this.save.backpackItems]) {
+      const uid = st.uid;
+      candidates.push({
+        st,
+        take: () => {
+          const idx = this.save.backpackItems.findIndex((x) => x.uid === uid);
+          if (idx !== -1) this.save.backpackItems.splice(idx, 1);
+        }
+      });
+    }
+    // If no healing medkit remains (imminent death!), also rescue equipped guns, armor, and high-tier backpack itself!
+    if (!hasHealMed) {
+      for (const key of ['primary', 'secondary', 'armor', 'backpack'] as const) {
+        const eq = this.save.loadout[key];
+        if (eq) {
+          candidates.push({
+            st: eq,
+            take: () => {
+              this.save.loadout[key] = null;
+            }
+          });
+        }
+      }
+    }
+
+    candidates.sort((a, b) => salvageScore(b.st) - salvageScore(a.st));
+    const savedNames: string[] = [];
+
+    for (const c of candidates) {
+      if (ITEMS[c.st.itemId]?.category === 'ammo' || ITEMS[c.st.itemId]?.category === 'med') continue;
+      const clone: ItemStack = { ...c.st, gridX: undefined, gridY: undefined, rotated: false };
+      if (tryStoreInSpatialGrid(this.save.safeBoxItems, safeD.cols, safeD.rows, clone)) {
+        c.take();
+        savedNames.push(ITEMS[c.st.itemId]?.cnName ?? c.st.itemId);
+        continue;
+      }
+
+      // Safe Box full: evict strictly lower-priority safe box items back to backpack to make room!
+      const cScore = salvageScore(c.st);
+      const victims = [...this.save.safeBoxItems]
+        .filter((s) => salvageScore(s) * 1.15 < cScore)
+        .sort((a, b) => salvageScore(a) - salvageScore(b));
+      if (victims.length === 0) continue;
+
+      const dropUids = new Set<string>();
+      let canFit = false;
+      for (const v of victims) {
+        dropUids.add(v.uid);
+        const simSafe = this.save.safeBoxItems.filter((x) => !dropUids.has(x.uid)).map((x) => ({ ...x }));
+        autoPackSpatialGrid(simSafe, safeD.cols, safeD.rows);
+        if (tryStoreInSpatialGrid(simSafe, safeD.cols, safeD.rows, { ...clone })) {
+          canFit = true;
+          break;
+        }
+        if (dropUids.size >= 4) break;
+      }
+      if (!canFit) continue;
+
+      for (let i = this.save.safeBoxItems.length - 1; i >= 0; i--) {
+        if (dropUids.has(this.save.safeBoxItems[i].uid)) {
+          const [evicted] = this.save.safeBoxItems.splice(i, 1);
+          this.save.backpackItems.push(evicted);
+        }
+      }
+      autoPackSpatialGrid(this.save.safeBoxItems, safeD.cols, safeD.rows);
+      if (tryStoreInSpatialGrid(this.save.safeBoxItems, safeD.cols, safeD.rows, clone)) {
+        c.take();
+        savedNames.push(ITEMS[c.st.itemId]?.cnName ?? c.st.itemId);
+      }
+    }
+
+    if (savedNames.length > 0) {
+      this.pushToast(
+        `🔒 AI临终抢救！已紧急存入安全箱：${savedNames.slice(0, 4).join('、')}${savedNames.length > 4 ? `等${savedNames.length}件` : ''}！`
+      );
     }
   }
 
@@ -5783,6 +5967,8 @@ export class RaidEngine {
     this.onHudSync({
       hp: Math.ceil(this.hp),
       maxHp: this.maxHp,
+      isDowned: this.isDowned,
+      fakeHp: Math.max(0, Math.ceil(this.fakeHp)),
       stamina: Math.round(this.stamina),
       radiation: Math.round(this.radiation),
       bleeding: this.bleeding,
@@ -6597,12 +6783,14 @@ export class RaidEngine {
     if (
       this.hurtVignetteCanvas &&
       (this.hurtFlashTimer > 0 ||
+        this.isDowned ||
         this.bleeding ||
         this.radiation > 45 ||
         this.activeEvent?.id === 'ev_blood_moon')
     ) {
       const alpha = Math.max(
         this.hurtFlashTimer * 1.4,
+        this.isDowned ? 0.34 + Math.sin(this.elapsed * 11) * 0.14 : 0,
         this.bleeding ? 0.14 + Math.sin(this.elapsed * 6) * 0.06 : 0,
         this.activeEvent?.id === 'ev_blood_moon' ? 0.14 : 0
       );

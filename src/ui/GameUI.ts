@@ -3974,10 +3974,18 @@ export class GameUI {
     this.canvas.classList.toggle('cursor-normal', modalOpen || this.isTouchControlsEnabled());
 
     if (d.hpFill && d.hpText) {
-      const r = Math.max(0, Math.min(1, h.hp / h.maxHp));
-      d.hpFill.style.width = `${r * 100}%`;
-      d.hpFill.style.background = r > 0.5 ? '#5cb875' : r > 0.25 ? '#e6b44c' : '#d95a63';
-      d.hpText.textContent = `${h.hp}/${h.maxHp}`;
+      if (h.isDowned) {
+        const fr = Math.max(0, Math.min(1, h.fakeHp / Math.max(1, h.maxHp)));
+        d.hpFill.style.width = `${fr * 100}%`;
+        d.hpFill.style.background =
+          'repeating-linear-gradient(45deg, #d94e4e 0px, #d94e4e 6px, #e69d35 6px, #e69d35 12px)';
+        d.hpText.textContent = `💔 假血 ${h.fakeHp}/${h.maxHp} (-10%/s · [3/5]急救)`;
+      } else {
+        const r = Math.max(0, Math.min(1, h.hp / h.maxHp));
+        d.hpFill.style.width = `${r * 100}%`;
+        d.hpFill.style.background = r > 0.5 ? '#5cb875' : r > 0.25 ? '#e6b44c' : '#d95a63';
+        d.hpText.textContent = `${h.hp}/${h.maxHp}`;
+      }
     }
     if (d.armorFill && d.armorText) {
       const ar = h.armorMax > 0 ? Math.max(0, Math.min(1, h.armorDurability / h.armorMax)) : 0;
