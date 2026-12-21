@@ -4,6 +4,7 @@ import { SoundManager } from '../audio/SoundManager';
 import { RaidInput } from '../core/RaidInput';
 import {
   CLASS_CN_MAP,
+  TROPHY_ITEM_IDS,
   addPlayerXp,
   autoPackSpatialGrid,
   canAttachMod,
@@ -34,6 +35,7 @@ import {
   persistSave,
   resetPlayerSave,
   rotateItemInSpatialGrid,
+  syncDiscoveredTrophies,
   tryStoreInList,
   tryStoreInSpatialGrid
 } from '../core/SaveManager';
@@ -280,6 +282,7 @@ export class GameUI {
     this.mode = 'bunker';
     this.canvas.classList.add('cursor-normal');
     if (notice) this.bunkerNotice = notice;
+    if (syncDiscoveredTrophies(this.save) > 0) persistSave(this.save);
     this.renderBunker();
   }
 
@@ -1181,27 +1184,28 @@ export class GameUI {
           ${
             def && st
               ? `
-              <div style="font-size:13px; font-weight:800; color:${rm!.color}; margin:4px 0; display:flex; align-items:center; gap:5px;">
-                ${pxItemIcon(def, 16)} <span>${def.cnName}</span>
-                ${eff && eff.installedMods.length > 0 ? `<span style="color:var(--pz-cyan); font-size:11px;">(${eff.installedMods.length}改)</span>` : ''}
+              <div style="font-size:12px; font-weight:800; color:${rm!.color}; margin:3px 0; display:flex; align-items:center; gap:5px; min-width:0;">
+                ${pxItemIcon(def, 15)}
+                <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; flex:1;" title="${def.cnName}">${def.cnName}</span>
+                ${eff && eff.installedMods.length > 0 ? `<span style="color:var(--pz-cyan); font-size:10px; white-space:nowrap;">(${eff.installedMods.length}改)</span>` : ''}
               </div>
               ${
                 eff
-                  ? `<div style="font-size:10px; color:#b8c7ce; margin-bottom:4px; font-family:var(--pz-mono);">
+                  ? `<div style="font-size:10px; color:#b8c7ce; margin-bottom:3px; font-family:var(--pz-mono); line-height:1.3;">
                       伤${eff.pellets > 1 ? `${eff.damage}×${eff.pellets}` : eff.damage} · ${eff.rpm}RPM · ${eff.rangeMeters}m · ${eff.silenced ? `消${eff.noiseMeters}m` : `噪${eff.noiseMeters}m`} · 穿Lv.${eff.armorPen}
                     </div>`
                   : ''
               }
               ${
                 eff && eff.affixes.length > 0
-                  ? `<div class="affix-strip" style="margin-bottom:4px;">${this.renderAffixBadgesHtml(eff.affixes)}</div>`
+                  ? `<div class="affix-strip" style="margin-bottom:3px;">${this.renderAffixBadgesHtml(eff.affixes)}</div>`
                   : ''
               }
-              <div style="display:flex; justify-content:space-between; align-items:center; font-size:11px; gap:4px;">
-                <span>${def.armor && st.durability !== undefined ? `耐久 ${st.durability}/${def.armor.maxDurability}` : eff ? `弹匣 ${st.mag ?? eff.magSize}/${eff.magSize}` : def.shortTag}</span>
+              <div style="display:flex; justify-content:space-between; align-items:center; font-size:10px; gap:4px; flex-wrap:wrap; margin-top:auto;">
+                <span style="white-space:nowrap;">${def.armor && st.durability !== undefined ? `耐久 ${st.durability}/${def.armor.maxDurability}` : eff ? `弹匣 ${st.mag ?? eff.magSize}/${eff.magSize}` : def.shortTag}</span>
                 <div style="display:flex; gap:4px;">
-                  ${eff ? `<button class="pz-btn pz-btn-amber" data-open-gunsmith="${st.uid}" style="padding:2px 7px; font-size:10px; display:inline-flex; align-items:center; gap:3px;">${pxIcon('wrench', 10)} 改装</button>` : ''}
-                  <button class="pz-btn" data-unequip="${slotKey}" style="padding:2px 7px; font-size:10px;">卸下</button>
+                  ${eff ? `<button class="pz-btn pz-btn-amber" data-open-gunsmith="${st.uid}" style="padding:2px 6px; font-size:10px; display:inline-flex; align-items:center; gap:3px;">${pxIcon('wrench', 10)} 改装</button>` : ''}
+                  <button class="pz-btn" data-unequip="${slotKey}" style="padding:2px 6px; font-size:10px;">卸下</button>
                 </div>
               </div>
             `
@@ -2530,9 +2534,9 @@ export class GameUI {
         icon: '🔒',
         name: '钛合金保险安全箱扩容',
         lv: h.safeBoxLv,
-        maxLv: 5,
-        cost: costTable(h.safeBoxLv, [35000, 90000, 200000, 420000]),
-        benefit: '2D网格扩容：2×2 (4格) → 3×2 (6格) → 3×3 (9格) → 4×3 (12格) → 4×4 (16格)，自由旋转拼图装下大红与黑匣子，阵亡 100% 带回！'
+        maxLv: 6,
+        cost: costTable(h.safeBoxLv, [35000, 90000, 200000, 420000, 780000]),
+        benefit: '2D网格扩容：2×2(4格) → 3×2(6格) → 3×3(9格) → 4×3(12格) → 4×4(16格) → 5×4(20格终极！)，阵亡 100% 带回！'
       },
       {
         key: 'scannerLv',
@@ -2563,7 +2567,43 @@ export class GameUI {
       }
     ];
 
+    const trophySet = new Set(this.save.discoveredTrophies ?? []);
+    const totalTrophyVal = TROPHY_ITEM_IDS.reduce((sum, id) => {
+      if (!trophySet.has(id)) return sum;
+      return sum + (ITEMS[id]?.price ?? 0);
+    }, 0);
+    const trophyCardsHtml = TROPHY_ITEM_IDS.map((id) => {
+      const def = ITEMS[id];
+      if (!def) return '';
+      const rm = RARITY_META[def.rarity];
+      const unlocked = trophySet.has(id);
+      const ownedNow = this.countOwnedItemEverywhere(id);
+      return `
+        <div class="trophy-slot ${unlocked ? 'unlocked' : 'locked'}" style="${unlocked ? `border-color:${rm.border}; background:${rm.bg};` : ''}">
+          <div class="trophy-pedestal-icon">${pxItemIcon(def, 28)}</div>
+          <div class="trophy-name" style="color:${unlocked ? rm.color : '#687680'};">${unlocked ? def.cnName : '??? 未解锁'}</div>
+          <div class="trophy-meta">
+            ${unlocked ? `估值 ₽${def.price.toLocaleString()}` : '高阶禁区搜刮解锁'}
+            ${ownedNow > 0 ? `<span class="trophy-owned">库存×${ownedNow}</span>` : unlocked ? `<span class="trophy-ghost">已收录</span>` : ''}
+          </div>
+        </div>
+      `;
+    }).join('');
+
     return `
+      <div class="panel-card trophy-cabinet-card" style="margin-bottom:12px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+          <div>
+            <strong style="font-size:15px; color:#ff7b82;">🏆 绝密大红收藏展示柜 (МУЗЕЙ ТРОФЕЕВ) · ${trophySet.size}/${TROPHY_ITEM_IDS.length}</strong>
+            <div style="font-size:11px; color:var(--pz-muted); margin-top:2px;">
+              曾经带回或持有过的大红/顶级藏品将永久点亮展柜（卖掉也不熄灭！）· 每解锁 1 件永久 <strong style="color:#69e38a;">+1kg 负重上限</strong>（当前加成 +${trophySet.size}kg）
+            </div>
+          </div>
+          <span class="stat-chip" style="color:var(--pz-amber); font-size:12px;">展柜总藏品估值 ₽${totalTrophyVal.toLocaleString()}</span>
+        </div>
+        <div class="trophy-grid">${trophyCardsHtml}</div>
+      </div>
+
       <div class="inv-two-col">
         <div class="panel-card">
           <strong style="font-size:15px; color:var(--pz-amber); display:block; margin-bottom:10px;">🛠️ 地堡藏身处设施升级 (УБЕЖИЩЕ)</strong>

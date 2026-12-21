@@ -194,6 +194,7 @@ export function loadPlayerSave(): PlayerSave {
     const bpD = getBackpackGridDims(loaded);
     ensureGridLayout(loaded.safeBoxItems, safeD.cols, safeD.rows);
     ensureGridLayout(loaded.backpackItems, bpD.cols, bpD.rows);
+    syncDiscoveredTrophies(loaded);
 
     // Ensure backward-compatible weapon durability (100%) on legacy saves
     const initWeaponDur = (s: ItemStack | null) => {
@@ -290,6 +291,35 @@ export function getCombinedArtifactBonuses(save: PlayerSave): ArtifactStats {
   return acc;
 }
 
+export const TROPHY_ITEM_IDS: string[] = [
+  'gold_watch',
+  'gpu_card',
+  'ledx_scanner',
+  'nuclear_blackbox',
+  'military_radio',
+  'keycard_red',
+  'art_compass',
+  'art_nightstar',
+  'mod_optic_thermal'
+];
+
+export function syncDiscoveredTrophies(save: PlayerSave): number {
+  const set = new Set(save.discoveredTrophies ?? []);
+  const before = set.size;
+  const check = (st: ItemStack | null | undefined) => {
+    if (st && TROPHY_ITEM_IDS.includes(st.itemId)) set.add(st.itemId);
+  };
+  check(save.loadout.primary);
+  check(save.loadout.secondary);
+  check(save.loadout.artifact1);
+  check(save.loadout.artifact2);
+  for (const list of [save.stashItems, save.safeBoxItems, save.backpackItems, save.pocketSlots]) {
+    for (const s of list) check(s);
+  }
+  save.discoveredTrophies = Array.from(set);
+  return save.discoveredTrophies.length - before;
+}
+
 export function getMaxCarryWeightKg(save: PlayerSave): number {
   const bpId = save.loadout.backpack?.itemId;
   const baseW = bpId && ITEMS[bpId]?.backpack ? ITEMS[bpId].backpack!.maxWeightKg : 16;
@@ -298,7 +328,8 @@ export function getMaxCarryWeightKg(save: PlayerSave): number {
       ? ITEMS[save.loadout.armor.itemId].armor!.bonusWeightKg
       : 0;
   const artBonus = getCombinedArtifactBonuses(save).bonusWeightKg;
-  return baseW + armorBonus + artBonus;
+  const trophyBonus = save.discoveredTrophies?.length ?? 0; // +1kg max carry weight per unlocked Mythic Trophy!
+  return baseW + armorBonus + artBonus + trophyBonus;
 }
 
 export function getStackWeightKg(st: ItemStack | null): number {

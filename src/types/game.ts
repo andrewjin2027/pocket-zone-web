@@ -219,6 +219,7 @@ export interface PlayerSave {
   questProgress: Record<string, number>;
   completedQuests: string[];
   unlockedBlueprints?: string[];
+  discoveredTrophies?: string[];
   touchMode: 'auto' | 'on' | 'off';
 }
 

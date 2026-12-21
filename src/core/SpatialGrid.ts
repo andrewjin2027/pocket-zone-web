@@ -98,8 +98,8 @@ export function getItemGridSize(itemId: string, rotated?: boolean): { w: number;
 }
 
 /**
- * Titanium Safe Box 2D Grid Dimensions by Hideout Upgrade Level (Lv.1..5):
- * Lv.1 = 2×2 (4格), Lv.2 = 3×2 (6格), Lv.3 = 3×3 (9格), Lv.4 = 4×3 (12格), Lv.5 = 4×4 (16格)
+ * Titanium Safe Box 2D Grid Dimensions by Hideout Upgrade Level (Lv.1..6):
+ * Lv.1 = 2×2 (4格), Lv.2 = 3×2 (6格), Lv.3 = 3×3 (9格), Lv.4 = 4×3 (12格), Lv.5 = 4×4 (16格), Lv.6 = 5×4 (20格)
  */
 export function getSafeBoxGridDims(save: PlayerSave): GridDims {
   const table: GridDims[] = [
@@ -107,7 +107,8 @@ export function getSafeBoxGridDims(save: PlayerSave): GridDims {
     { cols: 3, rows: 2 },
     { cols: 3, rows: 3 },
     { cols: 4, rows: 3 },
-    { cols: 4, rows: 4 }
+    { cols: 4, rows: 4 },
+    { cols: 5, rows: 4 }
   ];
   const idx = Math.max(0, Math.min(table.length - 1, save.hideout.safeBoxLv - 1));
   return table[idx];
@@ -118,7 +119,7 @@ export function getSafeBoxGridDims(save: PlayerSave): GridDims {
  */
 export function getBackpackGridDims(save: PlayerSave): GridDims {
   const bpId = save.loadout.backpack?.itemId;
-  if (bpId === 'raid_6sh118') return { cols: 7, rows: 5 }; // 35 cells
+  if (bpId === 'raid_6sh118') return { cols: 5, rows: 7 }; // 35 cells — portrait 5×7 fits cleanly with zero horizontal scroll!
   if (bpId === 'berkut_pack') return { cols: 6, rows: 4 }; // 24 cells
   if (bpId === 'hunter_pack') return { cols: 5, rows: 4 }; // 20 cells
   if (bpId === 'sling_bag') return { cols: 5, rows: 3 }; // 15 cells

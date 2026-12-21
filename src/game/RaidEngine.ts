@@ -37,6 +37,7 @@ import {
   persistSave,
   refundAmmoToInventory,
   rotateItemInSpatialGrid,
+  syncDiscoveredTrophies,
   tryStoreInList,
   tryStoreInSpatialGrid
 } from '../core/SaveManager';
@@ -5225,6 +5226,7 @@ export class RaidEngine {
     this.stop();
 
     this.save.raidsExtracted += 1;
+    syncDiscoveredTrophies(this.save);
     this.incrementQuestProgress('extract_zone', 1);
 
     const endValue = this.computeCarriedLootValue();

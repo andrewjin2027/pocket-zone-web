@@ -317,9 +317,9 @@ body {
 }
 
 .equip-grid .slot-box {
-  height: 98px;
+  min-height: 112px;
+  height: auto;
   min-width: 0;
-  overflow: hidden;
 }
 
 .slot-box {
@@ -2135,4 +2135,80 @@ body {
 .recipe-chip.miss {
   color: #ff9c9c;
   border-color: #9c4a4a;
+}
+
+/* Mythic Red Trophy Showcase Cabinet */
+.trophy-cabinet-card {
+  border-color: rgba(235, 95, 105, 0.45);
+  background: linear-gradient(180deg, rgba(36, 20, 24, 0.92) 0%, rgba(16, 20, 24, 0.95) 100%);
+}
+
+.trophy-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 8px;
+}
+
+.trophy-slot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 5px;
+  padding: 10px 8px;
+  border-radius: 5px;
+  border: 1px solid #303942;
+  background: rgba(14, 18, 22, 0.72);
+}
+
+.trophy-slot.locked .trophy-pedestal-icon {
+  filter: grayscale(1) brightness(0.28);
+  opacity: 0.6;
+}
+
+.trophy-slot.unlocked .trophy-pedestal-icon {
+  filter: drop-shadow(0 0 8px rgba(255, 120, 120, 0.45));
+}
+
+.trophy-pedestal-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.4);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.trophy-name {
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1.25;
+}
+
+.trophy-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  font-size: 10px;
+  color: #9bb0bc;
+  font-family: var(--pz-mono);
+}
+
+.trophy-owned {
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: rgba(80, 200, 120, 0.2);
+  border: 1px solid #48a368;
+  color: #9cf0b3;
+}
+
+.trophy-ghost {
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: rgba(180, 195, 210, 0.14);
+  border: 1px solid #4a5a66;
+  color: #b7c8d4;
 }
