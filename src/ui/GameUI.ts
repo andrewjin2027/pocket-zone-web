@@ -331,7 +331,7 @@ export class GameUI {
           </div>
 
           <div class="stats-strip">
-            <div class="stat-chip" style="color:var(--pz-amber);">${pxIcon('rubles', 13)} ₽ ${this.save.rubles.toLocaleString()}</div>
+            <div class="stat-chip" style="color:var(--pz-amber);">${pxIcon('rubles', 13)} ${this.save.rubles.toLocaleString()}</div>
             <div class="stat-chip" style="color:var(--pz-green);">${pxIcon('medal', 13)} Lv.${this.save.level} (${this.save.xp}/${nextXp})</div>
             <div class="stat-chip">${pxIcon('weight', 13)} ${weight}/${maxWeight} kg</div>
             <button class="pz-btn" id="btn-touch-mode">${touchLabel}</button>
