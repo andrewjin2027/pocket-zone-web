@@ -674,34 +674,121 @@ export function tryStoreInList(list: ItemStack[], maxSlots: number, incoming: It
 /**
  * Counts reserve ammo across pockets & backpack during a raid
  */
-export function countReserveAmmo(save: PlayerSave, caliber: AmmoCaliber): number {
+export function getDefaultAmmoIdForCaliber(caliber: AmmoCaliber): string {
+  const found = Object.values(ITEMS).find(
+    (it) => it.category === 'ammo' && it.caliber === caliber && (it.ammoTier?.tierRank ?? 1) === 1
+  );
+  return found?.id ?? `ammo_${caliber}`;
+}
+
+export function getAvailableAmmoIdsForCaliber(save: PlayerSave, caliber: AmmoCaliber): string[] {
+  const ids = new Set<string>();
+  for (const list of [save.pocketSlots, save.backpackItems]) {
+    for (const it of list) {
+      const def = ITEMS[it.itemId];
+      if (def?.category === 'ammo' && def.caliber === caliber && it.count > 0) {
+        ids.add(it.itemId);
+      }
+    }
+  }
+  return Array.from(ids).sort(
+    (a, b) => (ITEMS[a]?.ammoTier?.tierRank ?? 1) - (ITEMS[b]?.ammoTier?.tierRank ?? 1)
+  );
+}
+
+export function countReserveAmmo(save: PlayerSave, caliber: AmmoCaliber, ammoId?: string): number {
   let sum = 0;
   for (const list of [save.pocketSlots, save.backpackItems]) {
     for (const it of list) {
-      if (ITEMS[it.itemId]?.caliber === caliber) sum += it.count;
+      if (ammoId) {
+        if (it.itemId === ammoId) sum += it.count;
+      } else if (ITEMS[it.itemId]?.caliber === caliber) {
+        sum += it.count;
+      }
     }
   }
   return sum;
 }
 
 /**
- * Consumes reserve ammo from pockets/backpack when reloading
+ * Consumes reserve ammo from pockets/backpack when reloading (strictly matching preferred tier first,
+ * falling back to another owned tier of the same caliber if the preferred type is depleted!).
  */
-export function consumeReserveAmmo(save: PlayerSave, caliber: AmmoCaliber, needed: number): number {
-  let taken = 0;
+export function consumeReserveAmmoByPreference(
+  save: PlayerSave,
+  caliber: AmmoCaliber,
+  preferredAmmoId: string | undefined,
+  needed: number
+): { taken: number; usedAmmoId: string; switched: boolean } {
+  const targetId =
+    preferredAmmoId && ITEMS[preferredAmmoId]?.caliber === caliber
+      ? preferredAmmoId
+      : getDefaultAmmoIdForCaliber(caliber);
+
+  const takeFromId = (ammoId: string, maxTake: number): number => {
+    let taken = 0;
+    for (const list of [save.pocketSlots, save.backpackItems]) {
+      for (let i = list.length - 1; i >= 0; i--) {
+        if (taken >= maxTake) break;
+        const it = list[i];
+        if (it.itemId === ammoId) {
+          const use = Math.min(it.count, maxTake - taken);
+          it.count -= use;
+          taken += use;
+          if (it.count <= 0) list.splice(i, 1);
+        }
+      }
+    }
+    return taken;
+  };
+
+  const first = takeFromId(targetId, needed);
+  if (first > 0) {
+    return { taken: first, usedAmmoId: targetId, switched: false };
+  }
+
+  // Fallback to any other available tier of the same caliber
+  const avail = getAvailableAmmoIdsForCaliber(save, caliber).filter((id) => id !== targetId);
+  for (const altId of avail) {
+    const got = takeFromId(altId, needed);
+    if (got > 0) {
+      return { taken: got, usedAmmoId: altId, switched: true };
+    }
+  }
+
+  return { taken: 0, usedAmmoId: targetId, switched: false };
+}
+
+export function refundAmmoToInventory(save: PlayerSave, ammoId: string, count: number): boolean {
+  if (count <= 0 || !ITEMS[ammoId]) return true;
+  const maxStack = ITEMS[ammoId].maxStack || 60;
+  let rem = count;
   for (const list of [save.pocketSlots, save.backpackItems]) {
-    for (let i = list.length - 1; i >= 0; i--) {
-      if (taken >= needed) break;
-      const it = list[i];
-      if (ITEMS[it.itemId]?.caliber === caliber) {
-        const use = Math.min(it.count, needed - taken);
-        it.count -= use;
-        taken += use;
-        if (it.count <= 0) list.splice(i, 1);
+    for (const it of list) {
+      if (rem <= 0) break;
+      if (it.itemId === ammoId && it.count < maxStack) {
+        const add = Math.min(maxStack - it.count, rem);
+        it.count += add;
+        rem -= add;
       }
     }
   }
-  return taken;
+  if (rem > 0) {
+    const bpD = getBackpackGridDims(save);
+    if (tryStoreInSpatialGrid(save.backpackItems, bpD.cols, bpD.rows, createItemStack(ammoId, rem))) {
+      rem = 0;
+    } else if (tryStoreInList(save.pocketSlots, 4, createItemStack(ammoId, rem))) {
+      rem = 0;
+    }
+  }
+  return rem === 0;
+}
+
+/**
+ * Consumes reserve ammo from pockets/backpack when reloading
+ */
+export function consumeReserveAmmo(save: PlayerSave, caliber: AmmoCaliber, needed: number): number {
+  return consumeReserveAmmoByPreference(save, caliber, undefined, needed).taken;
 }
 
 /**

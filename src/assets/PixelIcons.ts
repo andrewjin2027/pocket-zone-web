@@ -668,19 +668,25 @@ function backpackSvgBody(id: string): string {
 
 function ammoSvgBody(def: ItemDef): string {
   const cal = def.caliber ?? '9x18';
+  const isAp = (def.ammoTier?.tierRank ?? 1) >= 2;
+  const apCol = def.ammoTier?.tierColor ?? '#ffd95e';
   if (cal === '12g') {
+    const hull = isAp ? '#313a45' : '#c93e46';
+    const hi = isAp ? apCol : '#f0868c';
     return `
-      <rect x="3" y="4" width="4" height="9" fill="#c93e46"/>
+      <rect x="3" y="4" width="4" height="9" fill="${hull}"/>
       <rect x="3" y="11" width="4" height="2" fill="#e6b44c"/>
-      <rect x="9" y="4" width="4" height="9" fill="#c93e46"/>
+      <rect x="9" y="4" width="4" height="9" fill="${hull}"/>
       <rect x="9" y="11" width="4" height="2" fill="#e6b44c"/>
-      <rect x="4" y="5" width="1" height="5" fill="#f0868c"/>
-      <rect x="10" y="5" width="1" height="5" fill="#f0868c"/>
+      <rect x="4" y="5" width="1" height="5" fill="${hi}"/>
+      <rect x="10" y="5" width="1" height="5" fill="${hi}"/>
+      ${isAp ? `<rect x="2" y="1" width="12" height="2" fill="${apCol}"/>` : ''}
     `;
   }
-  const boxCol =
-    cal === '9x18' ? '#5e6b75' : cal === '545' ? '#496b59' : cal === '762x39' ? '#70583c' : cal === '9x39' ? '#363b42' : '#6b6036';
-  const tipCol = cal === '9x39' ? '#c93e46' : cal === '545' ? '#69c983' : '#e6b44c';
+  const boxCol = isAp
+    ? '#2b323b'
+    : cal === '9x18' ? '#5e6b75' : cal === '545' ? '#496b59' : cal === '762x39' ? '#70583c' : cal === '9x39' ? '#363b42' : '#6b6036';
+  const tipCol = isAp ? apCol : cal === '9x39' ? '#c93e46' : cal === '545' ? '#69c983' : '#e6b44c';
   return `
     <rect x="2" y="5" width="12" height="9" fill="${boxCol}"/>
     <rect x="3" y="6" width="10" height="7" fill="#1e2429" opacity="0.35"/>
@@ -691,6 +697,7 @@ function ammoSvgBody(def: ItemDef): string {
     <rect x="7" y="2" width="2" height="1" fill="${tipCol}"/>
     <rect x="10" y="2" width="2" height="1" fill="${tipCol}"/>
     <rect x="4" y="9" width="8" height="2" fill="${tipCol}"/>
+    ${isAp ? `<rect x="2" y="13" width="12" height="1" fill="${apCol}"/>` : ''}
   `;
 }
 

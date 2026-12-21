@@ -16,14 +16,16 @@ import {
   autoPackSpatialGrid,
   canPlaceInGrid,
   computeWeaponStats,
-  consumeReserveAmmo,
+  consumeReserveAmmoByPreference,
   countReserveAmmo,
   createItemStack,
   ensureGridLayout,
+  getAvailableAmmoIdsForCaliber,
   getBackpackGridDims,
   getCombinedArtifactBonuses,
   getContainerGridDims,
   getCurrentCarryWeightKg,
+  getDefaultAmmoIdForCaliber,
   getItemGridSize,
   getMaxCarryWeightKg,
   getMaxPlayerHp,
@@ -33,6 +35,7 @@ import {
   layoutContainerGridRandomly,
   moveItemInSpatialGrid,
   persistSave,
+  refundAmmoToInventory,
   rotateItemInSpatialGrid,
   tryStoreInList,
   tryStoreInSpatialGrid
@@ -211,6 +214,9 @@ export interface RaidHudState {
   mag: number;
   magMax: number;
   reserveAmmo: number;
+  loadedAmmoTag: string;
+  loadedAmmoColor: string;
+  hasAltAmmo: boolean;
   reloadingProgress: number; // 0..1
   medUseProgress: number; // 0..1
   medUseLabel: string;
@@ -2126,11 +2132,30 @@ export class RaidEngine {
           const currentMag = activeWeaponStack.mag ?? 0;
           const needed = activeEff.magSize - currentMag;
           if (needed > 0) {
-            const loaded = consumeReserveAmmo(this.save, activeEff.caliber, needed);
-            activeWeaponStack.mag = currentMag + loaded;
+            const res = consumeReserveAmmoByPreference(
+              this.save,
+              activeEff.caliber,
+              activeWeaponStack.loadedAmmoId,
+              needed
+            );
+            activeWeaponStack.mag = currentMag + res.taken;
+            activeWeaponStack.loadedAmmoId = res.usedAmmoId;
+            if (res.switched) {
+              const aDef = ITEMS[res.usedAmmoId];
+              this.pushToast(`🔄 原弹种已打空，自动装填【${aDef?.cnName ?? res.usedAmmoId}】！`);
+            }
           }
         }
       }
+    } else if (
+      inp.ammoCycleJustPressed &&
+      !this.openContainer &&
+      !this.bagOpen &&
+      !this.bigMapOpen &&
+      activeWeaponStack &&
+      activeEff
+    ) {
+      this.cycleActiveWeaponAmmo();
     } else if (
       inp.reloadJustPressed &&
       !this.openContainer &&
@@ -2698,6 +2723,55 @@ export class RaidEngine {
     this.sound.playReload(eff.soundKind);
   }
 
+  private cycleActiveWeaponAmmo(): void {
+    const st = this.getActiveWeaponStack();
+    const eff = st ? computeWeaponStats(st) : null;
+    if (!st || !eff) return;
+
+    const avail = getAvailableAmmoIdsForCaliber(this.save, eff.caliber);
+    if (avail.length === 0) {
+      this.sound.playEmptyClick();
+      this.pushToast(`⚠️ 背包/口袋没有可用于 ${eff.caliber} 的备弹！`);
+      return;
+    }
+
+    const curId =
+      st.loadedAmmoId && ITEMS[st.loadedAmmoId]?.caliber === eff.caliber
+        ? st.loadedAmmoId
+        : getDefaultAmmoIdForCaliber(eff.caliber);
+    const otherIds = avail.filter((id) => id !== curId);
+    if (otherIds.length === 0) {
+      const onlyDef = ITEMS[avail[0]];
+      this.pushToast(`ℹ️ 当前仅携带一种 ${eff.caliber} 弹药：【${onlyDef?.cnName ?? avail[0]}】`);
+      return;
+    }
+
+    const idx = avail.indexOf(curId);
+    const nextId = idx >= 0 ? avail[(idx + 1) % avail.length] : otherIds[0];
+    const oldMag = st.mag ?? 0;
+    if (oldMag > 0) {
+      if (!refundAmmoToInventory(this.save, curId, oldMag)) {
+        this.sound.playError();
+        this.pushToast('⚠️ 背包空间不足以退回当前弹匣内的子弹，请先腾出 1 格再切弹种！');
+        return;
+      }
+    }
+
+    st.loadedAmmoId = nextId;
+    st.mag = 0;
+    this.clearingJam = false;
+    this.weaponJammed = false;
+    const fastHands = this.perkCount('perk_fast_hands');
+    const adjReload = Math.max(0.45, eff.reloadTime * 0.9 * Math.pow(0.86, fastHands));
+    this.reloadDuration = adjReload;
+    this.reloadTimer = adjReload;
+    this.sound.playReload(eff.soundKind);
+    const nextDef = ITEMS[nextId];
+    const tLabel = nextDef?.ammoTier?.tierLabel ?? '常规';
+    this.spawnFloatingPopup(this.px, this.py - 28, `弹种→ ${tLabel}`, nextDef?.ammoTier?.tierColor ?? '#ffd95e');
+    this.pushToast(`🔁 切换弹种为【${nextDef?.cnName ?? nextId}】，正在重新装填！`);
+  }
+
   private fireActiveWeapon(st: ItemStack, eff: EffectiveWeaponStats): void {
     if (this.weaponJammed) {
       this.sound.playEmptyClick();
@@ -2840,6 +2914,16 @@ export class RaidEngine {
       });
     }
 
+    const loadedAmmoId =
+      st.loadedAmmoId && ITEMS[st.loadedAmmoId]?.caliber === eff.caliber
+        ? st.loadedAmmoId
+        : getDefaultAmmoIdForCaliber(eff.caliber);
+    const ammoTier = ITEMS[loadedAmmoId]?.ammoTier;
+    const ammoDmgMult = ammoTier?.dmgMult ?? 1.0;
+    const ammoPenBonus = ammoTier?.penBonus ?? 0;
+    const ammoSpreadMult = ammoTier?.spreadMult ?? 1.0;
+    const effSpreadWithAmmo = effSpread * ammoSpreadMult;
+
     const frostActive = this.perkCount('perk_frost_ammo') > 0;
     const expActive = this.perkCount('perk_explosive_tip') > 0;
     const baseBulletColor = frostActive
@@ -2848,11 +2932,13 @@ export class RaidEngine {
         ? '#ff9838'
         : isSteadyShot
           ? '#ffd966'
-          : eff.silenced
-            ? '#a9dde6'
-            : cls === 'lmg'
-              ? '#ffd066'
-              : '#ffe27a';
+          : ammoTier?.tracerColor
+            ? ammoTier.tracerColor
+            : eff.silenced
+              ? '#a9dde6'
+              : cls === 'lmg'
+                ? '#ffd066'
+                : '#ffe27a';
     const tracerLen =
       cls === 'sniper' ? 0.062 : cls === 'lmg' ? 0.042 : cls === 'shotgun' ? 0.022 : cls === 'smg' ? 0.022 : 0.032;
     const tracerWidth =
@@ -2867,10 +2953,10 @@ export class RaidEngine {
         } else {
           const ringFrac = ((p - 1) / Math.max(1, eff.pellets - 2) - 0.5) * 2;
           const jitter = (Math.random() - 0.5) * 0.28;
-          spreadRad = ((ringFrac * 0.85 + jitter) * effSpread * 0.5 * Math.PI) / 180;
+          spreadRad = ((ringFrac * 0.85 + jitter) * effSpreadWithAmmo * 0.5 * Math.PI) / 180;
         }
       } else {
-        spreadRad = ((Math.random() - 0.5) * effSpread * Math.PI) / 180;
+        spreadRad = ((Math.random() - 0.5) * effSpreadWithAmmo * Math.PI) / 180;
       }
       const ang = this.aimAngle + spreadRad;
       this.bullets.push({
@@ -2882,10 +2968,10 @@ export class RaidEngine {
         startY: muzzleY,
         vx: Math.cos(ang) * eff.projectileSpeed,
         vy: Math.sin(ang) * eff.projectileSpeed,
-        damage: Math.round(eff.damage * dmgMult),
+        damage: Math.round(eff.damage * dmgMult * ammoDmgMult),
         effectiveRangePx: effRange,
         falloffMinRatio: eff.falloffMinRatio,
-        armorPen: eff.armorPen + apStacks + (isSteadyShot ? 1 : 0),
+        armorPen: Math.min(6, eff.armorPen + apStacks + ammoPenBonus + (isSteadyShot ? 1 : 0)),
         life: (effRange * 1.35) / eff.projectileSpeed,
         color: baseBulletColor,
         weaponClass: cls,
@@ -4365,7 +4451,8 @@ export class RaidEngine {
         createItemStack('army_medkit', 2, false),
         createItemStack('gun_parts', 3, false),
         createItemStack('precision_alloy', 2, false),
-        createItemStack('blueprint_frag', Math.random() < 0.55 ? 2 : 1, false)
+        createItemStack('blueprint_frag', Math.random() < 0.55 ? 2 : 1, false),
+        createItemStack(Math.random() < 0.5 ? 'ammo_762x54_bt' : 'ammo_9x39_bp', 18, false)
       ];
       if (droppedKeycardId) {
         bossDrops.unshift(createItemStack(droppedKeycardId, 1, false));
@@ -5226,6 +5313,23 @@ export class RaidEngine {
       mag: wStack?.mag ?? 0,
       magMax: eff?.magSize ?? 0,
       reserveAmmo: eff ? countReserveAmmo(this.save, eff.caliber) : 0,
+      loadedAmmoTag: (() => {
+        if (!eff || !wStack) return '';
+        const aid =
+          wStack.loadedAmmoId && ITEMS[wStack.loadedAmmoId]?.caliber === eff.caliber
+            ? wStack.loadedAmmoId
+            : getDefaultAmmoIdForCaliber(eff.caliber);
+        return ITEMS[aid]?.ammoTier?.tierLabel ?? '常规';
+      })(),
+      loadedAmmoColor: (() => {
+        if (!eff || !wStack) return '#b5c2cc';
+        const aid =
+          wStack.loadedAmmoId && ITEMS[wStack.loadedAmmoId]?.caliber === eff.caliber
+            ? wStack.loadedAmmoId
+            : getDefaultAmmoIdForCaliber(eff.caliber);
+        return ITEMS[aid]?.ammoTier?.tierColor ?? '#b5c2cc';
+      })(),
+      hasAltAmmo: eff ? getAvailableAmmoIdsForCaliber(this.save, eff.caliber).length > 1 : false,
       reloadingProgress:
         this.reloadTimer > 0 ? 1 - this.reloadTimer / Math.max(0.1, this.reloadDuration) : 0,
       medUseProgress: this.medTimer > 0 ? 1 - this.medTimer / Math.max(0.1, this.medDuration) : 0,

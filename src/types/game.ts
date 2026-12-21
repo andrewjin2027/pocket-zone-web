@@ -100,6 +100,16 @@ export interface MedStats {
   useTimeSec: number;
 }
 
+export interface AmmoTierStats {
+  tierLabel: string; // e.g. "常规", "PBM穿甲", "AP-20独头", "7N37钨芯"
+  tierColor: string;
+  tierRank: number; // 1 = standard, 2 = high-tier AP
+  dmgMult: number;
+  penBonus: number;
+  spreadMult?: number;
+  tracerColor?: string;
+}
+
 export interface ItemDef {
   id: string;
   cnName: string;
@@ -121,6 +131,7 @@ export interface ItemDef {
   artifact?: ArtifactStats;
   med?: MedStats;
   caliber?: AmmoCaliber;
+  ammoTier?: AmmoTierStats;
   alarmLevel?: AlarmLevel; // Revealing/looting this item can trigger an acoustic/tracking alarm!
   keycardTier?: KeycardTier; // Electronic security keycard unlocking matching sealed high-loot vault rooms!
 }
@@ -150,6 +161,7 @@ export interface ItemStack {
   count: number;
   durability?: number; // For armor & weapon condition (0..100)
   mag?: number; // Loaded ammo inside weapon
+  loadedAmmoId?: string; // Currently loaded ammo itemId (supports tiered ammo per caliber!)
   mods?: Partial<Record<ModSlot, string>>; // Installed attachment itemIds!
   affixes?: WeaponAffix[]; // Random rolled weapon affixes (loot/craft/boss)
   inspected?: boolean; // False when unrevealed inside raid loot containers!

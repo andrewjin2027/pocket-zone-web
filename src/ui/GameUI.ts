@@ -193,6 +193,7 @@ export class GameUI {
     toastsBox?: HTMLElement;
     weaponBtn?: HTMLElement;
     ammoText?: HTMLElement;
+    ammoTierBtn?: HTMLElement;
     smartMedBtn?: HTMLElement;
     touchMedWrap?: HTMLElement;
     bandageBtn?: HTMLElement;
@@ -576,7 +577,11 @@ export class GameUI {
         ? `<div class="weapon-mini-specs" style="border-left-color:#b494ff;">
             适配: ${def.attachment.compatibleClasses.map((c) => CLASS_CN_MAP[c]).join('/')}
           </div>`
-        : '';
+        : def.ammoTier
+          ? `<div class="weapon-mini-specs" style="border-left-color:${def.ammoTier.tierColor}; color:${def.ammoTier.tierColor};">
+              ${def.ammoTier.tierRank >= 2 ? '高阶穿甲' : '低阶常规'} · ${def.ammoTier.dmgMult > 1 ? `伤+${Math.round((def.ammoTier.dmgMult - 1) * 100)}%` : '基础伤'}${def.ammoTier.penBonus > 0 ? ` · 穿甲+${def.ammoTier.penBonus}` : ''}${def.ammoTier.spreadMult ? ` · 散布-${Math.round((1 - def.ammoTier.spreadMult) * 100)}%` : ''}
+            </div>`
+          : '';
 
     return `
       <div class="item-card ${pulseClass}" ${actionAttr}="${st.uid}"
@@ -3367,6 +3372,7 @@ export class GameUI {
           <div class="hud-hotbar pointer-auto">
             <button class="hot-slot active" id="r-hot-gun">${pxIcon('gun', 14)} 武器</button>
             <div class="hot-slot" id="r-hot-ammo" style="min-width:86px; cursor:pointer;" title="点击换弹 [R]">${pxIcon('ammo', 13)} 8/48</div>
+            <button class="hot-slot" id="r-hot-ammotier" style="min-width:68px; font-size:10px;" title="切换同口径高/低阶弹种 [T]">常规</button>
             <button class="hot-slot" id="r-hot-smart" title="自动按最紧急需求选择：止血 / 回血 / 降辐射 [3 或 H]">${pxIcon('medkit', 13)} 急救</button>
             <button class="hot-slot" id="r-hot-bleed" title="专用止血绷带 [4]">${pxIcon('bandage', 13)} 止血</button>
             <button class="hot-slot" id="r-hot-heal" title="专用治疗急救包 [5]">${pxIcon('medkit', 13)} 回血</button>
@@ -3426,6 +3432,7 @@ export class GameUI {
       toastsBox: this.root.querySelector('#r-toasts') as HTMLElement,
       weaponBtn: this.root.querySelector('#r-hot-gun') as HTMLElement,
       ammoText: this.root.querySelector('#r-hot-ammo') as HTMLElement,
+      ammoTierBtn: this.root.querySelector('#r-hot-ammotier') as HTMLElement | undefined,
       smartMedBtn: this.root.querySelector('#r-hot-smart') as HTMLElement,
       touchMedWrap: this.root.querySelector('#t-btn-med') as HTMLElement | undefined,
       bandageBtn: this.root.querySelector('#r-hot-bleed') as HTMLElement | undefined,
@@ -3469,6 +3476,7 @@ export class GameUI {
     this.raidDom.promptBtn?.addEventListener('click', () => this.input.triggerAction('interact'));
     this.root.querySelector('#r-hot-gun')?.addEventListener('click', () => this.input.triggerAction('swap'));
     this.root.querySelector('#r-hot-ammo')?.addEventListener('click', () => this.input.triggerAction('reload'));
+    this.root.querySelector('#r-hot-ammotier')?.addEventListener('click', () => this.input.triggerAction('ammo_cycle'));
     this.root.querySelector('#r-hot-smart')?.addEventListener('click', () => this.input.triggerAction('smart_med'));
     this.root.querySelector('#r-hot-bleed')?.addEventListener('click', () => this.input.triggerAction('bandage'));
     this.root.querySelector('#r-hot-heal')?.addEventListener('click', () => this.input.triggerAction('heal_hp'));
@@ -3834,6 +3842,17 @@ export class GameUI {
           : isTouch
             ? `${h.mag}/${h.reserveAmmo}`
             : `${pxIcon('ammo', 12)} ${h.mag}/${h.reserveAmmo}<span class="px-keycap">R</span>`;
+      }
+    }
+    if (d.ammoTierBtn) {
+      const tSig = `${h.loadedAmmoTag}:${h.loadedAmmoColor}:${h.hasAltAmmo ? 1 : 0}`;
+      if (d.ammoTierBtn.dataset.sig !== tSig) {
+        d.ammoTierBtn.dataset.sig = tSig;
+        d.ammoTierBtn.style.color = h.loadedAmmoColor;
+        d.ammoTierBtn.style.borderColor = h.hasAltAmmo ? h.loadedAmmoColor : '';
+        d.ammoTierBtn.innerHTML = isTouch
+          ? h.loadedAmmoTag || '常规'
+          : `${h.loadedAmmoTag || '常规'}<span class="px-keycap">T</span>`;
       }
     }
     if (d.smartMedBtn) {

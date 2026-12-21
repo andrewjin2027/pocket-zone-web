@@ -210,7 +210,11 @@ export function rollContainerLoot(kind: ContainerKind, mult: number, zoneId: Zon
         { item: 'nuclear_blackbox', weight: 0.85 * mult },
         { item: 'mod_optic_thermal', weight: 0.65 * mult },
         { item: 'precision_alloy', weight: 3.4 * Math.sqrt(mult) },
-        { item: 'blueprint_frag', weight: 2.8 * Math.sqrt(mult) }
+        { item: 'blueprint_frag', weight: 2.8 * Math.sqrt(mult) },
+        { item: 'ammo_762x54_bt', weight: deepZone ? 2.4 * mult : 0.9 },
+        { item: 'ammo_9x39_bp', weight: deepZone ? 2.2 * mult : 0.7 },
+        { item: 'ammo_545_bs', weight: midZone ? 2.4 * Math.sqrt(mult) : 0.9 },
+        { item: 'ammo_762x39_bp', weight: midZone ? 2.2 * Math.sqrt(mult) : 0.8 }
       ];
       // Zone-gated rare safe weapons (only in mid/deep zones!)
       if (midZone) {
@@ -256,6 +260,12 @@ export function rollContainerLoot(kind: ContainerKind, mult: number, zoneId: Zon
         { item: 'ammo_762x39', weight: 24 },
         { item: 'ammo_762x54', weight: 10 * Math.sqrt(mult) },
         { item: 'ammo_9x39', weight: deepZone ? 8 * mult : 3 },
+        { item: 'ammo_9x18_ap', weight: midZone ? 6 * Math.sqrt(mult) : 2.5 },
+        { item: 'ammo_12g_ap20', weight: midZone ? 5.5 * Math.sqrt(mult) : 2 },
+        { item: 'ammo_545_bs', weight: midZone ? 4.8 * Math.sqrt(mult) : 1.5 },
+        { item: 'ammo_762x39_bp', weight: midZone ? 4.2 * Math.sqrt(mult) : 1.2 },
+        { item: 'ammo_762x54_bt', weight: deepZone ? 3.2 * mult : 0.6 },
+        { item: 'ammo_9x39_bp', weight: deepZone ? 2.8 * mult : 0.4 },
         { item: 'frag_grenade', weight: 18 },
         { item: 'flashbang', weight: 18 },
         { item: 'scrap_bolts', weight: 24 },
@@ -281,9 +291,19 @@ export function rollContainerLoot(kind: ContainerKind, mult: number, zoneId: Zon
         { item: 'berkut_pack', weight: midZone ? 1.5 * mult : 0.25 }
       ]);
       const qty =
-        choice === 'ammo_545' || choice === 'ammo_9x18' || choice === 'ammo_762x39'
-          ? 16 + Math.floor(Math.random() * 16)
-          : choice === 'ammo_12g' || choice === 'ammo_762x54' || choice === 'ammo_9x39'
+        choice === 'ammo_545' ||
+        choice === 'ammo_9x18' ||
+        choice === 'ammo_762x39' ||
+        choice === 'ammo_545_bs' ||
+        choice === 'ammo_9x18_ap' ||
+        choice === 'ammo_762x39_bp'
+          ? 14 + Math.floor(Math.random() * 14)
+          : choice === 'ammo_12g' ||
+              choice === 'ammo_12g_ap20' ||
+              choice === 'ammo_762x54' ||
+              choice === 'ammo_762x54_bt' ||
+              choice === 'ammo_9x39' ||
+              choice === 'ammo_9x39_bp'
             ? 8 + Math.floor(Math.random() * 8)
             : choice === 'scrap_bolts'
               ? 1 + (Math.random() < 0.4 ? 1 : 0)

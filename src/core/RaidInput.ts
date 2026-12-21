@@ -9,6 +9,7 @@ export interface RaidInputSnapshot {
   firingHeld: boolean;
   fireJustPressed: boolean;
   reloadJustPressed: boolean;
+  ammoCycleJustPressed: boolean;
   interactJustPressed: boolean;
   bagJustPressed: boolean;
   swapWeaponJustPressed: boolean;
@@ -39,6 +40,7 @@ export class RaidInput {
 
   private fireQueued = false;
   private reloadQueued = false;
+  private ammoCycleQueued = false;
   private interactQueued = false;
   private bagQueued = false;
   private swapQueued = false;
@@ -76,6 +78,7 @@ export class RaidInput {
   private clearQueues(): void {
     this.fireQueued = false;
     this.reloadQueued = false;
+    this.ammoCycleQueued = false;
     this.interactQueued = false;
     this.bagQueued = false;
     this.swapQueued = false;
@@ -104,6 +107,7 @@ export class RaidInput {
     act:
       | 'fire'
       | 'reload'
+      | 'ammo_cycle'
       | 'interact'
       | 'bag'
       | 'swap'
@@ -120,6 +124,7 @@ export class RaidInput {
   ): void {
     if (act === 'fire') this.fireQueued = true;
     else if (act === 'reload') this.reloadQueued = true;
+    else if (act === 'ammo_cycle') this.ammoCycleQueued = true;
     else if (act === 'interact') this.interactQueued = true;
     else if (act === 'bag') this.bagQueued = true;
     else if (act === 'swap') this.swapQueued = true;
@@ -143,6 +148,7 @@ export class RaidInput {
 
       if (!this.keys.has(c)) {
         if (c === 'KeyR') this.reloadQueued = true;
+        else if (c === 'KeyT') this.ammoCycleQueued = true;
         else if (c === 'KeyF' || c === 'KeyE') this.interactQueued = true;
         else if (c === 'Tab' || c === 'KeyI') this.bagQueued = true;
         else if (c === 'KeyQ' || c === 'Digit1' || c === 'Digit2') this.swapQueued = true;
@@ -233,6 +239,7 @@ export class RaidInput {
       firingHeld: this.mouseDown || this.touchAutoFiring,
       fireJustPressed: this.fireQueued,
       reloadJustPressed: this.reloadQueued,
+      ammoCycleJustPressed: this.ammoCycleQueued,
       interactJustPressed: this.interactQueued,
       bagJustPressed: this.bagQueued,
       swapWeaponJustPressed: this.swapQueued,
