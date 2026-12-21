@@ -2059,6 +2059,7 @@ export class RaidEngine {
             activeMag: 0,
             activeEff: null,
             hasBackupWeaponWithAmmo: false,
+            hasLongRangeBackup: false,
             hasBagWeaponWithAmmo: false,
             medTotalCount: 0,
             flashbangCount: 0,
@@ -2103,6 +2104,33 @@ export class RaidEngine {
         const slEff = sl ? computeWeaponStats(sl) : null;
         return Boolean(sl && slEff && ((sl.mag ?? 0) > 0 || countReserveAmmo(this.save, slEff.caliber) > 0));
       });
+      let bestLongRangeSlot: WeaponSlotKey | null = null;
+      let bestLongRangeScore = -1;
+      for (const k of ['primary', 'secondary', 'tertiary'] as WeaponSlotKey[]) {
+        if (k === activeKey) continue;
+        const sl = this.save.loadout[k];
+        const slEff = sl ? computeWeaponStats(sl) : null;
+        if (!sl || !slEff) continue;
+        if ((sl.mag ?? 0) <= 0 && countReserveAmmo(this.save, slEff.caliber) <= 0) continue;
+        if (slEff.weaponClass === 'shotgun' && slEff.rangePx < 260) continue;
+        const clsScore =
+          slEff.weaponClass === 'ar'
+            ? 500
+            : slEff.weaponClass === 'lmg'
+              ? 460
+              : slEff.weaponClass === 'sniper'
+                ? 420
+                : slEff.weaponClass === 'smg'
+                  ? 300
+                  : slEff.weaponClass === 'pistol'
+                    ? 180
+                    : 240;
+        const score = clsScore + slEff.rangePx * 0.5 + (sl.mag ?? 0) * 2;
+        if (score > bestLongRangeScore) {
+          bestLongRangeScore = score;
+          bestLongRangeSlot = k;
+        }
+      }
       const hasBagWeaponWithAmmo = this.findUsableBagWeapons().length > 0;
       const medTotalCount = this.getAllCarryMeds().reduce((s, i) => s + i.count, 0);
       const flashbangCount = [...this.save.pocketSlots, ...this.save.backpackItems]
@@ -2135,6 +2163,7 @@ export class RaidEngine {
           activeEff: botEff,
           loadedAmmoId: botGun?.loadedAmmoId,
           hasBackupWeaponWithAmmo,
+          hasLongRangeBackup: bestLongRangeSlot !== null,
           hasBagWeaponWithAmmo,
           medTotalCount,
           flashbangCount,
@@ -2173,7 +2202,12 @@ export class RaidEngine {
           },
           closeOverlays: () => this.closeOverlays(),
           choosePerk: (id) => this.chooseRoguelikePerk(id),
-          equipBackupWeaponFromBag: () => this.equipBackupWeaponFromBag()
+          equipBackupWeaponFromBag: () => this.equipBackupWeaponFromBag(),
+          swapToLongRangeWeapon: () => {
+            if (!bestLongRangeSlot) return false;
+            this.swapWeaponSlot(bestLongRangeSlot);
+            return true;
+          }
         },
         inp
       );

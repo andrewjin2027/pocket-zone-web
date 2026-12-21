@@ -57,6 +57,7 @@ export interface BotContext {
   activeEff: EffectiveWeaponStats | null;
   loadedAmmoId?: string;
   hasBackupWeaponWithAmmo: boolean;
+  hasLongRangeBackup?: boolean;
   hasBagWeaponWithAmmo: boolean;
   medTotalCount: number;
   flashbangCount: number;
@@ -75,6 +76,7 @@ export interface BotContext {
   closeOverlays: () => void;
   choosePerk: (perkId: string) => void;
   equipBackupWeaponFromBag: () => boolean;
+  swapToLongRangeWeapon?: () => boolean;
 }
 
 export interface BotDecision {
@@ -122,6 +124,7 @@ export class RaidAutoPilot {
   private fireTapToggle = false;
   private fireTapTimer = 0;
   private throwCooldown = 0;
+  private swapCooldown = 0;
   private ignoredContainerIds = new Set<string>();
   private visitedRoomIds = new Set<number>();
   private visitedDistrictSlots = new Set<string>();
@@ -157,6 +160,7 @@ export class RaidAutoPilot {
     this.fireTapToggle = false;
     this.fireTapTimer = 0;
     this.throwCooldown = 0;
+    this.swapCooldown = 0;
     this.ignoredContainerIds.clear();
     this.visitedRoomIds.clear();
     this.visitedDistrictSlots.clear();
@@ -192,6 +196,7 @@ export class RaidAutoPilot {
     this.escapeLockTimer = Math.max(0, this.escapeLockTimer - ctx.dt);
     this.fireTapTimer -= ctx.dt;
     this.throwCooldown = Math.max(0, this.throwCooldown - ctx.dt);
+    this.swapCooldown = Math.max(0, this.swapCooldown - ctx.dt);
 
     // Track visited rooms & functional districts to drive genuine deep multi-district exploration!
     const curTx = Math.floor(ctx.px / TILE_SIZE);
@@ -482,8 +487,39 @@ export class RaidAutoPilot {
       const targetAng = Math.atan2(dy, dx);
       aimAngle = targetAng;
 
+      const isRanged =
+        immediateThreat.kind === 'bandit' ||
+        immediateThreat.kind === 'exo_sniper' ||
+        immediateThreat.kind === 'spitter_zombie' ||
+        immediateThreat.kind === 'boss_warlord';
+      const isBoss = immediateThreat.kind === 'boss_butcher' || immediateThreat.kind === 'boss_warlord';
+
+      // Auto-swap from buckshot shotgun to an equipped mid/long-range weapon when outranged by bandits/snipers!
+      if (
+        this.swapCooldown <= 0 &&
+        isRanged &&
+        wClass === 'shotgun' &&
+        !isSlug &&
+        dist > 185 &&
+        ctx.hasLongRangeBackup &&
+        ctx.swapToLongRangeWeapon?.()
+      ) {
+        this.swapCooldown = 1.6;
+        const nx = rawDx / dist;
+        const ny = rawDy / dist;
+        const perpX = -ny * this.strafeDir;
+        const perpY = nx * this.strafeDir;
+        out.moveX = perpX * 0.9 + nx * 0.25;
+        out.moveY = perpY * 0.9 + ny * 0.25;
+        out.sprint = ctx.stamina > 14;
+        this.statusText = '🔁 遭远程压制，切换中远距武器反击!';
+        this.applyMoveSmoothing(out, ctx.dt);
+        return { input: out, aimAngle, statusText: this.statusText };
+      }
+
       // Class-aware effective-range ammo discipline:
       // Shotguns push close (~145px, or ~225px with AP-20 slugs); Snipers fire comfortably from afar!
+      // IMPORTANT: Never refuse to return fire while actively outranged by a gunman/spitter!
       const baseRange = ctx.activeEff?.rangePx ?? 360;
       const maxFireRange =
         wClass === 'shotgun'
@@ -496,13 +532,12 @@ export class RaidAutoPilot {
               ? baseRange * 1.38
               : baseRange * 1.28;
       const inEffectiveRange = dist <= maxFireRange;
-
-      const isRanged =
-        immediateThreat.kind === 'bandit' ||
-        immediateThreat.kind === 'exo_sniper' ||
-        immediateThreat.kind === 'spitter_zombie' ||
-        immediateThreat.kind === 'boss_warlord';
-      const isBoss = immediateThreat.kind === 'boss_butcher' || immediateThreat.kind === 'boss_warlord';
+      const canReturnFire =
+        isRanged &&
+        (wClass === 'shotgun'
+          ? dist <= 275
+          : dist <= Math.max(360, baseRange * 1.45));
+      const allowedToShoot = inEffectiveRange || canReturnFire;
 
       // Detect wall/riverbank corner pin during strafing and flip direction cleanly!
       if (Math.hypot(ctx.px - this.lastCombatX, ctx.py - this.lastCombatY) < 5) {
@@ -517,19 +552,26 @@ export class RaidAutoPilot {
         this.combatStuckTimer = 0;
       }
 
-      // Strict Aim-Before-Fire Lock (tighter at longer ranges for crisp ammo conservation!)
+      // Strict Aim-Before-Fire Lock (tighter at longer ranges, snappier point-blank vs gunmen!)
       let aimDiff = targetAng - ctx.aimAngle;
       while (aimDiff > Math.PI) aimDiff -= Math.PI * 2;
       while (aimDiff < -Math.PI) aimDiff += Math.PI * 2;
       const absAimErr = Math.abs(aimDiff);
       const baseLock =
         wClass === 'sniper' ? 0.075 : wClass === 'shotgun' || wClass === 'smg' ? 0.145 : 0.105;
-      const lockThreshold = dist > 220 ? baseLock * 0.78 : baseLock;
+      const lockThreshold =
+        isRanged && dist < 165
+          ? Math.max(baseLock, 0.19)
+          : dist > 220
+            ? baseLock * 0.78
+            : baseLock;
       const isAimLocked = absAimErr <= lockThreshold;
 
       this.statusText = !shotClear
-        ? '🛡️ 绕开掩体寻找射界 (省弹)'
-        : !inEffectiveRange
+        ? isRanged
+          ? '⚡ 疾跑绕开掩体寻找射界!'
+          : '🛡️ 绕开掩体寻找射界 (省弹)'
+        : !allowedToShoot
           ? '🏃 拉近有效射程 (省弹)'
           : !isAimLocked
             ? useLead
@@ -537,16 +579,18 @@ export class RaidAutoPilot {
               : '🎯 转身锁定目标中...'
             : isBoss
               ? '☠️ 预判风筝首领交火!'
-              : isRanged
-                ? '🔫 侧移预判对枪强盗'
-                : useLead
-                  ? '🔫 预判走位点射清剿'
-                  : '🔫 走位风筝清剿变异体';
+              : isRanged && wClass === 'shotgun' && !isSlug && dist > 95
+                ? '🔥 压制还击并斜向突进!'
+                : isRanged
+                  ? '⚡ 高速横移对枪压制!'
+                  : useLead
+                    ? '🔫 预判走位点射清剿'
+                    : '🔫 走位风筝清剿变异体';
 
-      // Only fire when: bullet path truly clear of walls/sandbags/furniture + in effective range + barrel aligned!
+      // Fire when bullet path is clear + (within optimal range OR returning fire against ranged enemy) + barrel aligned!
       if (
         shotClear &&
-        inEffectiveRange &&
+        allowedToShoot &&
         isAimLocked &&
         ctx.reloadTimer <= 0 &&
         !ctx.weaponJammed &&
@@ -576,7 +620,7 @@ export class RaidAutoPilot {
         this.throwCooldown = 8.0;
       }
 
-      // Smart Open-Space Kiting & Swarm Breakaway (never backs blindly into walls/corners!)
+      // Smart Open-Space Kiting & Swarm Breakaway (never backs blindly into gunfire or corners!)
       const nx = rawDx / dist;
       const ny = rawDy / dist;
       const perpX = -ny * this.strafeDir;
@@ -600,6 +644,10 @@ export class RaidAutoPilot {
           ? (closeEnemies.length >= 4 && maxAngleSpread >= 2.27 && ctx.hp < ctx.maxHp * 0.72) ||
             closeEnemies.length >= 6
           : (closeEnemies.length >= 3 && maxAngleSpread >= 1.92) || closeEnemies.length >= 5;
+      // Don't let an old melee escape-lock keep the bot retreating straight backwards away from a lone gunman!
+      if (isRanged && !isSwarmed) {
+        this.escapeLockTimer = 0;
+      }
       // Class-aware preferred kiting distance: Shotguns hold point-blank & blast aggressively; Snipers stay far back!
       const closePressure =
         wClass === 'shotgun'
@@ -616,7 +664,7 @@ export class RaidAutoPilot {
 
       if (
         isSwarmed ||
-        (closePressure && this.combatStuckTimer > 0.25) ||
+        (!isRanged && closePressure && this.combatStuckTimer > 0.25) ||
         (dist < (wClass === 'shotgun' ? (isSlug ? 68 : 48) : 125) && !isRanged)
       ) {
         const esc = this.pickBestOpenEscapeVector(ctx, Math.atan2(-ny, -nx));
@@ -627,28 +675,62 @@ export class RaidAutoPilot {
           this.statusText = '🏃 遭多向围攻，向开阔处突围!';
         }
       } else if (!shotClear && !acrossWater) {
-        // Enemy is behind sandbag / furniture / doorway corner — strafe sideways to peek an angle!
+        // Enemy is behind sandbag / furniture / doorway corner — strafe briskly to peek an angle!
         out.moveX = perpX * 0.92 + nx * 0.18;
         out.moveY = perpY * 0.92 + ny * 0.18;
+        if (isRanged && ctx.stamina > 18) out.sprint = true;
       } else if (!inEffectiveRange && !acrossWater) {
-        out.moveX = nx * 0.88 + perpX * 0.22;
-        out.moveY = ny * 0.88 + perpY * 0.22;
-        if (wClass === 'shotgun' && !isRanged && ctx.stamina > 30) out.sprint = true;
+        if (wClass === 'shotgun' && isRanged) {
+          // Sprint-charge diagonally into devastating buckshot range while returning suppressing fire!
+          out.moveX = nx * 0.78 + perpX * 0.62;
+          out.moveY = ny * 0.78 + perpY * 0.62;
+          out.sprint = ctx.stamina > 10;
+        } else {
+          out.moveX = nx * 0.85 + perpX * (isRanged ? 0.52 : 0.22);
+          out.moveY = ny * 0.85 + perpY * (isRanged ? 0.52 : 0.22);
+          if ((wClass === 'shotgun' && ctx.stamina > 20) || (isRanged && ctx.stamina > 22)) {
+            out.sprint = true;
+          }
+        }
       } else if (acrossWater && dist > (ctx.activeEff?.rangePx ?? 320) * 0.85) {
         // Don't stand on a riverbank staring at an enemy out of range: move sideways along bank toward bridge!
         out.moveX = perpX;
         out.moveY = perpY;
       } else if (closePressure) {
-        const esc = this.pickBestOpenEscapeVector(ctx, Math.atan2(-ny * 0.85 + perpX * 0.55, -nx * 0.85 + perpX * 0.55));
-        out.moveX = esc.x;
-        out.moveY = esc.y;
-        out.sprint = dist < (wClass === 'sniper' ? 165 : 115) && ctx.stamina > 22;
-        if (wClass === 'sniper') {
-          this.statusText = '🎯 狙击拉开安全距离!';
+        if (isRanged && wClass !== 'shotgun') {
+          // Never walk straight backwards eating bullets! Sprint-strafe hard laterally to dodge shots while firing!
+          out.moveX = perpX * 0.92 - nx * 0.35;
+          out.moveY = perpY * 0.92 - ny * 0.35;
+          out.sprint = ctx.stamina > 14;
+          this.statusText = wClass === 'sniper' ? '⚡ 横移拉开狙击射界!' : '⚡ 高速横移躲弹反击!';
+        } else if (isRanged && wClass === 'shotgun') {
+          // Keep circling aggressively at point-blank instead of backing away!
+          out.moveX = perpX * 0.95 - nx * 0.12;
+          out.moveY = perpY * 0.95 - ny * 0.12;
+          out.sprint = ctx.stamina > 18;
+        } else {
+          const esc = this.pickBestOpenEscapeVector(
+            ctx,
+            Math.atan2(-ny * 0.85 + perpY * 0.55, -nx * 0.85 + perpX * 0.55)
+          );
+          out.moveX = esc.x;
+          out.moveY = esc.y;
+          out.sprint = dist < (wClass === 'sniper' ? 165 : 115) && ctx.stamina > 22;
+          if (wClass === 'sniper') {
+            this.statusText = '🎯 狙击拉开安全距离!';
+          }
         }
       } else if (isRanged) {
-        out.moveX = perpX;
-        out.moveY = perpY;
+        if (wClass === 'shotgun' && !isSlug && dist > 95) {
+          // Close aggressively into lethal buckshot range with diagonal rush!
+          out.moveX = nx * 0.72 + perpX * 0.69;
+          out.moveY = ny * 0.72 + perpY * 0.69;
+          out.sprint = ctx.stamina > 12;
+        } else {
+          out.moveX = perpX;
+          out.moveY = perpY;
+          out.sprint = ctx.stamina > 20;
+        }
       } else if (wantsCloser && !acrossWater) {
         out.moveX = nx * 0.7 + perpX * 0.4;
         out.moveY = ny * 0.7 + perpY * 0.4;
