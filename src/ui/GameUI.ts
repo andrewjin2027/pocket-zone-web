@@ -162,6 +162,8 @@ export class GameUI {
   private sellFilter: StashFilter = 'all';
   private selectedGunUid: string | null = null;
   private gunsmithSubTab: 'mod' | 'craft' = 'mod';
+  private lastRenderedBunkerTab: BunkerTab | null = null;
+  private lastRenderedGunsmithSubTab: 'mod' | 'craft' = 'mod';
   private bunkerNotice = 'Добро пожаловать, Сталкер! 整备好枪械、战术配件与安全箱，随时进入禁区搜刮大红！';
   private lastSummary: RaidSummary | null = null;
 
@@ -318,6 +320,14 @@ export class GameUI {
 
   // ===================== BUNKER HUB RENDERING =====================
   private renderBunker(): void {
+    // Preserve scroll positions whenever re-rendering the same view (e.g. selling/buying/modding repeatedly!)
+    const sameView =
+      this.lastRenderedBunkerTab === this.bunkerTab &&
+      (this.bunkerTab !== 'gunsmith' || this.lastRenderedGunsmithSubTab === this.gunsmithSubTab);
+    const prevBodyScroll = sameView ? (this.root.querySelector('.bunker-body')?.scrollTop ?? 0) : 0;
+    const prevGunListScroll = sameView ? (this.root.querySelector('.gun-select-list')?.scrollTop ?? 0) : 0;
+    const prevWinScrollY = sameView ? window.scrollY : 0;
+
     const nextXp = getXpForNextLevel(this.save.level);
     const weight = getCurrentCarryWeightKg(this.save);
     const maxWeight = getMaxCarryWeightKg(this.save);
@@ -385,6 +395,17 @@ export class GameUI {
     this.bindBunkerEvents();
     if (this.bunkerTab === 'gunsmith') {
       this.renderGunsmithPreviewCanvas();
+    }
+
+    // Restore scroll offsets synchronously so consecutive sells/buys/mods never jump back to top!
+    this.lastRenderedBunkerTab = this.bunkerTab;
+    this.lastRenderedGunsmithSubTab = this.gunsmithSubTab;
+    if (sameView) {
+      const bodyEl = this.root.querySelector('.bunker-body');
+      if (bodyEl && prevBodyScroll > 0) bodyEl.scrollTop = prevBodyScroll;
+      const gunListEl = this.root.querySelector('.gun-select-list');
+      if (gunListEl && prevGunListScroll > 0) gunListEl.scrollTop = prevGunListScroll;
+      if (prevWinScrollY > 0) window.scrollTo(window.scrollX, prevWinScrollY);
     }
   }
 
