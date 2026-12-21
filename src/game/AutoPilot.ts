@@ -106,6 +106,11 @@ export class RaidAutoPilot {
   private stuckStrikes: Record<string, number> = {};
   private strafeDir = 1;
   private strafeSwitchTimer = 1.4;
+  private escapeLockTimer = 0;
+  private lockedEscX = 0;
+  private lockedEscY = 0;
+  private smoothMoveX = 0;
+  private smoothMoveY = 0;
   private perkDelayTimer = 0;
   private lootedCount = 0;
   private corpsesLootedCount = 0;
@@ -136,6 +141,11 @@ export class RaidAutoPilot {
     this.stuckStrikes = {};
     this.strafeDir = 1;
     this.strafeSwitchTimer = 1.4;
+    this.escapeLockTimer = 0;
+    this.lockedEscX = 0;
+    this.lockedEscY = 0;
+    this.smoothMoveX = 0;
+    this.smoothMoveY = 0;
     this.perkDelayTimer = 0;
     this.lootedCount = 0;
     this.corpsesLootedCount = 0;
@@ -179,6 +189,7 @@ export class RaidAutoPilot {
     let aimAngle = ctx.aimAngle;
     this.pathRecalcTimer = Math.max(0, this.pathRecalcTimer - ctx.dt);
     this.strafeSwitchTimer -= ctx.dt;
+    this.escapeLockTimer = Math.max(0, this.escapeLockTimer - ctx.dt);
     this.fireTapTimer -= ctx.dt;
     this.throwCooldown = Math.max(0, this.throwCooldown - ctx.dt);
 
@@ -636,6 +647,7 @@ export class RaidAutoPilot {
         out.moveX /= mLen;
         out.moveY /= mLen;
       }
+      this.applyMoveSmoothing(out, ctx.dt);
       return { input: out, aimAngle, statusText: this.statusText };
     }
 
@@ -869,8 +881,13 @@ export class RaidAutoPilot {
       out.moveY = esc.y;
       out.sprint = ctx.stamina > 18;
     } else if (avoidX !== 0 || avoidY !== 0) {
-      out.moveX += avoidX;
-      out.moveY += avoidY;
+      // Blend repulsion + tangential slide so waypoint pull and enemy push NEVER cancel out into a tug-of-war!
+      const aLen = Math.hypot(avoidX, avoidY) || 1;
+      const sideSign = this.strafeDir;
+      const tx = (-avoidY / aLen) * sideSign;
+      const ty = (avoidX / aLen) * sideSign;
+      out.moveX += avoidX * 0.85 + tx * 0.9;
+      out.moveY += avoidY * 0.85 + ty * 0.9;
       if (aheadBlocking >= 1 && ctx.stamina > 24) out.sprint = true;
     }
 
@@ -879,18 +896,47 @@ export class RaidAutoPilot {
       out.moveX /= norm;
       out.moveY /= norm;
     }
+    this.applyMoveSmoothing(out, ctx.dt);
 
     return { input: out, aimAngle, statusText: this.statusText };
   }
 
+  private applyMoveSmoothing(out: RaidInputSnapshot, dt: number): void {
+    const rawLen = Math.hypot(out.moveX, out.moveY);
+    if (rawLen < 0.05) {
+      this.smoothMoveX *= Math.max(0, 1 - dt * 12);
+      this.smoothMoveY *= Math.max(0, 1 - dt * 12);
+      return;
+    }
+    const alpha = Math.min(1, dt * 8.5);
+    this.smoothMoveX += (out.moveX - this.smoothMoveX) * alpha;
+    this.smoothMoveY += (out.moveY - this.smoothMoveY) * alpha;
+    const sLen = Math.hypot(this.smoothMoveX, this.smoothMoveY);
+    if (sLen > 0.08) {
+      out.moveX = this.smoothMoveX / Math.max(1, sLen);
+      out.moveY = this.smoothMoveY / Math.max(1, sLen);
+    }
+  }
+
   /**
    * Evaluates 12 radial escape directions for real open-space clearance,
-   * distance from nearby enemies, and anomaly safety — prevents wall-pinning while kiting swarms!
+   * distance from nearby enemies, anomaly safety, AND temporal commit-lock + momentum hysteresis
+   * (eliminates 60Hz oscillation / self-rubber-banding!).
    */
   private pickBestOpenEscapeVector(
     ctx: BotContext,
     preferAngle: number
   ): { x: number; y: number } {
+    // Reuse locked escape vector while valid & clear ahead (prevents frame-to-frame direction flip!)
+    if (this.escapeLockTimer > 0 && Math.hypot(this.lockedEscX, this.lockedEscY) > 0.5) {
+      const ltx = Math.floor((ctx.px + this.lockedEscX * 30) / TILE_SIZE);
+      const lty = Math.floor((ctx.py + this.lockedEscY * 30) / TILE_SIZE);
+      const lTile = ctx.map.tiles[lty]?.[ltx];
+      if (lTile && isTileWalkable(lTile)) {
+        return { x: this.lockedEscX, y: this.lockedEscY };
+      }
+    }
+
     let bestScore = -1e9;
     let bestX = Math.cos(preferAngle);
     let bestY = Math.sin(preferAngle);
@@ -930,9 +976,10 @@ export class RaidAutoPilot {
         if (projD < a.radius + 45) anomPen += 140;
       }
 
-      // Gentle alignment bonus toward desired direction
+      // Gentle alignment toward desired direction + strong momentum hysteresis toward previous heading
       const align = Math.cos(ang - preferAngle) * 18;
-      const score = clearance + safety + align - anomPen;
+      const momentum = (dx * this.smoothMoveX + dy * this.smoothMoveY) * 34;
+      const score = clearance + safety + align + momentum - anomPen;
       if (score > bestScore) {
         bestScore = score;
         bestX = dx;
@@ -940,6 +987,9 @@ export class RaidAutoPilot {
       }
     }
 
+    this.lockedEscX = bestX;
+    this.lockedEscY = bestY;
+    this.escapeLockTimer = 0.46;
     return { x: bestX, y: bestY };
   }
 
