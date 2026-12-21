@@ -4,6 +4,7 @@ import { SoundManager } from '../audio/SoundManager';
 import { RaidInput } from '../core/RaidInput';
 import {
   CLASS_CN_MAP,
+  MAX_ARTIFACT_LV,
   TROPHY_ITEM_IDS,
   addPlayerXp,
   autoPackSpatialGrid,
@@ -13,10 +14,13 @@ import {
   countOccupiedGridCells,
   createItemStack,
   ensureGridLayout,
+  getArtifactLevel,
+  getArtifactUpgradeCost,
   getBackpackGridDims,
   getCombinedArtifactBonuses,
   getContainerGridDims,
   getCurrentCarryWeightKg,
+  getEffectiveArtifactStats,
   getItemBaseGridSize,
   getItemGridSize,
   getMaxCarryWeightKg,
@@ -553,7 +557,9 @@ export class GameUI {
           ? `配件槽: ${def.attachment.slotCn}`
           : def.armor && st.durability !== undefined
             ? `耐久 ${st.durability}/${def.armor.maxDurability}`
-            : st.count > 1
+            : def.artifact
+              ? `神器 Lv.${getArtifactLevel(st)}/${MAX_ARTIFACT_LV}`
+              : st.count > 1
               ? `数量 ×${st.count}`
               : def.shortTag;
 
@@ -1186,7 +1192,7 @@ export class GameUI {
               ? `
               <div style="font-size:12px; font-weight:800; color:${rm!.color}; margin:3px 0; display:flex; align-items:center; gap:5px; min-width:0;">
                 ${pxItemIcon(def, 15)}
-                <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; flex:1;" title="${def.cnName}">${def.cnName}</span>
+                <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; flex:1;" title="${def.cnName}">${def.cnName}${def.artifact ? ` Lv.${getArtifactLevel(st)}` : ''}</span>
                 ${eff && eff.installedMods.length > 0 ? `<span style="color:var(--pz-cyan); font-size:10px; white-space:nowrap;">(${eff.installedMods.length}改)</span>` : ''}
               </div>
               ${
@@ -2590,6 +2596,86 @@ export class GameUI {
       `;
     }).join('');
 
+    const ownedArtifacts: Array<{ st: ItemStack; loc: string }> = [];
+    if (this.save.loadout.artifact1 && ITEMS[this.save.loadout.artifact1.itemId]?.artifact) {
+      ownedArtifacts.push({ st: this.save.loadout.artifact1, loc: '🟢 已佩戴 · 槽位#1' });
+    }
+    if (this.save.loadout.artifact2 && ITEMS[this.save.loadout.artifact2.itemId]?.artifact) {
+      ownedArtifacts.push({ st: this.save.loadout.artifact2, loc: '🟢 已佩戴 · 槽位#2' });
+    }
+    for (const s of this.save.stashItems) {
+      if (ITEMS[s.itemId]?.artifact) ownedArtifacts.push({ st: s, loc: '📦 地堡大仓库' });
+    }
+    for (const s of this.save.backpackItems) {
+      if (ITEMS[s.itemId]?.artifact) ownedArtifacts.push({ st: s, loc: '🎒 随身背包' });
+    }
+    for (const s of this.save.safeBoxItems) {
+      if (ITEMS[s.itemId]?.artifact) ownedArtifacts.push({ st: s, loc: '🔒 安全箱' });
+    }
+    const alloyOwned = this.countOwnedItemEverywhere('precision_alloy');
+    const fmtArtStats = (a: NonNullable<ReturnType<typeof getEffectiveArtifactStats>>) =>
+      [
+        a.hpRegenPerSec > 0 ? `回血+${a.hpRegenPerSec}/s` : '',
+        a.speedBonus > 0 ? `移速+${Math.round(a.speedBonus * 100)}%` : '',
+        a.damageReductionBonus > 0 ? `减伤+${Math.round(a.damageReductionBonus * 100)}%` : '',
+        a.bonusWeightKg > 0 ? `负重+${a.bonusWeightKg}kg` : '',
+        a.radPerSec < 0 ? `消辐${a.radPerSec}/s` : a.radPerSec > 0 ? `辐射+${a.radPerSec}/s` : ''
+      ]
+        .filter(Boolean)
+        .join(' · ');
+    const artifactUpgradeHtml = `
+      <div class="panel-card" style="margin-bottom:12px; border-color:rgba(92,242,255,0.38);">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+          <div>
+            <strong style="font-size:15px; color:var(--pz-cyan);">✨ 神器共鸣升级台 (АРТЕФАКТЫ)</strong>
+            <div style="font-size:11px; color:var(--pz-muted); margin-top:2px;">
+              消耗卢布与【军工合金钢材】升级神器至 Lv.5：每级所有正面增益 <strong>+22%</strong>，辐射副作用 <strong>-14%</strong>（消辐神器效果 +22%）！
+            </div>
+          </div>
+          <span class="mat-chip">${pxItemIcon(ITEMS.precision_alloy, 13)} 合金 <strong>${alloyOwned}</strong></span>
+        </div>
+        ${
+          ownedArtifacts.length === 0
+            ? `<div style="font-size:12px; color:#7c8f99; padding:8px;">当前暂无持有神器，前往禁区异象囊（Artifact Pod）搜刮吧！</div>`
+            : `<div class="bp-grid">
+                ${ownedArtifacts
+                  .map(({ st, loc }) => {
+                    const def = ITEMS[st.itemId]!;
+                    const rm = RARITY_META[def.rarity];
+                    const lv = getArtifactLevel(st);
+                    const eff = getEffectiveArtifactStats(st)!;
+                    const cost = getArtifactUpgradeCost(st);
+                    const nextEff = cost ? getEffectiveArtifactStats({ ...st, artifactLv: cost.nextLv }) : null;
+                    const canUp = Boolean(cost && this.save.rubles >= cost.rubles && alloyOwned >= cost.alloy);
+                    return `
+                      <div class="bp-card" style="border-color:${rm.border}; background:${rm.bg};">
+                        <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+                          <div style="display:flex; align-items:center; gap:6px; min-width:0;">
+                            ${pxItemIcon(def, 20)}
+                            <div>
+                              <div style="font-size:13px; font-weight:900; color:${rm.color};">${def.cnName} <span style="color:#ffd97a;">Lv.${lv}/${MAX_ARTIFACT_LV}</span></div>
+                              <div style="font-size:10px; color:#9eb0bd;">${loc}</div>
+                            </div>
+                          </div>
+                        </div>
+                        <div style="font-size:11px; color:#d8e6f0; font-family:var(--pz-mono);">当前：${fmtArtStats(eff)}</div>
+                        ${nextEff ? `<div style="font-size:10px; color:#7ef0a6; font-family:var(--pz-mono);">升级：${fmtArtStats(nextEff)}</div>` : ''}
+                        ${
+                          cost
+                            ? `<button class="pz-btn ${canUp ? 'pz-btn-amber' : ''}" data-upgrade-artifact="${st.uid}" ${canUp ? '' : 'disabled'} style="width:100%; justify-content:center; padding:5px 8px; font-size:11px;">
+                                ✨ 升至 Lv.${cost.nextLv} (₽${cost.rubles.toLocaleString()}${cost.alloy > 0 ? ` + ${cost.alloy}合金` : ''})
+                              </button>`
+                            : `<div style="font-size:11px; color:#69e38a; text-align:center; font-weight:800;">✓ 已达最高共鸣等级 Lv.5</div>`
+                        }
+                      </div>
+                    `;
+                  })
+                  .join('')}
+              </div>`
+        }
+      </div>
+    `;
+
     return `
       <div class="panel-card trophy-cabinet-card" style="margin-bottom:12px;">
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
@@ -2603,6 +2689,8 @@ export class GameUI {
         </div>
         <div class="trophy-grid">${trophyCardsHtml}</div>
       </div>
+
+      ${artifactUpgradeHtml}
 
       <div class="inv-two-col">
         <div class="panel-card">
@@ -2965,6 +3053,40 @@ export class GameUI {
     this.root.querySelector('#btn-gun-autofit')?.addEventListener('click', () => this.autoFitBestModsToSelectedGun());
     this.root.querySelector('#btn-gun-detach-all')?.addEventListener('click', () => this.detachAllModsFromSelectedGun());
     this.root.querySelector('#btn-gun-salvage')?.addEventListener('click', () => this.salvageSelectedGun());
+
+    this.root.querySelectorAll('[data-upgrade-artifact]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const uid = (btn as HTMLElement).dataset.upgradeArtifact;
+        if (!uid) return;
+        const allStacks: ItemStack[] = [
+          ...(this.save.loadout.artifact1 ? [this.save.loadout.artifact1] : []),
+          ...(this.save.loadout.artifact2 ? [this.save.loadout.artifact2] : []),
+          ...this.save.stashItems,
+          ...this.save.backpackItems,
+          ...this.save.safeBoxItems
+        ];
+        const target = allStacks.find((s) => s.uid === uid);
+        if (!target || !ITEMS[target.itemId]?.artifact) return;
+        const cost = getArtifactUpgradeCost(target);
+        if (!cost) return;
+        if (this.save.rubles < cost.rubles) {
+          this.sound.playError();
+          this.showBunker('⚠️ 卢布不足，无法升级神器！');
+          return;
+        }
+        if (cost.alloy > 0 && this.countOwnedItemEverywhere('precision_alloy') < cost.alloy) {
+          this.sound.playError();
+          this.showBunker(`⚠️ 军工合金钢材不足（需要 ${cost.alloy} 个）！`);
+          return;
+        }
+        this.save.rubles -= cost.rubles;
+        if (cost.alloy > 0) this.consumeOwnedItemEverywhere('precision_alloy', cost.alloy);
+        target.artifactLv = cost.nextLv;
+        persistSave(this.save);
+        this.sound.playQuestComplete();
+        this.showBunker(`✨ 神器共鸣升级成功！【${ITEMS[target.itemId]?.cnName}】已升至 Lv.${cost.nextLv}/${MAX_ARTIFACT_LV}！`);
+      });
+    });
 
     this.root.querySelectorAll('[data-unlock-bp]').forEach((btn) => {
       btn.addEventListener('click', () => {

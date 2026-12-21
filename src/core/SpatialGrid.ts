@@ -119,6 +119,7 @@ export function getSafeBoxGridDims(save: PlayerSave): GridDims {
  */
 export function getBackpackGridDims(save: PlayerSave): GridDims {
   const bpId = save.loadout.backpack?.itemId;
+  if (bpId === 'raid_monolith_pack') return { cols: 6, rows: 8 }; // 48 cells — mythic red giant expedition pack!
   if (bpId === 'raid_6sh118') return { cols: 5, rows: 7 }; // 35 cells — portrait 5×7 fits cleanly with zero horizontal scroll!
   if (bpId === 'berkut_pack') return { cols: 6, rows: 4 }; // 24 cells
   if (bpId === 'hunter_pack') return { cols: 5, rows: 4 }; // 20 cells

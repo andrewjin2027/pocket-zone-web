@@ -233,7 +233,8 @@ export function rollContainerLoot(kind: ContainerKind, mult: number, zoneId: Zon
           { item: 'as_val', weight: 0.32 * mult },
           { item: 'vss_vintorez', weight: 0.32 * mult },
           { item: 'pkm_machinegun', weight: 0.2 * mult },
-          { item: 'exo_suit', weight: 0.22 * mult }
+          { item: 'exo_suit', weight: 0.22 * mult },
+          { item: 'raid_monolith_pack', weight: 0.28 * mult }
         );
       }
       const id = pickWeighted(safeTable);

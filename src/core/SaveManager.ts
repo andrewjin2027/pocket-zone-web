@@ -269,6 +269,39 @@ export function getBackpackSlotCapacity(save: PlayerSave): number {
   return d.cols * d.rows;
 }
 
+export const MAX_ARTIFACT_LV = 5;
+
+export function getArtifactLevel(st: ItemStack | null | undefined): number {
+  if (!st || !ITEMS[st.itemId]?.artifact) return 1;
+  return Math.max(1, Math.min(MAX_ARTIFACT_LV, st.artifactLv ?? 1));
+}
+
+export function getEffectiveArtifactStats(st: ItemStack): ArtifactStats | null {
+  const base = ITEMS[st.itemId]?.artifact;
+  if (!base) return null;
+  const lv = getArtifactLevel(st);
+  const posMult = 1 + (lv - 1) * 0.22;
+  const radMult =
+    base.radPerSec > 0 ? Math.max(0.44, 1 - (lv - 1) * 0.14) : 1 + (lv - 1) * 0.22;
+  return {
+    hpRegenPerSec: +(base.hpRegenPerSec * posMult).toFixed(2),
+    speedBonus: +(base.speedBonus * posMult).toFixed(3),
+    damageReductionBonus: +(base.damageReductionBonus * posMult).toFixed(3),
+    bonusWeightKg: +(base.bonusWeightKg * posMult).toFixed(1),
+    radPerSec: +(base.radPerSec * radMult).toFixed(2),
+    glowColor: base.glowColor
+  };
+}
+
+export function getArtifactUpgradeCost(st: ItemStack): { rubles: number; alloy: number; nextLv: number } | null {
+  const lv = getArtifactLevel(st);
+  if (lv >= MAX_ARTIFACT_LV) return null;
+  const rublesTable = [8000, 18000, 38000, 75000];
+  const alloyTable = [0, 1, 2, 4];
+  const idx = Math.max(0, Math.min(rublesTable.length - 1, lv - 1));
+  return { rubles: rublesTable[idx], alloy: alloyTable[idx], nextLv: lv + 1 };
+}
+
 export function getCombinedArtifactBonuses(save: PlayerSave): ArtifactStats {
   const acc: ArtifactStats = {
     hpRegenPerSec: 0,
@@ -280,7 +313,7 @@ export function getCombinedArtifactBonuses(save: PlayerSave): ArtifactStats {
   };
   for (const slot of [save.loadout.artifact1, save.loadout.artifact2]) {
     if (!slot) continue;
-    const art = ITEMS[slot.itemId]?.artifact;
+    const art = getEffectiveArtifactStats(slot);
     if (!art) continue;
     acc.hpRegenPerSec += art.hpRegenPerSec;
     acc.speedBonus += art.speedBonus;
@@ -298,6 +331,7 @@ export const TROPHY_ITEM_IDS: string[] = [
   'nuclear_blackbox',
   'military_radio',
   'keycard_red',
+  'raid_monolith_pack',
   'art_compass',
   'art_nightstar',
   'mod_optic_thermal'
@@ -353,6 +387,9 @@ export function getStackValueRubles(st: ItemStack | null): number {
   if (def.armor && st.durability !== undefined) {
     const ratio = 0.4 + 0.6 * (st.durability / def.armor.maxDurability);
     val = Math.round(def.price * ratio);
+  } else if (def.artifact) {
+    const lv = getArtifactLevel(st);
+    val = Math.round(def.price * (1 + (lv - 1) * 0.35));
   } else if (def.weapon) {
     const cond = getWeaponCondition(st);
     const ratio = 0.28 + 0.72 * (cond / 100);

@@ -160,6 +160,7 @@ export interface ItemStack {
   itemId: string;
   count: number;
   durability?: number; // For armor & weapon condition (0..100)
+  artifactLv?: number; // Artifact resonance upgrade level (1..5)
   mag?: number; // Loaded ammo inside weapon
   loadedAmmoId?: string; // Currently loaded ammo itemId (supports tiered ammo per caliber!)
   mods?: Partial<Record<ModSlot, string>>; // Installed attachment itemIds!

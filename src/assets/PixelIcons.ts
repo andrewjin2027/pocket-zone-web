@@ -651,6 +651,19 @@ function armorSvgBody(def: ItemDef): string {
 }
 
 function backpackSvgBody(id: string): string {
+  if (id === 'raid_monolith_pack') {
+    return `
+      <rect x="4" y="1" width="8" height="3" fill="#ff737d"/>
+      <rect x="2" y="3" width="12" height="12" fill="#8f1f2b"/>
+      <rect x="3" y="4" width="10" height="10" fill="#c93645"/>
+      <rect x="1" y="6" width="2" height="7" fill="#ffd966"/>
+      <rect x="13" y="6" width="2" height="7" fill="#ffd966"/>
+      <rect x="4" y="5" width="8" height="3" fill="#f06e7a"/>
+      <rect x="5" y="9" width="6" height="3" fill="#2b1418"/>
+      <rect x="7" y="8" width="2" height="2" fill="#ffe066"/>
+      <rect x="6" y="10" width="4" height="1" fill="#ff8f99"/>
+    `;
+  }
   const col =
     id === 'raid_6sh118' ? '#4f5e42' : id === 'berkut_pack' ? '#5e6b4a' : id === 'hunter_pack' ? '#70583c' : '#635d4f';
   const hi =

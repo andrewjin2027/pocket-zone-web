@@ -1362,6 +1362,22 @@ export const ITEMS: Record<string, ItemDef> = {
     shopUnlockedLevel: 7,
     backpack: { slots: 32, maxWeightKg: 56 }
   },
+  raid_monolith_pack: {
+    id: 'raid_monolith_pack',
+    cnName: '「石棺」绝密远征巨囊',
+    ruName: 'Рюкзак «Монолит-48»',
+    category: 'backpack',
+    rarity: 'mythic',
+    price: 168000,
+    weightKg: 2.6,
+    maxStack: 1,
+    searchSec: 1.4,
+    icon: '🎒',
+    shortTag: '大红 6×8/84kg',
+    description: '【绝密大红背囊】切尔诺贝利石棺特制碳纤巨囊！拥有惊人的 6×8（48 格）超大空间与 84 kg 负重上限，高阶禁区保险箱极稀有掉落！',
+    shopUnlockedLevel: 10,
+    backpack: { slots: 48, maxWeightKg: 84 }
+  },
 
   // ================= AMMO (同口径高低阶弹药：常规弹 vs 高阶穿甲弹!) =================
   ammo_9x18: {
