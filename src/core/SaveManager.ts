@@ -17,6 +17,8 @@ import {
 import { AmmoCaliber, ArtifactStats, ItemDef, ItemStack, ModSlot, PlayerSave, WeaponAffix, WeaponClass } from '../types/game';
 import {
   MAX_ARTIFACT_LV,
+  RARITY_DUR_MULT,
+  WEAPON_BASE_DURABILITY,
   getArtifactTier,
   getArtifactTierMeta,
   getGearDurLv,
@@ -64,30 +66,102 @@ export function createItemStack(itemId: string, count = 1, inspected = true): It
   };
   if (def?.weapon) {
     stack.mag = def.weapon.magSize;
-    stack.durability = 100;
+    stack.durVersion = 2;
+    stack.durability = getItemMaxDurability(stack);
   }
-  if (def?.armor) {
-    stack.durability = def.armor.maxDurability;
-  }
-  if (def?.helmet) {
-    stack.durability = def.helmet.maxDurability;
+  if (def?.armor || def?.helmet || def?.boots || def?.gloves) {
+    stack.durVersion = 2;
+    stack.durability = getItemMaxDurability(stack);
   }
   return stack;
 }
 
+export function getItemMaxDurability(st: ItemStack | null | undefined): number {
+  if (!st) return 0;
+  const def = ITEMS[st.itemId];
+  if (!def) return 0;
+  const rarMult = RARITY_DUR_MULT[def.rarity] ?? 1;
+  const rarRank =
+    def.rarity === 'mythic'
+      ? 5
+      : def.rarity === 'legendary'
+        ? 4
+        : def.rarity === 'epic'
+          ? 3
+          : def.rarity === 'rare'
+            ? 2
+            : def.rarity === 'uncommon'
+              ? 1
+              : 0;
+  if (def.weapon) {
+    const base = WEAPON_BASE_DURABILITY[def.weapon.weaponClass] ?? 1400;
+    const uDur = getWeaponStatLv(st, 'durability');
+    return Math.round(base * rarMult * (1 + uDur * 0.12));
+  }
+  if (def.armor) {
+    const lv = getGearDurLv(st);
+    return Math.round(def.armor.maxDurability * 4 * (0.9 + rarRank * 0.12) * (1 + lv * 0.12));
+  }
+  if (def.helmet) {
+    const lv = getGearDurLv(st);
+    return Math.round(def.helmet.maxDurability * 4 * (0.9 + rarRank * 0.12) * (1 + lv * 0.12));
+  }
+  if (def.boots) {
+    const lv = getGearDurLv(st);
+    return Math.round(600 * rarMult * (1 + lv * 0.12));
+  }
+  if (def.gloves) {
+    const lv = getGearDurLv(st);
+    return Math.round(300 * rarMult * (1 + lv * 0.12));
+  }
+  return 0;
+}
+
+export function getItemDurabilityNums(st: ItemStack | null | undefined): {
+  cur: number;
+  max: number;
+  pct: number;
+} {
+  const max = getItemMaxDurability(st);
+  if (!st || max <= 0) return { cur: 0, max: 0, pct: 100 };
+  const cur = Math.max(0, Math.min(max, Math.round(st.durability ?? max)));
+  return { cur, max, pct: Math.round((cur / max) * 100) };
+}
+
+export function migrateStackDurability(st: ItemStack | null | undefined): boolean {
+  if (!st || st.durVersion === 2) return false;
+  const def = ITEMS[st.itemId];
+  if (!def) return false;
+  if (def.weapon) {
+    const newMax = getItemMaxDurability(st);
+    const oldPct = Math.max(0, Math.min(100, st.durability ?? 100)) / 100;
+    st.durability = Math.round(oldPct * newMax);
+    st.durVersion = 2;
+    return true;
+  }
+  if (def.armor || def.helmet) {
+    const oldMax = def.armor?.maxDurability ?? def.helmet?.maxDurability ?? 100;
+    const oldPct = Math.max(0, Math.min(oldMax, st.durability ?? oldMax)) / Math.max(1, oldMax);
+    const newMax = getItemMaxDurability(st);
+    st.durability = Math.round(oldPct * newMax);
+    st.durVersion = 2;
+    return true;
+  }
+  if (def.boots || def.gloves) {
+    st.durability = getItemMaxDurability(st);
+    st.durVersion = 2;
+    return true;
+  }
+  return false;
+}
+
 export function getWeaponCondition(st: ItemStack | null): number {
   if (!st || !ITEMS[st.itemId]?.weapon) return 100;
-  if (st.durability === undefined) return 100;
-  return Math.max(0, Math.min(100, Math.round(st.durability)));
+  return getItemDurabilityNums(st).pct;
 }
 
 export function getEffectiveGearMaxDurability(st: ItemStack | null | undefined): number {
-  if (!st) return 0;
-  const def = ITEMS[st.itemId];
-  const base = def?.armor?.maxDurability ?? def?.helmet?.maxDurability ?? 0;
-  if (base <= 0) return 0;
-  const lv = getGearDurLv(st);
-  return Math.round(base * (1 + lv * 0.12));
+  return getItemMaxDurability(st);
 }
 
 export function getWeaponConditionMeta(cond: number): { label: string; color: string } {
@@ -97,14 +171,14 @@ export function getWeaponConditionMeta(cond: number): { label: string; color: st
   return { label: '破损·易卡壳', color: '#ff5c66' };
 }
 
-export function getWeaponRepairCost(st: ItemStack): { rubles: number; missing: number } {
+export function getWeaponRepairCost(st: ItemStack): { rubles: number; missing: number; cur: number; max: number } {
   const def = ITEMS[st.itemId];
-  if (!def?.weapon) return { rubles: 0, missing: 0 };
-  const cond = getWeaponCondition(st);
-  const missing = Math.max(0, 100 - cond);
-  if (missing === 0) return { rubles: 0, missing: 0 };
-  const rubles = Math.max(250, Math.round(def.price * 0.42 * (missing / 100)));
-  return { rubles, missing };
+  if (!def?.weapon) return { rubles: 0, missing: 0, cur: 0, max: 0 };
+  const d = getItemDurabilityNums(st);
+  const missing = Math.max(0, d.max - d.cur);
+  if (missing === 0) return { rubles: 0, missing: 0, cur: d.cur, max: d.max };
+  const rubles = Math.max(200, Math.round(def.price * 0.36 * (missing / Math.max(1, d.max))));
+  return { rubles, missing, cur: d.cur, max: d.max };
 }
 
 export function createDefaultSave(): PlayerSave {
@@ -196,6 +270,26 @@ export function loadPlayerSave(): PlayerSave {
         ? Array.from(new Set([...STARTER_BLUEPRINTS, ...parsed.unlockedBlueprints]))
         : [...STARTER_BLUEPRINTS]
     };
+
+    // Migrate legacy percentage durability stacks seamlessly to numeric durability (v2)!
+    let migratedDur = false;
+    for (const eq of [
+      loaded.loadout.primary,
+      loaded.loadout.secondary,
+      loaded.loadout.tertiary,
+      loaded.loadout.armor,
+      loaded.loadout.helmet,
+      loaded.loadout.boots,
+      loaded.loadout.gloves
+    ]) {
+      if (migrateStackDurability(eq)) migratedDur = true;
+    }
+    for (const list of [loaded.pocketSlots, loaded.backpackItems, loaded.safeBoxItems, loaded.stashItems]) {
+      for (const s of list) {
+        if (migrateStackDurability(s)) migratedDur = true;
+      }
+    }
+    if (migratedDur) persistSave(loaded);
 
     // One-time Gunsmith update gift for existing players so they immediately have mods & new rifle to test!
     if (!localStorage.getItem(GUNSMITH_GIFT_KEY)) {
@@ -480,11 +574,9 @@ export function getStackValueRubles(st: ItemStack | null): number {
   const def = ITEMS[st.itemId];
   if (!def) return 0;
   let val = def.price * st.count;
-  if (def.armor && st.durability !== undefined) {
-    const ratio = 0.4 + 0.6 * (st.durability / def.armor.maxDurability);
-    val = Math.round(def.price * ratio);
-  } else if (def.helmet && st.durability !== undefined) {
-    const ratio = 0.4 + 0.6 * (st.durability / def.helmet.maxDurability);
+  if ((def.armor || def.helmet || def.boots || def.gloves) && st.durability !== undefined) {
+    const d = getItemDurabilityNums(st);
+    const ratio = 0.4 + 0.6 * (d.cur / Math.max(1, d.max));
     val = Math.round(def.price * ratio);
   } else if (def.artifact) {
     const lv = getArtifactLevel(st);

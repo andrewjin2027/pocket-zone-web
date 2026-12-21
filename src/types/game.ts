@@ -217,8 +217,9 @@ export interface ItemStack {
   uid: string;
   itemId: string;
   count: number;
-  durability?: number; // For armor & weapon condition (0..effectiveMax)
-  durLv?: number; // Armor / helmet durability reinforcement level (0..10)!
+  durability?: number; // Numeric durability (0..effectiveMax, e.g. 2000/3500)
+  durVersion?: number; // Schema version (2 = numeric durability scale)
+  durLv?: number; // Armor / helmet / boots / gloves durability reinforcement level (0..10)!
   artifactLv?: number; // Artifact resonance upgrade level (1..10)
   artifactTier?: ArtifactQualityTier; // 0=神器碎片 .. 3=普通 .. 8=创世神器
   mag?: number; // Loaded ammo inside weapon

@@ -25,7 +25,9 @@ import {
   getEffectiveGearMaxDurability,
   getHideoutUpgradeDiscountMult,
   getItemBaseGridSize,
+  getItemDurabilityNums,
   getItemGridSize,
+  getItemMaxDurability,
   getMaxCarryWeightKg,
   getMaxPlayerHp,
   getSafeBoxGridDims,
@@ -601,14 +603,12 @@ export class GameUI {
 
     const subTag =
       eff && st.mag !== undefined
-        ? `${eff.classCn} · 弹匣${st.mag}/${eff.magSize} · 耐久${getWeaponCondition(st)}%`
+        ? `${eff.classCn} · 弹匣${st.mag}/${eff.magSize} · 耐久${getItemDurabilityNums(st).cur}/${getItemDurabilityNums(st).max}`
         : def.attachment
           ? `配件槽: ${def.attachment.slotCn}`
-          : def.armor && st.durability !== undefined
-            ? `耐久 ${st.durability}/${def.armor.maxDurability}`
-            : def.helmet && st.durability !== undefined
-              ? `耐久 ${st.durability}/${def.helmet.maxDurability}`
-              : def.artifact
+          : (def.armor || def.helmet || def.boots || def.gloves) && st.durability !== undefined
+            ? `耐久 ${getItemDurabilityNums(st).cur}/${getItemDurabilityNums(st).max}`
+            : def.artifact
               ? `${getArtifactTierMeta(getArtifactTier(st)).shortName} · Lv.${getArtifactLevel(st)}/${MAX_ARTIFACT_LV}`
               : st.count > 1
               ? `数量 ×${st.count}`
@@ -792,13 +792,13 @@ export class GameUI {
             : 'sp-shape-unit';
     const compact = w === 1 && h === 1;
 
-    const wCond = def.weapon ? getWeaponCondition(st) : null;
-    const wMeta = wCond !== null ? getWeaponConditionMeta(wCond) : null;
+    const wDurNums = def.weapon || def.armor || def.helmet || def.boots || def.gloves ? getItemDurabilityNums(st) : null;
+    const wMeta = def.weapon && wDurNums ? getWeaponConditionMeta(wDurNums.pct) : null;
     return `
       <div class="sp-item ${shapeCls} ${isSel ? 'sp-selected' : ''} ${def.rarity === 'mythic' ? 'mythic-pulse' : ''}"
         draggable="true"
         data-grid-item="${zone}:${st.uid}"
-        title="${def.cnName} (${w}×${h})${wCond !== null ? ` · 耐久 ${wCond}% (${wMeta!.label})` : ''} · 估值 ₽${val.toLocaleString()} · ${zone === 'container' ? '点击选中 / 拖拽入包 / 双击快捷拾取' : '点击选中 / 拖拽摆放 / 按R旋转'}"
+        title="${def.cnName} (${w}×${h})${wDurNums ? ` · 耐久 ${wDurNums.cur}/${wDurNums.max}${wMeta ? ` (${wMeta.label})` : ''}` : ''} · 估值 ₽${val.toLocaleString()} · ${zone === 'container' ? '点击选中 / 拖拽入包 / 双击快捷拾取' : '点击选中 / 拖拽摆放 / 按R旋转'}"
         style="grid-column:${gx + 1} / span ${w}; grid-row:${gy + 1} / span ${h}; background:${rm.bg}; border-color:${isSel ? '#ffe266' : rm.border};">
         <div class="sp-item-top">
           ${st.count > 1 ? `<span class="sp-item-qty">×${st.count}</span>` : ''}
@@ -808,7 +808,7 @@ export class GameUI {
           <div class="sp-item-icon">${pxItemIcon(def, compact ? 18 : def.weapon && (w >= 3 || h >= 3) ? 26 : w >= 2 && h >= 2 ? 28 : 22, Boolean(def.weapon && (w >= 2 || h >= 2)), Boolean(st.rotated && def.weapon))}</div>
           <div class="sp-item-meta">
             <div class="sp-item-name" style="color:${rm.color};">${def.cnName}</div>
-            ${!compact ? `<div class="sp-item-val">${wCond !== null && wCond < 85 ? `<span style="color:${wMeta!.color};">${wCond}%</span> · ` : ''}₽${val >= 1000 ? `${(val / 1000).toFixed(val >= 10000 ? 0 : 1)}k` : val}</div>` : ''}
+            ${!compact ? `<div class="sp-item-val">${wDurNums && wDurNums.pct < 85 ? `<span style="color:${wMeta ? wMeta.color : '#ffd24c'};">${wDurNums.cur}/${wDurNums.max}</span> · ` : ''}₽${val >= 1000 ? `${(val / 1000).toFixed(val >= 10000 ? 0 : 1)}k` : val}</div>` : ''}
           </div>
         </div>
       </div>
@@ -1270,7 +1270,7 @@ export class GameUI {
                   : ''
               }
               <div style="display:flex; justify-content:space-between; align-items:center; font-size:10px; gap:4px; flex-wrap:wrap; margin-top:auto;">
-                <span style="white-space:nowrap;">${def.armor && st.durability !== undefined ? `耐久 ${st.durability}/${def.armor.maxDurability}` : def.helmet && st.durability !== undefined ? `耐久 ${st.durability}/${def.helmet.maxDurability}` : eff ? `弹匣 ${st.mag ?? eff.magSize}/${eff.magSize}` : def.shortTag}</span>
+                <span style="white-space:nowrap;">${(def.armor || def.helmet || def.boots || def.gloves) && st.durability !== undefined ? `耐久 ${getItemDurabilityNums(st).cur}/${getItemDurabilityNums(st).max}` : eff ? `弹匣 ${st.mag ?? eff.magSize}/${eff.magSize}` : def.shortTag}</span>
                 <div style="display:flex; gap:4px;">
                   ${eff ? `<button class="pz-btn pz-btn-amber" data-open-gunsmith="${st.uid}" style="padding:2px 6px; font-size:10px; display:inline-flex; align-items:center; gap:3px;">${pxIcon('wrench', 10)} 改装</button>` : ''}
                   <button class="pz-btn" data-unequip="${slotKey}" style="padding:2px 6px; font-size:10px;">卸下</button>
@@ -1775,14 +1775,14 @@ export class GameUI {
                 const rm = RARITY_META[def.rarity];
                 const eff = computeWeaponStats(st)!;
                 const clsMeta = WEAPON_CLASS_META[eff.weaponClass];
-                const cond = getWeaponCondition(st);
-                const cMeta = getWeaponConditionMeta(cond);
+                const dNums = getItemDurabilityNums(st);
+                const cMeta = getWeaponConditionMeta(dNums.pct);
                 const isSel = st.uid === gunStack.uid;
                 return `
                   <div class="gun-select-item ${isSel ? 'selected' : ''}" data-select-gun="${st.uid}">
                     <div style="display:flex; justify-content:space-between; align-items:center; font-size:10px; color:var(--pz-muted); font-family:var(--pz-mono);">
                       <span>${locationLabel}</span>
-                      <span style="color:${cMeta.color}; font-weight:800;">耐久 ${cond}% (${cMeta.label})</span>
+                      <span style="color:${cMeta.color}; font-weight:800;">耐久 ${dNums.cur}/${dNums.max} (${cMeta.label})</span>
                     </div>
                     <div style="font-size:13px; font-weight:800; color:${rm.color}; margin-top:4px; display:flex; align-items:center; gap:5px;">
                       ${pxIcon(clsMeta.icon, 14)}
@@ -1841,19 +1841,20 @@ export class GameUI {
                 </div>
               </div>
               ${(() => {
-                const gCond = getWeaponCondition(gunStack);
+                const gNums = getItemDurabilityNums(gunStack);
+                const gCond = gNums.pct;
                 const gMeta = getWeaponConditionMeta(gCond);
                 const rep = getWeaponRepairCost(gunStack);
                 const hasBoltParts = this.countOwnedItemEverywhere('scrap_bolts') > 0;
-                const finalCost = hasBoltParts ? Math.max(180, Math.round(rep.rubles * 0.7)) : rep.rubles;
+                const finalCost = hasBoltParts ? Math.max(150, Math.round(rep.rubles * 0.7)) : rep.rubles;
                 return `
                   <div style="margin-top:8px; padding:7px 9px; background:rgba(0,0,0,0.34); border-radius:5px; border:1px solid rgba(110,145,120,0.35);">
                     <div style="display:flex; justify-content:space-between; align-items:center; font-size:11px; gap:8px; flex-wrap:wrap;">
-                      <span>${pxIcon('wrench', 12)} 枪械耐久：<strong style="color:${gMeta.color};">${gCond}% (${gMeta.label})</strong> ${gCond < 35 ? '<span style="color:#d95a63;">易卡壳</span>' : gCond < 55 ? '<span style="color:#e6b44c;">精度略降</span>' : ''}</span>
+                      <span>${pxIcon('wrench', 12)} 枪械耐久：<strong style="color:${gMeta.color};">${gNums.cur}/${gNums.max} (${gMeta.label})</strong> ${gCond < 25 ? '<span style="color:#d95a63;">易卡壳</span>' : gCond < 45 ? '<span style="color:#e6b44c;">精度略降</span>' : ''}</span>
                       ${
                         rep.missing > 0
                           ? `<button class="pz-btn ${this.save.rubles >= finalCost ? 'pz-btn-amber' : ''}" data-repair-gun="${gunStack.uid}" ${this.save.rubles < finalCost ? 'disabled' : ''} style="padding:3px 9px; font-size:11px; display:inline-flex; align-items:center; gap:4px;">
-                              ${pxIcon('wrench', 11)} 修复至100% (₽${finalCost.toLocaleString()}${hasBoltParts ? ' · 7折' : ''})
+                              ${pxIcon('wrench', 11)} 修复至满 (₽${finalCost.toLocaleString()}${hasBoltParts ? ' · 7折' : ''})
                             </button>`
                           : `<span style="color:#69c983; font-size:11px; font-weight:700;">✓ 机械状态完美</span>`
                       }
@@ -2041,7 +2042,7 @@ export class GameUI {
                 case 'mobility':
                   return `${Math.round(eff.moveSpeedMult * 100)}%`;
                 case 'durability':
-                  return `${Math.round((eff.wearMult ?? 1) * 100)}%磨损`;
+                  return `${getItemDurabilityNums(gunStack).cur}/${getItemDurabilityNums(gunStack).max}`;
               }
             };
             const canAfford = Boolean(
@@ -2170,6 +2171,8 @@ export class GameUI {
     const gearDurEntries: Array<{ st: ItemStack; loc: string }> = [];
     if (this.save.loadout.armor) gearDurEntries.push({ st: this.save.loadout.armor, loc: '🟢 已穿戴·护甲' });
     if (this.save.loadout.helmet) gearDurEntries.push({ st: this.save.loadout.helmet, loc: '🟢 已佩戴·头盔' });
+    if (this.save.loadout.boots) gearDurEntries.push({ st: this.save.loadout.boots, loc: '🟢 已穿戴·战靴' });
+    if (this.save.loadout.gloves) gearDurEntries.push({ st: this.save.loadout.gloves, loc: '🟢 已佩戴·手套' });
     for (const [arr, loc] of [
       [this.save.stashItems, '仓库'],
       [this.save.backpackItems, '背包'],
@@ -2177,7 +2180,7 @@ export class GameUI {
     ] as Array<[ItemStack[], string]>) {
       for (const st of arr) {
         const d = ITEMS[st.itemId];
-        if (d?.armor || d?.helmet) gearDurEntries.push({ st, loc });
+        if (d?.armor || d?.helmet || d?.boots || d?.gloves) gearDurEntries.push({ st, loc });
       }
     }
     const gearDurCardsHtml = gearDurEntries
@@ -2185,9 +2188,10 @@ export class GameUI {
         const d = ITEMS[st.itemId]!;
         const rm = RARITY_META[d.rarity];
         const lv = getGearDurLv(st);
-        const maxDur = getEffectiveGearMaxDurability(st);
-        const curDur = Math.min(maxDur, Math.round(st.durability ?? maxDur));
-        const nextMax = Math.round((d.armor?.maxDurability ?? d.helmet?.maxDurability ?? 100) * (1 + (lv + 1) * 0.12));
+        const nums = getItemDurabilityNums(st);
+        const maxDur = nums.max;
+        const curDur = nums.cur;
+        const nextMax = getItemMaxDurability({ ...st, durLv: lv + 1 });
         const rawCost = getGearDurUpgradeCost(lv);
         const cost = rawCost ? { ...rawCost, rubles: Math.round(rawCost.rubles * upgDiscMult) } : null;
         const canUp = Boolean(
@@ -2199,7 +2203,8 @@ export class GameUI {
         );
         const missing = Math.max(0, maxDur - curDur);
         const repairCost = missing > 0 ? Math.max(150, Math.round(d.price * 0.25 * (missing / Math.max(1, maxDur)))) : 0;
-        const pct = maxDur > 0 ? Math.round((curDur / maxDur) * 100) : 0;
+        const pct = nums.pct;
+        const wearHint = d.boots ? '行进磨损' : d.gloves ? '换弹磨损' : '受击磨损';
         return `
           <div style="background:${rm.bg}; border:1px solid ${rm.border}; border-radius:2px; padding:8px; display:flex; flex-direction:column; gap:5px;">
             <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
@@ -2213,7 +2218,7 @@ export class GameUI {
               <div class="bar-fill" style="width:${pct}%; background:${pct < 35 ? '#e06358' : '#69c983'};"></div>
             </div>
             <div style="font-size:10px; color:#d2dfe8; font-family:var(--pz-mono);">
-              耐久 ${curDur}/${maxDur}${cost ? ` <span style="color:#7ef0a6;">→ 上限 ${nextMax}</span>` : ''} · 受击磨损-${lv * 5}%
+              耐久 ${curDur}/${maxDur}${cost ? ` <span style="color:#7ef0a6;">→ 上限 ${nextMax}</span>` : ''} · ${wearHint}-${lv * 5}%
             </div>
             <div style="display:flex; gap:5px;">
               ${
@@ -2273,9 +2278,9 @@ export class GameUI {
 
           <div class="panel-card">
             <div style="margin-bottom:10px;">
-              <strong style="font-size:15px; color:#f0b86e;">🛡️ 防弹衣与头盔耐久强化（每件最高 Lv.10 · 上限+12%/级 · 磨损-5%/级）</strong>
+              <strong style="font-size:15px; color:#f0b86e;">🛡️ 防具与战术装备耐久强化（护甲/头盔/战靴/手套 · 最高 Lv.10）</strong>
               <div style="font-size:11px; color:var(--pz-muted); margin-top:2px;">
-                同时已全面下调局内枪械/护甲/头盔基础磨损速度约 60%，强化耐久后更抗造、省修费！
+                全部装备改用<strong>真实数值耐久（cur/max，随稀有度提升）</strong>；战靴按移动距离磨损、手套按换弹磨损。每级强化上限 +12%、磨损 -5%！
               </div>
             </div>
             ${
@@ -3922,6 +3927,8 @@ export class GameUI {
     const findOwnedGear = (uid: string): ItemStack | null => {
       if (this.save.loadout.armor?.uid === uid) return this.save.loadout.armor;
       if (this.save.loadout.helmet?.uid === uid) return this.save.loadout.helmet;
+      if (this.save.loadout.boots?.uid === uid) return this.save.loadout.boots;
+      if (this.save.loadout.gloves?.uid === uid) return this.save.loadout.gloves;
       for (const list of [this.save.stashItems, this.save.backpackItems, this.save.safeBoxItems]) {
         const found = list.find((x) => x.uid === uid);
         if (found) return found;
@@ -3936,7 +3943,7 @@ export class GameUI {
         const st = findOwnedGear(uid);
         if (!st) return;
         const d = ITEMS[st.itemId];
-        if (!d?.armor && !d?.helmet) return;
+        if (!d?.armor && !d?.helmet && !d?.boots && !d?.gloves) return;
         const curLv = getGearDurLv(st);
         const rawCost = getGearDurUpgradeCost(curLv);
         const cost = rawCost
@@ -3974,7 +3981,7 @@ export class GameUI {
         const st = findOwnedGear(uid);
         if (!st) return;
         const d = ITEMS[st.itemId];
-        if (!d?.armor && !d?.helmet) return;
+        if (!d?.armor && !d?.helmet && !d?.boots && !d?.gloves) return;
         const maxDur = getEffectiveGearMaxDurability(st);
         const curDur = Math.round(st.durability ?? maxDur);
         const missing = Math.max(0, maxDur - curDur);
@@ -4021,7 +4028,12 @@ export class GameUI {
         if (cost.bolts > 0) this.consumeOwnedItemEverywhere('scrap_bolts', cost.bolts);
         if (cost.alloy > 0) this.consumeOwnedItemEverywhere('precision_alloy', cost.alloy);
         if (!st.gunUpgrades) st.gunUpgrades = {};
+        const prevMaxDur = key === 'durability' ? getItemMaxDurability(st) : 0;
         st.gunUpgrades[key] = cost.nextLv;
+        if (key === 'durability') {
+          const newMaxDur = getItemMaxDurability(st);
+          st.durability = Math.min(newMaxDur, (st.durability ?? prevMaxDur) + Math.max(0, newMaxDur - prevMaxDur));
+        }
         const eff = computeWeaponStats(st)!;
         if (key === 'mag' && (st.mag ?? 0) > eff.magSize) st.mag = eff.magSize;
         persistSave(this.save);
@@ -4385,11 +4397,13 @@ export class GameUI {
         }
         this.save.rubles -= cost;
         if (hasBolt) this.consumeOwnedItemEverywhere('scrap_bolts', 1);
-        entry.st.durability = 100;
+        const maxGunDur = getItemMaxDurability(entry.st);
+        entry.st.durability = maxGunDur;
+        entry.st.durVersion = 2;
         persistSave(this.save);
         this.sound.playReload('rifle');
         this.showBunker(
-          `🛠️ 已将【${ITEMS[entry.st.itemId]?.cnName}】修复至 100% 全新耐久！（花费 ₽${cost.toLocaleString()}${hasBolt ? ' + 1 废金属零件' : ''}）`
+          `🛠️ 已将【${ITEMS[entry.st.itemId]?.cnName}】修复至 ${maxGunDur}/${maxGunDur} 全新耐久！（花费 ₽${cost.toLocaleString()}${hasBolt ? ' + 1 废金属零件' : ''}）`
         );
       });
     });
@@ -5257,8 +5271,13 @@ export class GameUI {
     const isTouch = this.isTouchControlsEnabled();
     if (d.weaponBtn) {
       const clsMeta = h.weaponClass ? WEAPON_CLASS_META[h.weaponClass] : null;
-      const condTag = h.weaponDurability < 95 ? ` (${h.weaponDurability}%)` : '';
-      const wSig = `${h.weaponJammed ? 1 : 0}:${h.weaponClass ?? ''}:${h.weaponName}:${h.weaponDurability}:${h.steadyAimLocked ? 1 : 0}:${h.weaponBurstTag}`;
+      const condTag =
+        h.weaponDurMax && h.weaponDurCur !== undefined
+          ? ` (${h.weaponDurCur}/${h.weaponDurMax})`
+          : h.weaponDurability < 95
+            ? ` (${h.weaponDurability}%)`
+            : '';
+      const wSig = `${h.weaponJammed ? 1 : 0}:${h.weaponClass ?? ''}:${h.weaponName}:${h.weaponDurCur ?? h.weaponDurability}:${h.steadyAimLocked ? 1 : 0}:${h.weaponBurstTag}`;
       if (d.weaponBtn.dataset.sig !== wSig) {
         d.weaponBtn.dataset.sig = wSig;
         if (h.weaponJammed) {
@@ -5588,11 +5607,9 @@ export class GameUI {
       const rm = def ? RARITY_META[def.rarity] : null;
       const sub =
         def && st
-          ? def.weapon
-            ? `耐久${getWeaponCondition(st)}%`
-            : def.armor
-              ? `耐久${st.durability ?? 0}/${def.armor.maxDurability}`
-              : def.shortTag
+          ? def.weapon || def.armor || def.helmet || def.boots || def.gloves
+            ? `耐久${getItemDurabilityNums(st).cur}/${getItemDurabilityNums(st).max}`
+            : def.shortTag
           : '空位';
       return `
         <div class="paperdoll-slot" style="${rm ? `border-color:${rm.border}; background:${rm.bg};` : ''}">

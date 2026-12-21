@@ -25,7 +25,7 @@ export const WEAPON_UPGRADE_STAT_LIST: WeaponUpgradeStatMeta[] = [
   { key: 'mag', label: '弹匣容量', shortTag: '弹匣', color: '#a882e8', effectPerLv: '+4%/级' },
   { key: 'noise', label: '消音 / 降噪', shortTag: '降噪', color: '#67c4d1', effectPerLv: '噪音-4.5%/级' },
   { key: 'mobility', label: '机动 / 人体工学', shortTag: '机动', color: '#7cc994', effectPerLv: '移速+1.2%/级' },
-  { key: 'durability', label: '耐用 / 抗磨损', shortTag: '耐用', color: '#f0b86e', effectPerLv: '磨损-7%/级' }
+  { key: 'durability', label: '耐用 / 耐久上限', shortTag: '耐用', color: '#f0b86e', effectPerLv: '上限+12%·磨损-7%' }
 ];
 
 export function getWeaponStatLv(st: ItemStack | null | undefined, key: WeaponUpgradeStatKey): number {
@@ -154,8 +154,26 @@ export function formatAttachmentSummary(att: AttachmentStats): string {
   return parts.join(' · ') || '基础改装';
 }
 
-// ===================== 2.5 ARMOR / HELMET DURABILITY REINFORCEMENT (Lv.0..10) =====================
+// ===================== 2.5 NUMERIC DURABILITY & GEAR REINFORCEMENT (Lv.0..10) =====================
 export const MAX_GEAR_DUR_LV = 10;
+
+export const RARITY_DUR_MULT: Record<string, number> = {
+  common: 1.0,
+  uncommon: 1.25,
+  rare: 1.55,
+  epic: 1.95,
+  legendary: 2.45,
+  mythic: 3.1
+};
+
+export const WEAPON_BASE_DURABILITY: Record<string, number> = {
+  pistol: 1200,
+  shotgun: 950,
+  smg: 1650,
+  ar: 1850,
+  sniper: 1050,
+  lmg: 2500
+};
 
 export function getGearDurLv(st: ItemStack | null | undefined): number {
   if (!st) return 0;

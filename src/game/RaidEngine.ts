@@ -26,6 +26,7 @@ import {
   getContainerGridDims,
   getCurrentCarryWeightKg,
   getDefaultAmmoIdForCaliber,
+  getItemDurabilityNums,
   getItemGridSize,
   getMaxCarryWeightKg,
   getMaxPlayerHp,
@@ -214,6 +215,8 @@ export interface RaidHudState {
   weaponName: string;
   weaponClass: WeaponClass | null;
   weaponDurability: number;
+  weaponDurCur?: number;
+  weaponDurMax?: number;
   weaponJammed: boolean;
   steadyAimLocked: boolean;
   weaponBurstTag: string;
@@ -308,6 +311,7 @@ export class RaidEngine {
   private anomTrailTick = 0;
   private currentFootTile: TileKind = 'grass';
   private terrainHazardTimer = 0;
+  private bootsDistAccumPx = 0;
   private rubbleNoiseCooldown = 0;
   private lastShotTime = -10;
   // Tactile weapon-class gunfeel & dynamic pixel crosshair state
@@ -2778,6 +2782,26 @@ export class RaidEngine {
       (this.isDowned ? 0.65 : 1.0) *
       overWeightPenalty;
     const moveSpeed = (wantsSprint ? baseSpeed * 1.38 : this.medTimer > 0 ? baseSpeed * 0.65 : baseSpeed);
+    // Boots numeric durability wear based on traveled distance (sprinting wears faster!)
+    if (isMoving && this.save.loadout.boots && activeBoots) {
+      const bStack = this.save.loadout.boots;
+      const bDur = getItemDurabilityNums(bStack);
+      if (bDur.cur > 0) {
+        const approxPx = moveSpeed * dt * (wantsSprint ? 1.65 : 0.75);
+        this.bootsDistAccumPx += approxPx;
+        if (this.bootsDistAccumPx >= 480) {
+          this.bootsDistAccumPx -= 480;
+          const bWearMult = Math.max(0.5, 1 - (bStack.durLv ?? 0) * 0.05);
+          if (Math.random() < bWearMult) {
+            const next = Math.max(0, bDur.cur - 1);
+            bStack.durability = next;
+            if (next === 0) {
+              this.pushToast(`⚠️ 【${ITEMS[bStack.itemId]?.cnName ?? '战靴'}】鞋底磨穿耐久归零，机动加成失效！`);
+            }
+          }
+        }
+      }
+    }
     this.playerIsMoving = isMoving;
     this.playerIsSprinting = wantsSprint;
     this.stillTimer = isMoving ? 0 : Math.min(2.0, this.stillTimer + dt);
@@ -3201,6 +3225,20 @@ export class RaidEngine {
     const gloveReloadMult = Math.max(0.65, 1 - (this.getActiveGlovesDef()?.reloadSpeedBonus ?? 0));
     const gymReloadMult = Math.max(0.85, 1 - (this.save.hideout.gymLv ?? 0) * 0.04);
     const adjReload = Math.max(0.45, eff.reloadTime * gloveReloadMult * gymReloadMult * Math.pow(0.86, fastHands));
+    // Gloves numeric durability wear on reloading!
+    const gStack = this.save.loadout.gloves;
+    if (gStack && ITEMS[gStack.itemId]?.gloves) {
+      const gDur = getItemDurabilityNums(gStack);
+      if (gDur.cur > 0) {
+        const gWearMult = Math.max(0.5, 1 - (gStack.durLv ?? 0) * 0.05);
+        const drop = Math.max(0, Math.round(2 * gWearMult) || (Math.random() < gWearMult ? 1 : 0));
+        const nextG = Math.max(0, gDur.cur - drop);
+        gStack.durability = nextG;
+        if (nextG === 0 && gDur.cur > 0) {
+          this.pushToast(`⚠️ 【${ITEMS[gStack.itemId]?.cnName ?? '手套'}】磨损破损耐久归零，换弹/精准加成失效！`);
+        }
+      }
+    }
     this.reloadDuration = adjReload;
     this.reloadTimer = adjReload;
     this.sound.playReload(eff.soundKind);
@@ -3278,18 +3316,15 @@ export class RaidEngine {
     if (this.autopilotActive) {
       this.autoPilot.logger.recordShot();
     }
-    const curDur = st.durability ?? 100;
-    const wearPerShot =
-      (eff.soundKind === 'heavy'
-        ? 0.11
-        : eff.soundKind === 'shotgun'
-          ? 0.1
-          : eff.automatic
-            ? 0.055
-            : 0.08) * (eff.wearMult ?? 1) * (this.getActiveGlovesDef()?.wearMult ?? 1);
-    st.durability = Math.max(0, +(curDur - wearPerShot).toFixed(2));
-    if (curDur < 25) {
-      const jamProb = Math.min(0.14, (25 - curDur) * 0.0045);
+    const wDurNums = getItemDurabilityNums(st);
+    const curDurPct = wDurNums.pct;
+    const baseShotWear =
+      eff.soundKind === 'heavy' ? 2.2 : eff.soundKind === 'shotgun' ? 2.0 : eff.automatic ? 1.0 : 1.4;
+    const wearPerShot = baseShotWear * (eff.wearMult ?? 1) * (this.getActiveGlovesDef()?.wearMult ?? 1);
+    const intWear = Math.floor(wearPerShot) + (Math.random() < wearPerShot - Math.floor(wearPerShot) ? 1 : 0);
+    st.durability = Math.max(0, wDurNums.cur - intWear);
+    if (curDurPct < 25) {
+      const jamProb = Math.min(0.14, (25 - curDurPct) * 0.0045);
       if (Math.random() < jamProb) {
         this.weaponJammed = true;
         this.fireCooldown = 0.3;
@@ -3323,7 +3358,7 @@ export class RaidEngine {
     }
     this.lastFireElapsed = this.elapsed;
 
-    const effSpread = this.computeEffectiveSpreadDeg(eff, curDur) * (this.getActiveGlovesDef()?.spreadMult ?? 1);
+    const effSpread = this.computeEffectiveSpreadDeg(eff, curDurPct) * (this.getActiveGlovesDef()?.spreadMult ?? 1);
     this.currentDynamicSpreadDeg = effSpread;
     const isSteadyShot = cls === 'sniper' && this.stillTimer >= 0.35;
 
@@ -3565,12 +3600,14 @@ export class RaidEngine {
 
   private getActiveBootsDef(): import('../types/game').BootsStats | null {
     const st = this.save.loadout.boots;
-    return st ? (ITEMS[st.itemId]?.boots ?? null) : null;
+    if (!st || (st.durability !== undefined && st.durability <= 0)) return null;
+    return ITEMS[st.itemId]?.boots ?? null;
   }
 
   private getActiveGlovesDef(): import('../types/game').GlovesStats | null {
     const st = this.save.loadout.gloves;
-    return st ? (ITEMS[st.itemId]?.gloves ?? null) : null;
+    if (!st || (st.durability !== undefined && st.durability <= 0)) return null;
+    return ITEMS[st.itemId]?.gloves ?? null;
   }
 
   private getActiveHelmetDef(): import('../types/game').HelmetStats | null {
@@ -3652,7 +3689,7 @@ export class RaidEngine {
     if (this.save.loadout.armor && (this.save.loadout.armor.durability ?? 0) > 0) {
       const aDurLv = this.save.loadout.armor.durLv ?? 0;
       const aDurWearMult = Math.max(0.5, 1 - aDurLv * 0.05);
-      const wear = Math.max(2, Math.round((boltWeakened ? 5 : 11) * (1 - totalResist * 0.65) * aDurWearMult));
+      const wear = Math.max(4, Math.round((boltWeakened ? 16 : 36) * (1 - totalResist * 0.65) * aDurWearMult));
       this.save.loadout.armor.durability = Math.max(0, (this.save.loadout.armor.durability ?? 0) - wear);
     }
 
@@ -5556,10 +5593,10 @@ export class RaidEngine {
       const aDurLv = armorStack.durLv ?? 0;
       wearMult *= Math.max(0.5, 1 - aDurLv * 0.05);
       reduction += effectiveArmorRed;
-      const prevDur = armorStack.durability ?? armorDef.maxDurability;
-      const nextDur = Math.max(0, prevDur - Math.max(1, Math.ceil(rawDmg * wearMult)));
+      const aNums = getItemDurabilityNums(armorStack);
+      const nextDur = Math.max(0, aNums.cur - Math.max(1, Math.round(rawDmg * wearMult * 2.8)));
       armorStack.durability = nextDur;
-      if (prevDur > 0 && nextDur === 0) {
+      if (aNums.cur > 0 && nextDur === 0) {
         this.pushToast(`⚠️ 警告：【${ITEMS[armorStack.itemId]?.cnName ?? '护甲'}】耐久归零已破损，失去防弹减伤！`);
       }
     }
@@ -5569,10 +5606,10 @@ export class RaidEngine {
       reduction += helmetDef.damageReduction;
       const hDurLv = helmetStack.durLv ?? 0;
       const hWearMult = 0.10 * Math.max(0.5, 1 - hDurLv * 0.05);
-      const prevH = helmetStack.durability ?? helmetDef.maxDurability;
-      const nextH = Math.max(0, prevH - Math.max(1, Math.ceil(rawDmg * hWearMult)));
+      const hNums = getItemDurabilityNums(helmetStack);
+      const nextH = Math.max(0, hNums.cur - Math.max(1, Math.round(rawDmg * hWearMult * 3.0)));
       helmetStack.durability = nextH;
-      if (prevH > 0 && nextH === 0) {
+      if (hNums.cur > 0 && nextH === 0) {
         this.pushToast(`⚠️ 警告：【${ITEMS[helmetStack.itemId]?.cnName ?? '头盔'}】耐久归零，电子眼/红外/防弹功能已离线！`);
       }
     }
@@ -6234,8 +6271,8 @@ export class RaidEngine {
       radiation: Math.round(this.radiation),
       bleeding: this.bleeding,
       poisoned: this.poisonTimer > 0,
-      armorDurability: armorSt?.durability ?? 0,
-      armorMax: armorDef?.maxDurability ?? 0,
+      armorDurability: armorSt ? getItemDurabilityNums(armorSt).cur : 0,
+      armorMax: armorSt ? getItemDurabilityNums(armorSt).max : 0,
       armorRadPct: armorDef && (armorSt?.durability ?? 0) > 0 ? Math.round(armorDef.radProtection * 100) : 0,
       armorBleedPct: armorDef && (armorSt?.durability ?? 0) > 0 ? Math.round(armorDef.bleedProtection * 100) : 0,
       armorPoisonPct: armorDef && (armorSt?.durability ?? 0) > 0 ? Math.round(armorDef.poisonProtection * 100) : 0,
@@ -6247,6 +6284,8 @@ export class RaidEngine {
       weaponName: wDef ? `${wDef.cnName}${modBadges ? ` ${modBadges}` : ''}` : '未装备武器',
       weaponClass: eff?.weaponClass ?? null,
       weaponDurability: getWeaponCondition(wStack),
+      weaponDurCur: getItemDurabilityNums(wStack).cur,
+      weaponDurMax: getItemDurabilityNums(wStack).max,
       weaponJammed: this.weaponJammed,
       steadyAimLocked: Boolean(eff?.weaponClass === 'sniper' && this.stillTimer >= 0.35),
       weaponBurstTag: !eff
