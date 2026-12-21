@@ -234,7 +234,9 @@ export function rollContainerLoot(kind: ContainerKind, mult: number, zoneId: Zon
           { item: 'vss_vintorez', weight: 0.32 * mult },
           { item: 'pkm_machinegun', weight: 0.2 * mult },
           { item: 'exo_suit', weight: 0.22 * mult },
-          { item: 'raid_monolith_pack', weight: 0.28 * mult }
+          { item: 'raid_monolith_pack', weight: 0.28 * mult },
+          { item: 'helmet_ir_thermal', weight: 0.42 * mult },
+          { item: 'helmet_altyn_omega', weight: 0.24 * mult }
         );
       }
       const id = pickWeighted(safeTable);
@@ -315,9 +317,13 @@ export function rollContainerLoot(kind: ContainerKind, mult: number, zoneId: Zon
         ...(deepZone ? [{ item: 'mod_mag_drum', weight: 1.2 * mult }] : []),
         // Rare Gear
         { item: 'vest_6b2', weight: 2.5 },
+        { item: 'helmet_ssh68', weight: 2.6 },
+        ...(zoneId !== 'cordon' ? [{ item: 'helmet_zsh1', weight: 1.8 }] : []),
         ...(midZone
           ? [
               { item: 'armor_6b13', weight: 1.2 * mult },
+              { item: 'helmet_gp7_mask', weight: 1.3 * mult },
+              { item: 'helmet_eeye_nvg', weight: deepZone ? 0.9 * mult : 0.4 },
               { item: 'berkut_pack', weight: 1.5 * mult }
             ]
           : [])

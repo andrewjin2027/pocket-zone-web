@@ -135,7 +135,7 @@ const STASH_GROUPS: Array<{
     title: '🦺 护甲、防护服与战术背囊',
     shortLabel: '🦺 护甲/背囊',
     accent: '#63b8ff',
-    match: (c) => c === 'armor' || c === 'backpack'
+    match: (c) => c === 'armor' || c === 'helmet' || c === 'backpack'
   },
   {
     key: 'med',
@@ -560,7 +560,9 @@ export class GameUI {
           ? `配件槽: ${def.attachment.slotCn}`
           : def.armor && st.durability !== undefined
             ? `耐久 ${st.durability}/${def.armor.maxDurability}`
-            : def.artifact
+            : def.helmet && st.durability !== undefined
+              ? `耐久 ${st.durability}/${def.helmet.maxDurability}`
+              : def.artifact
               ? `神器 Lv.${getArtifactLevel(st)}/${MAX_ARTIFACT_LV}`
               : st.count > 1
               ? `数量 ×${st.count}`
@@ -648,13 +650,18 @@ export class GameUI {
     const isMed = Boolean(def.med);
     const isWeapon = def.category === 'weapon';
     const isEquipable =
-      def.category === 'armor' || def.category === 'backpack' || def.category === 'artifact';
+      def.category === 'armor' ||
+      def.category === 'helmet' ||
+      def.category === 'backpack' ||
+      def.category === 'artifact';
     const equipBtnLabel =
       def.category === 'armor'
         ? '🦺 穿戴护甲'
-        : def.category === 'backpack'
-          ? '🎒 背上背囊'
-          : '✨ 佩戴神器';
+        : def.category === 'helmet'
+          ? '🪖 佩戴头盔'
+          : def.category === 'backpack'
+            ? '🎒 背上背囊'
+            : '✨ 佩戴神器';
     const rm = RARITY_META[def.rarity];
 
     return `
@@ -1211,7 +1218,7 @@ export class GameUI {
                   : ''
               }
               <div style="display:flex; justify-content:space-between; align-items:center; font-size:10px; gap:4px; flex-wrap:wrap; margin-top:auto;">
-                <span style="white-space:nowrap;">${def.armor && st.durability !== undefined ? `耐久 ${st.durability}/${def.armor.maxDurability}` : eff ? `弹匣 ${st.mag ?? eff.magSize}/${eff.magSize}` : def.shortTag}</span>
+                <span style="white-space:nowrap;">${def.armor && st.durability !== undefined ? `耐久 ${st.durability}/${def.armor.maxDurability}` : def.helmet && st.durability !== undefined ? `耐久 ${st.durability}/${def.helmet.maxDurability}` : eff ? `弹匣 ${st.mag ?? eff.magSize}/${eff.magSize}` : def.shortTag}</span>
                 <div style="display:flex; gap:4px;">
                   ${eff ? `<button class="pz-btn pz-btn-amber" data-open-gunsmith="${st.uid}" style="padding:2px 6px; font-size:10px; display:inline-flex; align-items:center; gap:3px;">${pxIcon('wrench', 10)} 改装</button>` : ''}
                   <button class="pz-btn" data-unequip="${slotKey}" style="padding:2px 6px; font-size:10px;">卸下</button>
@@ -1237,6 +1244,7 @@ export class GameUI {
             ${renderEquipSlot('secondary', '副武器槽 [2]', this.save.loadout.secondary)}
             ${renderEquipSlot('tertiary', '备用武器槽 [3·Q切换]', this.save.loadout.tertiary ?? null)}
             ${renderEquipSlot('armor', '防弹衣 / 防护服', this.save.loadout.armor)}
+            ${renderEquipSlot('helmet', '战术头盔 (HELMET)', this.save.loadout.helmet ?? null)}
             ${renderEquipSlot('backpack', '战术背囊', this.save.loadout.backpack)}
             ${renderEquipSlot('artifact1', '腰带神器槽 #1', this.save.loadout.artifact1)}
             ${renderEquipSlot('artifact2', '腰带神器槽 #2', this.save.loadout.artifact2)}
@@ -1372,7 +1380,7 @@ export class GameUI {
   private renderStashCard(s: ItemStack): string {
     const cat = ITEMS[s.itemId]?.category;
     const hint =
-      cat === 'weapon' || cat === 'armor' || cat === 'backpack' || cat === 'artifact'
+      cat === 'weapon' || cat === 'armor' || cat === 'helmet' || cat === 'backpack' || cat === 'artifact'
         ? '穿戴装备'
         : cat === 'attachment'
           ? '去改枪台安装'
@@ -2532,7 +2540,7 @@ export class GameUI {
         if (this.shopModSlotFilter !== 'all') return it.attachment?.slot === this.shopModSlotFilter;
         return true;
       }
-      if (this.shopFilter === 'gear') return it.category === 'armor' || it.category === 'backpack';
+      if (this.shopFilter === 'gear') return it.category === 'armor' || it.category === 'helmet' || it.category === 'backpack';
       if (this.shopFilter === 'ammo') return it.category === 'ammo';
       if (this.shopFilter === 'med') return it.category === 'med' || it.category === 'throwable';
       return true;
@@ -2626,7 +2634,14 @@ export class GameUI {
                         <div>☢️抗辐 <strong>${Math.round(it.armor.radProtection * 100)}%</strong> ｜ 🩸抗血 <strong>${Math.round(it.armor.bleedProtection * 100)}%</strong> ｜ ☠️抗毒 <strong>${Math.round(it.armor.poisonProtection * 100)}%</strong></div>
                       </div>
                     `
-                    : it.attachment
+                    : it.helmet
+                      ? `
+                        <div class="weapon-mini-specs" style="margin-top:5px; border-left-color:${it.helmet.irLiveRangePx ? '#ff6e42' : it.helmet.nightVision ? '#59ff8f' : '#8db2cc'};">
+                          <div>🪖 减伤 <strong>+${Math.round(it.helmet.damageReduction * 100)}%</strong> · 防闪 <strong>-${Math.round(it.helmet.flashResist * 100)}%</strong> · 耐久 ${it.helmet.maxDurability}</div>
+                          <div>${it.helmet.visionBonusPx > 0 ? `👁️视野+${it.helmet.visionBonusPx}px` : ''}${it.helmet.nightVision ? ` 🌙夜视` : ''}${it.helmet.irLiveRangePx ? ` 🔥红外活体${it.helmet.irLiveRangePx}px` : ''}</div>
+                        </div>
+                      `
+                      : it.attachment
                     ? `
                       <div class="weapon-mini-specs" style="margin-top:5px; border-left-color:#b494ff;">
                         <div>槽位：<strong>${it.attachment.slotCn}</strong></div>
@@ -3465,6 +3480,8 @@ export class GameUI {
           return;
         } else if (def.category === 'armor') {
           swapSlot('armor');
+        } else if (def.category === 'helmet') {
+          swapSlot('helmet');
         } else if (def.category === 'backpack') {
           swapSlot('backpack');
         } else if (def.category === 'artifact') {
@@ -4592,7 +4609,8 @@ export class GameUI {
         </div>
 
         <div class="paperdoll-dual-row">
-          ${pdSlot('armor', `${pxIcon('shield', 10)} 防弹衣 / 防化服`, this.save.loadout.armor)}
+          ${pdSlot('armor', `${pxIcon('shield', 10)} 防弹衣`, this.save.loadout.armor)}
+          ${pdSlot('helmet', `${pxIcon('shield', 10)} 头盔`, this.save.loadout.helmet ?? null)}
           ${pdSlot('backpack', `${pxIcon('bag', 10)} 战术背囊`, this.save.loadout.backpack)}
         </div>
 

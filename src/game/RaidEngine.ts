@@ -940,6 +940,13 @@ export class RaidEngine {
         this.pushToast(`🦺 已自动穿戴护甲：${def.cnName}`);
         continue;
       }
+      if (def.category === 'helmet' && !this.save.loadout.helmet) {
+        this.save.loadout.helmet = { ...stack, inspected: true };
+        this.openContainer.items.splice(idx, 1);
+        pickedCount++;
+        this.pushToast(`🪖 已自动佩戴头盔：${def.cnName}`);
+        continue;
+      }
       if (def.category === 'backpack' && !this.save.loadout.backpack) {
         this.save.loadout.backpack = { ...stack, inspected: true };
         this.openContainer.items.splice(idx, 1);
@@ -1527,6 +1534,8 @@ export class RaidEngine {
       }
     } else if (def.category === 'armor') {
       slotKey = 'armor';
+    } else if (def.category === 'helmet') {
+      slotKey = 'helmet';
     } else if (def.category === 'backpack') {
       slotKey = 'backpack';
     } else if (def.category === 'artifact') {
@@ -3401,6 +3410,13 @@ export class RaidEngine {
     return bleedMeds.find((i) => i.itemId === 'bandage') ?? bleedMeds[0];
   }
 
+  private getActiveHelmetDef(): import('../types/game').HelmetStats | null {
+    const st = this.save.loadout.helmet;
+    const def = st ? ITEMS[st.itemId]?.helmet : undefined;
+    if (!st || !def || (st.durability ?? 0) <= 0) return null;
+    return def;
+  }
+
   private getActiveArmorResists(): {
     dur: number;
     dmg: number;
@@ -3411,15 +3427,17 @@ export class RaidEngine {
     const st = this.save.loadout.armor;
     const def = st ? ITEMS[st.itemId]?.armor : undefined;
     const dur = st?.durability ?? 0;
-    if (!st || !def || dur <= 0) {
-      return { dur: 0, dmg: 0, rad: 0, bleed: 0, poison: 0 };
-    }
+    const hDef = this.getActiveHelmetDef();
+    const baseDmg = st && def && dur > 0 ? def.damageReduction : 0;
+    const baseRad = st && def && dur > 0 ? def.radProtection : 0;
+    const baseBleed = st && def && dur > 0 ? def.bleedProtection : 0;
+    const basePoison = st && def && dur > 0 ? def.poisonProtection : 0;
     return {
       dur,
-      dmg: def.damageReduction,
-      rad: def.radProtection,
-      bleed: def.bleedProtection,
-      poison: def.poisonProtection
+      dmg: Math.min(0.88, baseDmg + (hDef?.damageReduction ?? 0)),
+      rad: Math.min(0.95, baseRad + (hDef?.radProtection ?? 0)),
+      bleed: Math.min(0.95, baseBleed + (hDef?.bleedProtection ?? 0)),
+      poison: Math.min(0.95, basePoison + (hDef?.poisonProtection ?? 0))
     };
   }
 
@@ -4439,21 +4457,27 @@ export class RaidEngine {
           const distFactor = Math.max(0.28, 1 - pd / 390);
 
           if (angDiff <= 1.32) {
-            // Directly inside player's forward vision cone!
-            blindIntensity = distFactor;
-            const blindSec = 1.45 + blindIntensity * 1.05;
-            const ghostSec = 3.2 + blindIntensity * 1.5;
+            // Directly inside player's forward vision cone (helmet visor reduces blind & ghost!)
+            const flashMult = Math.max(0.2, 1 - (this.getActiveHelmetDef()?.flashResist ?? 0));
+            blindIntensity = distFactor * flashMult;
+            const blindSec = (1.45 + distFactor * 1.05) * flashMult;
+            const ghostSec = (3.2 + distFactor * 1.5) * flashMult;
             this.flashBlindTimer = Math.max(this.flashBlindTimer, blindSec);
             this.flashBlindMax = Math.max(this.flashBlindMax, this.flashBlindTimer);
             this.flashGhostTimer = Math.max(this.flashGhostTimer, ghostSec);
             this.flashGhostMax = Math.max(this.flashGhostMax, this.flashGhostTimer);
-            this.camShake = Math.max(this.camShake, 10);
-            this.pushToast('⚡ 正面吃满闪光弹！视线致盲并产生重影！');
+            this.camShake = Math.max(this.camShake, Math.round(10 * flashMult));
+            this.pushToast(
+              flashMult < 0.7
+                ? `🪖 防闪面罩削弱了闪光弹效果 (-${Math.round((1 - flashMult) * 100)}%)！`
+                : '⚡ 正面吃满闪光弹！视线致盲并产生重影！'
+            );
           } else if (angDiff <= 1.85) {
             // Peripheral glare
-            blindIntensity = distFactor * 0.48;
-            const blindSec = 0.55 + blindIntensity * 0.55;
-            const ghostSec = 1.8 + blindIntensity * 1.0;
+            const flashMult = Math.max(0.2, 1 - (this.getActiveHelmetDef()?.flashResist ?? 0));
+            blindIntensity = distFactor * 0.48 * flashMult;
+            const blindSec = (0.55 + distFactor * 0.55) * flashMult;
+            const ghostSec = (1.8 + distFactor * 1.0) * flashMult;
             this.flashBlindTimer = Math.max(this.flashBlindTimer, blindSec);
             this.flashBlindMax = Math.max(this.flashBlindMax, this.flashBlindTimer);
             this.flashGhostTimer = Math.max(this.flashGhostTimer, ghostSec);
@@ -5356,6 +5380,17 @@ export class RaidEngine {
         this.pushToast(`⚠️ 警告：【${ITEMS[armorStack.itemId]?.cnName ?? '护甲'}】耐久归零已破损，失去防弹减伤！`);
       }
     }
+    const helmetStack = this.save.loadout.helmet;
+    const helmetDef = this.getActiveHelmetDef();
+    if (helmetStack && helmetDef) {
+      reduction += helmetDef.damageReduction;
+      const prevH = helmetStack.durability ?? helmetDef.maxDurability;
+      const nextH = Math.max(0, prevH - Math.max(1, Math.ceil(rawDmg * 0.14)));
+      helmetStack.durability = nextH;
+      if (prevH > 0 && nextH === 0) {
+        this.pushToast(`⚠️ 警告：【${ITEMS[helmetStack.itemId]?.cnName ?? '头盔'}】耐久归零，电子眼/红外/防弹功能已离线！`);
+      }
+    }
     reduction = Math.min(0.88, reduction);
 
     const minFloor = flatBlock > 0 ? 1 : 3;
@@ -5480,7 +5515,7 @@ export class RaidEngine {
     }
     // If no healing medkit remains (imminent death!), also rescue equipped guns, armor, and high-tier backpack itself!
     if (!hasHealMed) {
-      for (const key of ['primary', 'secondary', 'tertiary', 'armor', 'backpack'] as const) {
+      for (const key of ['primary', 'secondary', 'tertiary', 'armor', 'helmet', 'backpack'] as const) {
         const eq = this.save.loadout[key];
         if (eq) {
           candidates.push({
@@ -5683,6 +5718,7 @@ export class RaidEngine {
       this.save.loadout.secondary,
       this.save.loadout.tertiary ?? null,
       this.save.loadout.armor,
+      this.save.loadout.helmet ?? null,
       this.save.loadout.backpack,
       this.save.loadout.artifact1,
       this.save.loadout.artifact2
@@ -6356,11 +6392,19 @@ export class RaidEngine {
     // Active weapon tactical attachment effects + Roguelike Eagle Eye & Raid Event Fog!
     const wStack = this.getActiveWeaponStack();
     const activeEff = this.getCachedWeaponStats(wStack);
+    const activeHelmet = this.getActiveHelmetDef();
     const eagleStacks = this.perkCount('perk_eagle_eye');
     const eventVisionDelta = this.activeEvent?.visionDeltaPx ?? 0;
     const baseWeaponVision = activeEff ? activeEff.visionRangePx : 400;
-    const coneMaxDist = Math.max(290, Math.round(baseWeaponVision + eagleStacks * 65 + eventVisionDelta));
-    const coneHalfFov = activeEff ? activeEff.visionHalfFovRad : (136 * 0.5 * Math.PI) / 180;
+    const coneMaxDist = Math.max(
+      290,
+      Math.round(baseWeaponVision + (activeHelmet?.visionBonusPx ?? 0) + eagleStacks * 65 + eventVisionDelta)
+    );
+    const baseHalfFov = activeEff ? activeEff.visionHalfFovRad : (136 * 0.5 * Math.PI) / 180;
+    const coneHalfFov = Math.min(
+      Math.PI * 0.62,
+      baseHalfFov + (((activeHelmet?.visionFovDeltaDeg ?? 0) * 0.5) * Math.PI) / 180
+    );
     const closeSenseDist = 128 + eagleStacks * 20;
 
     // 5.5 Collect visible props ONCE using spatial buckets, then draw behind-player props!
@@ -6594,8 +6638,9 @@ export class RaidEngine {
       ctx.restore();
     }
 
-    // 11. Tactical Raycast Vision Cone & Fog-of-War Shroud (dynamically shaped by weapon class & optic + Day/Dusk/Night!)
-    const nightFactor = this.getNightFactor();
+    // 11. Tactical Raycast Vision Cone & Fog-of-War Shroud (NVG helmet lifts night shroud!)
+    const rawNightFactor = this.getNightFactor();
+    const nightFactor = activeHelmet?.nightVision ? rawNightFactor * 0.28 : rawNightFactor;
     this.renderTacticalVisionOverlay(
       ctx,
       viewLeft,
@@ -6607,6 +6652,47 @@ export class RaidEngine {
       Boolean(activeEff?.hasThermal),
       nightFactor
     );
+
+    // 11.05 Infrared Living-Enemy Thermal Wallhack (T-20 / Altyn-Omega):
+    // Detects WARM-BLOODED living humans (bandit, exo_sniper, boss_warlord) THROUGH walls & tall grass!
+    // Cold zombies, mutant hounds, spitters, bloaters & psi phantoms emit NO body heat and remain hidden!
+    const irRange = activeHelmet?.irLiveRangePx ?? 0;
+    if (irRange > 0) {
+      const pulse = 0.7 + 0.3 * Math.sin(this.elapsed * 9);
+      ctx.save();
+      for (const e of this.enemies) {
+        const isWarmLiving =
+          e.kind === 'bandit' || e.kind === 'exo_sniper' || e.kind === 'boss_warlord';
+        if (!isWarmLiving) continue;
+        const d = Math.hypot(e.x - this.px, e.y - this.py);
+        if (d > irRange) continue;
+
+        const r = e.kind === 'boss_warlord' ? 16 : 11;
+        // Glowing infrared heat-signature silhouette visible straight through walls/fog/grass!
+        const g = ctx.createRadialGradient(e.x, e.y, 2, e.x, e.y, r + 9);
+        g.addColorStop(0, `rgba(255, 225, 95, ${0.85 * pulse})`);
+        g.addColorStop(0.5, `rgba(255, 72, 38, ${0.62 * pulse})`);
+        g.addColorStop(1, 'rgba(255, 42, 38, 0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(e.x, e.y, r + 9, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Crisp tactical corner diamond + label
+        ctx.strokeStyle = `rgba(255, 210, 95, ${0.9 * pulse})`;
+        ctx.lineWidth = 1.6;
+        ctx.strokeRect(Math.round(e.x - r), Math.round(e.y - r), r * 2, r * 2);
+        ctx.fillStyle = '#ffe58f';
+        ctx.font = 'bold 9px "Segoe UI", "PingFang SC", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(
+          e.kind === 'boss_warlord' ? '🔥军阀' : e.kind === 'exo_sniper' ? '🔥狙击' : '🔥活体',
+          Math.round(e.x),
+          Math.round(e.y - r - 4)
+        );
+      }
+      ctx.restore();
+    }
 
     // 11.2 Warm Practical Street Lamp & Wrecked Car Headlight Pools (hardware additive 'lighter' — zero framebuffer stall!)
     if (nightFactor > 0.1 && this.visLightProps.length > 0 && this.lampGlowCanvas) {

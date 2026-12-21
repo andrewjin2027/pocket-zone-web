@@ -650,6 +650,22 @@ function armorSvgBody(def: ItemDef): string {
   `;
 }
 
+function helmetSvgBody(def: ItemDef): string {
+  const c1 = def.helmet?.helmetColor ?? '#4e5c45';
+  const cv = def.helmet?.visorColor ?? '#8db2cc';
+  const isIr = Boolean(def.helmet?.irLiveRangePx);
+  const isNvg = Boolean(def.helmet?.nightVision);
+  return `
+    <rect x="3" y="4" width="10" height="7" fill="${c1}"/>
+    <rect x="4" y="2" width="8" height="3" fill="${c1}"/>
+    <rect x="2" y="9" width="12" height="3" fill="${c1}"/>
+    <rect x="4" y="7" width="8" height="3" fill="${cv}"/>
+    ${isIr ? `<rect x="5" y="4" width="2" height="2" fill="#ff9e42"/><rect x="9" y="4" width="2" height="2" fill="#ff9e42"/>` : ''}
+    ${isNvg && !isIr ? `<rect x="4" y="4" width="3" height="2" fill="#7dff9c"/><rect x="9" y="4" width="3" height="2" fill="#7dff9c"/>` : ''}
+    <rect x="5" y="8" width="6" height="1" fill="#ffffff" opacity="0.5"/>
+  `;
+}
+
 function backpackSvgBody(id: string): string {
   if (id === 'raid_monolith_pack') {
     return `
@@ -930,6 +946,7 @@ export function pxItemIcon(def: ItemDef, size = 16, wideWeapon = false, rotated 
   let body = PIXEL_PATHS.crate;
   if (def.category === 'attachment') body = attachmentSvgBody(def.id);
   else if (def.category === 'armor') body = armorSvgBody(def);
+  else if (def.category === 'helmet') body = helmetSvgBody(def);
   else if (def.category === 'backpack') body = backpackSvgBody(def.id);
   else if (def.category === 'ammo') body = ammoSvgBody(def);
   else if (def.category === 'med') body = medSvgBody(def.id);

@@ -85,6 +85,9 @@ export function getItemBaseGridSize(itemId: string): { w: number; h: number } {
   if (def.armor) {
     return def.armor.maxDurability >= 110 ? { w: 3, h: 2 } : { w: 2, h: 2 };
   }
+  if (def.helmet) {
+    return { w: 2, h: 2 };
+  }
   if (def.backpack) {
     return def.backpack.slots >= 16 ? { w: 3, h: 2 } : { w: 2, h: 2 };
   }

@@ -6,6 +6,7 @@ export type ItemCategory =
   | 'weapon'
   | 'attachment'
   | 'armor'
+  | 'helmet'
   | 'backpack'
   | 'artifact'
   | 'ammo'
@@ -110,6 +111,21 @@ export interface AmmoTierStats {
   tracerColor?: string;
 }
 
+export interface HelmetStats {
+  damageReduction: number; // Additive helmet ballistic mitigation (0..0.30)
+  radProtection: number; // Additive rad resistance (0..0.60)
+  bleedProtection: number; // Additive bleed resistance (0..0.40)
+  poisonProtection: number; // Additive poison resistance (0..0.60)
+  flashResist: number; // 0..0.80 flashbang blind/ghost reduction
+  visionBonusPx: number; // Extra forward vision cone distance (electronic eye!)
+  visionFovDeltaDeg: number; // Wider peripheral angle
+  nightVision?: boolean; // Cuts darkness/fog shroud strongly!
+  irLiveRangePx?: number; // Sees WARM-BLOODED living enemies (bandits/snipers/warlord) THROUGH walls & grass! Zombies/hounds stay invisible!
+  maxDurability: number;
+  helmetColor: string;
+  visorColor: string;
+}
+
 export interface ItemDef {
   id: string;
   cnName: string;
@@ -127,6 +143,7 @@ export interface ItemDef {
   weapon?: WeaponStats;
   attachment?: AttachmentStats;
   armor?: ArmorStats;
+  helmet?: HelmetStats;
   backpack?: BackpackStats;
   artifact?: ArtifactStats;
   med?: MedStats;
@@ -179,6 +196,7 @@ export interface PlayerLoadout {
   secondary: ItemStack | null;
   tertiary?: ItemStack | null; // 3rd backup sling weapon slot!
   armor: ItemStack | null;
+  helmet?: ItemStack | null;
   backpack: ItemStack | null;
   artifact1: ItemStack | null;
   artifact2: ItemStack | null;

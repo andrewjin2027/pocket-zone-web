@@ -58,6 +58,9 @@ export function createItemStack(itemId: string, count = 1, inspected = true): It
   if (def?.armor) {
     stack.durability = def.armor.maxDurability;
   }
+  if (def?.helmet) {
+    stack.durability = def.helmet.maxDurability;
+  }
   return stack;
 }
 
@@ -98,6 +101,7 @@ export function createDefaultSave(): PlayerSave {
       secondary: createItemStack('pm_makarov', 1),
       tertiary: null,
       armor: createItemStack('bandit_jacket', 1),
+      helmet: null,
       backpack: createItemStack('sling_bag', 1),
       artifact1: null,
       artifact2: null
@@ -334,6 +338,7 @@ export const TROPHY_ITEM_IDS: string[] = [
   'military_radio',
   'keycard_red',
   'raid_monolith_pack',
+  'helmet_altyn_omega',
   'art_compass',
   'art_nightstar',
   'mod_optic_thermal'
@@ -350,6 +355,7 @@ export function syncDiscoveredTrophies(save: PlayerSave): number {
   check(save.loadout.tertiary);
   check(save.loadout.artifact1);
   check(save.loadout.artifact2);
+  check(save.loadout.helmet);
   for (const list of [save.stashItems, save.safeBoxItems, save.backpackItems, save.pocketSlots]) {
     for (const s of list) check(s);
   }
@@ -389,6 +395,9 @@ export function getStackValueRubles(st: ItemStack | null): number {
   let val = def.price * st.count;
   if (def.armor && st.durability !== undefined) {
     const ratio = 0.4 + 0.6 * (st.durability / def.armor.maxDurability);
+    val = Math.round(def.price * ratio);
+  } else if (def.helmet && st.durability !== undefined) {
+    const ratio = 0.4 + 0.6 * (st.durability / def.helmet.maxDurability);
     val = Math.round(def.price * ratio);
   } else if (def.artifact) {
     const lv = getArtifactLevel(st);
@@ -638,6 +647,7 @@ export function getCurrentCarryWeightKg(save: PlayerSave): number {
     save.loadout.secondary,
     save.loadout.tertiary ?? null,
     save.loadout.armor,
+    save.loadout.helmet ?? null,
     save.loadout.backpack,
     save.loadout.artifact1,
     save.loadout.artifact2
@@ -874,6 +884,7 @@ export function applyRaidDeathPenalty(save: PlayerSave): boolean {
   save.loadout.secondary = null;
   save.loadout.tertiary = null;
   save.loadout.armor = null;
+  save.loadout.helmet = null;
   save.loadout.backpack = null;
   save.loadout.artifact1 = null;
   save.loadout.artifact2 = null;
